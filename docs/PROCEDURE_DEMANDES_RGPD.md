@@ -153,7 +153,7 @@ budget de temps ; ce qui reste passe la nuit suivante :
 | Journal de sécurité, codes et sessions de double authentification | 90 jours (ou dès expiration pour les codes et sessions)                                                       |
 | Sessions de l’espace candidat                                     | dès expiration                                                                                                |
 | Envois après paiement terminés                                    | 30 jours après l’envoi                                                                                        |
-| Suivi des emails envoyés hors recrutement                         | 90 jours après l’événement (durée à confirmer par le responsable)                                             |
+| Suivi des emails envoyés hors recrutement                         | 90 jours après l’événement (choix du responsable du 13 décembre 2026)                                         |
 | Demandes RGPD closes                                              | 1 an après la réponse                                                                                         |
 | Messages de contact                                               | 3 ans après le dernier message de la personne                                                                 |
 | Questions santé et leur journal                                   | 3 ans après le dernier échange ; une question publiée avec accord ne garde que sa version publique anonymisée |

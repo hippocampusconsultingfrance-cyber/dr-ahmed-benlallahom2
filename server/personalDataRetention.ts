@@ -45,9 +45,9 @@ export const ACCESS_LOG_RETENTION_DAYS = 90;
  * (application_id NULL: a patient's confirmation, invoice, reminder or
  * refund, an alert to the owner), which keep the recipient's address, the
  * subject with the booking reference and the event itself (OPS-2). Those of
- * an application follow its dossier (recruitmentErasure.ts). Not stated by
- * the privacy policy: 90 days like the access logs, to be confirmed by the
- * owner.
+ * an application follow its dossier (recruitmentErasure.ts). 90 days like
+ * the access logs, the owner's choice of 13 December 2026; the privacy
+ * policy does not state it yet.
  */
 export const PATIENT_EMAIL_EVENT_RETENTION_DAYS = 90;
 /** Post-payment jobs that completed: their state is only useful to follow the sending. */
