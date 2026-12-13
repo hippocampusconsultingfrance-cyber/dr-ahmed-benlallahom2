@@ -469,9 +469,9 @@ const copy = {
     consentField: "数据处理同意",
     gdprPolicyLink: "隐私政策",
     newTab: "（在新标签页中打开）",
-    metaTitle: "International healthcare recruitment | Hippocampus Consulting",
+    metaTitle: "国际医疗专业人员招聘 | Hippocampus Consulting",
     metaDescription:
-      "Submit your CV to be considered for healthcare recruitment opportunities in Europe, Canada and the Middle East.",
+      "提交您的简历，我们将为您考虑欧洲、加拿大和中东地区的医疗招聘机会。",
   },
 } as const;
 

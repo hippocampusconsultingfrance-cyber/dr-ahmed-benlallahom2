@@ -36,6 +36,51 @@ export function removeLanguageParameter(href: string): string | null {
 }
 
 /**
+ * Address that keeps the language shown in ?lang=, for a language the browser does not let the site
+ * remember (PUB-5); null when it already does. Rebuilt from the full href, as removeLanguageParameter.
+ */
+export function setLanguageParameter(
+  href: string,
+  language: UserLanguage
+): string | null {
+  const url = new URL(href);
+  if (url.searchParams.get("lang") === language) return null;
+  url.searchParams.set("lang", language);
+  return url.href;
+}
+
+/**
+ * Internal link given ?lang= for a language the browser does not let the site remember (PUB-5): a link
+ * of the site reloads the page, which then reads its language from the address. null for a link that
+ * needs none: another site, mailto: or tel:, an anchor of the page shown, the API, or a link that names
+ * its own language (FRENCH_PRIVACY_POLICY_HREF). A full address, never a path that "//" would read as
+ * another host.
+ */
+export function withLanguageParameter(
+  href: string,
+  pageAddress: string,
+  language: UserLanguage
+): string | null {
+  if (href.startsWith("#")) return null;
+  const page = new URL(pageAddress);
+  let url: URL;
+  try {
+    url = new URL(href, page);
+  } catch {
+    return null;
+  }
+  if (
+    url.origin !== page.origin ||
+    url.protocol !== page.protocol ||
+    url.pathname.startsWith("/api/") ||
+    url.searchParams.has("lang")
+  )
+    return null;
+  url.searchParams.set("lang", language);
+  return url.href;
+}
+
+/**
  * Language a page opens in, and whether the visitor chose it: a ?lang= link or a remembered choice
  * is one, the site's default is not (and is not remembered, so that shouldSuggestEnglish still applies).
  */

@@ -5,7 +5,9 @@ import {
   readLanguagePreference,
   readThemePreference,
   removeLanguageParameter,
+  setLanguageParameter,
   shouldSuggestEnglish,
+  withLanguageParameter,
 } from "./userPreferences";
 
 describe("préférences d’interface", () => {
@@ -110,6 +112,57 @@ describe("préférences d’interface", () => {
         "https://drahmedbenlallahom.com//evil.example/x?lang=en"
       ).origin
     ).toBe("https://drahmedbenlallahom.com");
+  });
+
+  it("garde la langue non mémorisée dans l’adresse, avec ses autres paramètres et son ancre (PUB-5)", () => {
+    const site = "https://drahmedbenlallahom.com";
+    expect(setLanguageParameter(`${site}/`, "en")).toBe(`${site}/?lang=en`);
+    expect(
+      setLanguageParameter(`${site}/legal?tab=privacy#cookies`, "de")
+    ).toBe(`${site}/legal?tab=privacy&lang=de#cookies`);
+    expect(setLanguageParameter(`${site}/faq?lang=en`, "zh")).toBe(
+      `${site}/faq?lang=zh`
+    );
+    expect(setLanguageParameter(`${site}/faq?lang=en`, "en")).toBeNull();
+    expect(
+      new URL(setLanguageParameter(`${site}//evil.example/x`, "en")!).origin
+    ).toBe(site);
+  });
+
+  it("donne ?lang= aux seuls liens internes qui rechargent une page du site (PUB-5)", () => {
+    const site = "https://drahmedbenlallahom.com";
+    const page = `${site}/questions-anesthesie?lang=en`;
+    expect(withLanguageParameter("/booking", page, "en")).toBe(
+      `${site}/booking?lang=en`
+    );
+    expect(withLanguageParameter("/#contact", page, "de")).toBe(
+      `${site}/?lang=de#contact`
+    );
+    expect(
+      withLanguageParameter("/legal?tab=privacy#cookies", page, "zh")
+    ).toBe(`${site}/legal?tab=privacy&lang=zh#cookies`);
+    expect(withLanguageParameter(`${site}/faq`, page, "en")).toBe(
+      `${site}/faq?lang=en`
+    );
+    // Un chemin « //x » ne devient pas un lien vers un autre hôte.
+    expect(
+      new URL(withLanguageParameter(`${site}//evil.example/x`, page, "en")!)
+        .origin
+    ).toBe(site);
+    for (const href of [
+      "#main-content",
+      "https://www.has-sante.fr/",
+      "//cdn.example/x",
+      "http://drahmedbenlallahom.com/booking",
+      "mailto:contact@example.test",
+      "tel:+33600000000",
+      "javascript:void(0)",
+      `blob:${site}/0b6f`,
+      "/api/google-drive/oauth/connect",
+      "/legal?tab=privacy&lang=fr",
+      "http://[",
+    ])
+      expect(withLanguageParameter(href, page, "en"), href).toBeNull();
   });
 
   it("n’accepte que les deux thèmes disponibles", () => {

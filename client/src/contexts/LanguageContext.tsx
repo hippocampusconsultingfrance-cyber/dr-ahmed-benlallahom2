@@ -15,6 +15,7 @@ import {
   readStoredPreference,
   writeStoredPreference,
 } from "@/lib/browserStorage";
+import { carryLanguageInAddress } from "@/lib/languageInAddress";
 import {
   readInitialLanguage,
   removeLanguageParameter,
@@ -54,7 +55,7 @@ export function LanguageProvider({ children }: { children: ReactNode }) {
     () => {
       if (typeof window !== "undefined") {
         // Un lien en ?lang=en|fr|de|zh l’emporte sur la langue mémorisée (EN-03). Stockage refusé par le
-        // navigateur : la langue par défaut, et le choix fait pour cette visite seulement (browserStorage).
+        // navigateur : la langue que porte l’adresse (PUB-5), sinon la langue par défaut (browserStorage).
         return readInitialLanguage(
           window.location.search,
           readStoredPreference("language"),
@@ -75,16 +76,16 @@ export function LanguageProvider({ children }: { children: ReactNode }) {
 
   // Persister la langue choisie et synchroniser les métadonnées documentaires pour le SEO et l’accessibilité.
   // La langue par défaut n’est pas mémorisée : l’anglais reste proposé tant que le visiteur n’a pas choisi (EN-08).
+  // Une fois la langue du lien mémorisée, ?lang= est retiré de l’adresse. Un navigateur qui refuse de la
+  // mémoriser (stockage bloqué ou plein) la perdrait au premier lien suivi : l’adresse et les liens du site
+  // la portent alors de page en page (PUB-5).
   useEffect(() => {
-    if (chosen) writeStoredPreference("language", language);
     document.documentElement.lang = language;
-  }, [language, chosen]);
-
-  // Une fois la langue du lien mémorisée (effet ci-dessus), ?lang= est retiré de l’adresse.
-  useEffect(() => {
+    if (chosen && !writeStoredPreference("language", language))
+      return carryLanguageInAddress(language);
     const address = removeLanguageParameter(window.location.href);
     if (address) window.history.replaceState(window.history.state, "", address);
-  }, []);
+  }, [language, chosen]);
 
   const setLanguage = useCallback(
     (next: Language) => setState({ language: next, chosen: true }),

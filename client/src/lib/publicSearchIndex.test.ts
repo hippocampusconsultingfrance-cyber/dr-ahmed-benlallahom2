@@ -3,6 +3,7 @@ import {
   publicSearchIndex,
   publicShortcuts,
   searchPublicPages,
+  shortDescription,
 } from "./publicSearchIndex";
 import { getSitemapRoutes } from "../../../server/routeSeo";
 
@@ -93,6 +94,47 @@ describe("index enrichi (PUB-SEARCH-01)", () => {
         ).toBeGreaterThan(0);
       }
     }
+  });
+
+  it("décrit une page /venture par sa première phrase entière, sans la couper après « Dr. » (RUN-5)", () => {
+    const practice = searchPublicPages("pratique", "fr").find(
+      result => result.entry.href === "/venture/pratique-clinique"
+    )!;
+    expect(practice.entry.description.fr).toMatch(
+      /^Le Dr\. Ahmed Ben Lallahom exerce en tant qu'anesthésiste-réanimateur/
+    );
+    expect(practice.entry.description.en).toMatch(
+      /^Dr\. Ahmed Ben Lallahom practices as an anesthesiologist/
+    );
+    for (const entry of publicSearchIndex.filter(item =>
+      item.href.startsWith("/venture/")
+    ))
+      for (const language of ["fr", "en", "de", "zh"] as const)
+        expect(
+          entry.description[language],
+          `${entry.href} ${language}`
+        ).not.toMatch(/\bDr\.$/);
+  });
+
+  it("ne prend pas le point des titres abrégés pour une fin de phrase, dans les trois langues à point (RUN-5)", () => {
+    expect(
+      shortDescription([
+        "M. Martin et Mme Durand reçoivent le Pr. Leroy. Suite du texte.",
+      ])
+    ).toBe("M. Martin et Mme Durand reçoivent le Pr. Leroy.");
+    expect(
+      shortDescription(["Mrs. Smith met Prof. Jones. Then they left."])
+    ).toBe("Mrs. Smith met Prof. Jones.");
+    expect(
+      shortDescription(["Hr. Dr. Weber leitet die Klinik. Mehr dazu."])
+    ).toBe("Hr. Dr. Weber leitet die Klinik.");
+    // Un mot qui finit comme un titre (« ADM », « HMS ») finit bien la phrase.
+    expect(shortDescription(["Voir le ticket ADM. Fin."])).toBe(
+      "Voir le ticket ADM."
+    );
+    expect(shortDescription(["She sailed on the HMS. Then home."])).toBe(
+      "She sailed on the HMS."
+    );
   });
 
   it("ne propose pas les témoignages tant qu'ils sont masqués", () => {

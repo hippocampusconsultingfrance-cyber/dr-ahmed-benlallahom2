@@ -14,7 +14,16 @@ vi.mock("@/contexts/LanguageContext", () => ({
 }));
 vi.mock("@/components/Navigation", () => ({ default: () => null }));
 vi.mock("@/components/Footer", () => ({ default: () => null }));
-vi.mock("@/components/SEOHead", () => ({ SEOHead: () => null }));
+/** The tab title and description the last page rendered gave SEOHead. */
+const seo = vi.hoisted(() => ({
+  props: { title: "", description: "" },
+}));
+vi.mock("@/components/SEOHead", () => ({
+  SEOHead: (props: { title: string; description: string }) => {
+    seo.props = props;
+    return null;
+  },
+}));
 vi.mock("@/components/TurnstileWidget", () => ({
   TurnstileWidget: () => null,
 }));
@@ -65,6 +74,23 @@ describe("contenu public des parcours recrutement", () => {
       }
     }
   );
+
+  it("donne le titre et la description de l’onglet de la candidature dans la langue de la page, le chinois compris (PUB-6)", () => {
+    const shown = languages.map(language => {
+      render(RecruitmentPage, language);
+      return seo.props;
+    });
+    expect(new Set(shown.map(props => props.title)).size).toBe(4);
+    expect(new Set(shown.map(props => props.description)).size).toBe(4);
+    const chinese = shown[languages.indexOf("zh")]!;
+    // Hors du nom de la société, aucune lettre latine : la page chinoise reprenait le titre et la description anglais.
+    for (const text of [chinese.title, chinese.description]) {
+      expect(text).toMatch(/\p{Script=Han}/u);
+      expect(text.replace(" | Hippocampus Consulting", "")).not.toMatch(
+        /[A-Za-z]/
+      );
+    }
+  });
 
   it("exclut les références aux résidences du positionnement VVIP", () => {
     for (const language of languages) {

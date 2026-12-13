@@ -996,9 +996,17 @@ const testimonialsEntry: PublicSearchEntry = {
   },
 };
 
-function shortDescription(paragraphs: string[]): string {
+/**
+ * Fin de phrase, sauf après un titre abrégé (Dr., Pr., Prof., M., Mme, Mr., Mrs., Hr.…) : l'extrait de
+ * « Le Dr. Ahmed Ben Lallahom exerce… » se limitait à « Le Dr. » (RUN-5).
+ */
+const SENTENCE_END =
+  /(?<=[.!?])(?<!(?<![\p{L}\p{N}])(?:Dr|Drs|Pr|Prof|M|MM|Mme|Mmes|Mlle|Mr|Mrs|Ms|St|Ste|Hr|Fr)\.)\s/u;
+
+/** La première phrase du premier paragraphe, en 140 caractères au plus. */
+export function shortDescription(paragraphs: string[]): string {
   const text = paragraphs[0]?.replace(/\s+/g, " ").trim() ?? "";
-  const sentence = text.split(/(?<=[.!?])\s/)[0] ?? text;
+  const sentence = text.split(SENTENCE_END)[0] ?? text;
   return sentence.length <= 140
     ? sentence
     : `${sentence.slice(0, 139).trimEnd()}…`;
