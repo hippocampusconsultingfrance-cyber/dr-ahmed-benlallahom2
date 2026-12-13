@@ -382,6 +382,7 @@ export function registerRecruitmentApplyRoute(app: Express) {
               trackingId: duplicate.trackingId,
               candidatePortalInviteUrl,
               language: parsed.data.language,
+              repeatedSending: true,
             });
           }
           // This application keeps its place in the per-IP cap (its confirmation may be skipped beyond the day's volume).

@@ -580,7 +580,8 @@ describe("traçabilité de l'email de confirmation de candidature", () => {
       language: "fr",
     };
 
-    // The application, then two answers « already received » for copies sent at the same time.
+    // The same email sent three times under its key, its answer lost (an
+    // answer « already received » has a key of its own, REC-3).
     for (let answer = 0; answer < 3; answer += 1) {
       await expect(
         sendTrackedCvApplicationConfirmationEmail(confirmation)
@@ -620,6 +621,113 @@ describe("traçabilité de l'email de confirmation de candidature", () => {
       "Error"
     );
     vi.restoreAllMocks();
+    retryMocks.getDb.mockReset();
+    retryMocks.sendEmail.mockReset();
+  });
+
+  it("envoie l’accusé d’une candidature déjà reçue sous une clé à lui : ni faux échec ni relance, et son échec ne cache pas l’accusé déjà parti (REC-3)", async () => {
+    const memory = createMemoryPg([recruitmentEmailEvents]);
+    retryMocks.getDb.mockResolvedValue(memory.db);
+    // Resend: a key sent again with the same email gives its first id; with
+    // another email, it is refused (409 invalid_idempotent_request).
+    const sentByKey = new Map<string, { email: string; id: string }>();
+    retryMocks.sendEmail.mockImplementation(
+      async (...call: [string, string, string, string, string, string]) => {
+        const [key, email] = [call[4], JSON.stringify(call)];
+        const earlier = sentByKey.get(key);
+        if (earlier && earlier.email !== email)
+          return {
+            status: "failed",
+            providerEmailId: null,
+            failureCode: "provider_rejected",
+          };
+        const id = earlier?.id ?? `email_${sentByKey.size + 1}`;
+        sentByKey.set(key, { email, id });
+        return { status: "sent", providerEmailId: id, failureCode: null };
+      }
+    );
+    const events = (applicationId = 7) =>
+      memory
+        .rows(recruitmentEmailEvents)
+        .filter(row => row.application_id === applicationId);
+    const chain = (applicationId = 7) =>
+      resolveCvConfirmationDelivery(
+        events(applicationId).map(row => ({
+          eventType: String(row.event_type),
+          providerEmailId: row.provider_email_id as string | null,
+          payload: row.payload as string | null,
+          occurredAt: new Date(`${String(row.occurred_at)}Z`),
+        }))
+      );
+    const confirmation = {
+      applicationId: 7,
+      candidateEmail: "amal@example.com",
+      candidateFirstName: "Amal",
+      trackingId: "CV-REPEAT-7",
+      candidatePortalInviteUrl:
+        "https://drahmedbenlallahom.com/candidate/access?invite=first",
+      language: "fr",
+    };
+    await expect(
+      sendTrackedCvApplicationConfirmationEmail(confirmation)
+    ).resolves.toMatchObject({ status: "sent" });
+
+    // The same CV sent again within 24 hours, from the English form: a new invitation link.
+    await expect(
+      sendTrackedCvApplicationConfirmationEmail({
+        ...confirmation,
+        candidatePortalInviteUrl:
+          "https://drahmedbenlallahom.com/candidate/access?invite=second",
+        language: "en",
+        repeatedSending: true,
+      })
+    ).resolves.toEqual({
+      status: "sent",
+      providerEmailId: "email_2",
+      failureCode: null,
+    });
+    const keys = retryMocks.sendEmail.mock.calls.map(call => call[4]);
+    expect(keys[0]).toBe("cv-application-confirmation-CV-REPEAT-7-attempt-1");
+    expect(keys[1]).toMatch(/^cv-application-confirmation-CV-REPEAT-7-repeat-/);
+    expect(chain()).toMatchObject({
+      eventType: "email.sent",
+      providerEmailId: "email_2",
+      attempts: 2,
+    });
+    expect(canRetryCvConfirmation(chain(), new Date("2099-01-01"))).toBe(false);
+
+    // Refused by Resend (its quota used up), a third sending leaves the
+    // confirmation that went out as it was: no failure recorded, no retry.
+    retryMocks.sendEmail.mockResolvedValueOnce({
+      status: "failed",
+      providerEmailId: null,
+      failureCode: "quota",
+    });
+    await expect(
+      sendTrackedCvApplicationConfirmationEmail({
+        ...confirmation,
+        repeatedSending: true,
+      })
+    ).resolves.toMatchObject({ status: "failed" });
+    expect(events()).toHaveLength(2);
+    expect(chain()).toMatchObject({ eventType: "email.sent", attempts: 2 });
+
+    // Over a confirmation that failed, its failure is the latest attempt, retried.
+    retryMocks.sendEmail.mockResolvedValue({
+      status: "failed",
+      providerEmailId: null,
+      failureCode: "quota",
+    });
+    const failed = { ...confirmation, applicationId: 8, trackingId: "CV-8" };
+    await sendTrackedCvApplicationConfirmationEmail(failed);
+    await sendTrackedCvApplicationConfirmationEmail({
+      ...failed,
+      repeatedSending: true,
+    });
+    expect(chain(8)).toMatchObject({ eventType: "email.failed", attempts: 2 });
+    expect(
+      events(8).map(row => JSON.parse(String(row.payload)).attempt)
+    ).toEqual([undefined, 2]);
     retryMocks.getDb.mockReset();
     retryMocks.sendEmail.mockReset();
   });

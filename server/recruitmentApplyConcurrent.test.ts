@@ -30,6 +30,7 @@ const state = vi.hoisted(() => {
       applicationId: number;
       trackingId: string;
       candidateEmail: string;
+      repeatedSending?: boolean;
     }>,
     deletedKeys: [] as string[],
     insertError: null as null | Error,
@@ -305,6 +306,13 @@ describe("/api/recruitment/apply — envois simultanés du même dossier (DATA-1
         trackingId: stored!.tracking_id,
         candidateEmail: "Amina.Haddad@example.test",
       });
+    // The two answers « already received » under keys of their own, not the
+    // first email's, which Resend would refuse with their new link (REC-3).
+    expect(
+      state.confirmations
+        .map(confirmation => Boolean(confirmation.repeatedSending))
+        .sort()
+    ).toEqual([false, true, true]);
     expect(vi.mocked(enqueueCvAnalysis)).toHaveBeenCalledTimes(1);
     // The two refused copies of the CV are not kept in storage; the stored one is.
     expect(state.deletedKeys).toHaveLength(2);

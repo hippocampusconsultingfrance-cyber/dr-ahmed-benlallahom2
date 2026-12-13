@@ -13,7 +13,18 @@ import {
   recruitmentFollowUpTasks,
   recruitmentOfferTemplates,
 } from "../../../drizzle/schema";
-import { eq, and, or, sql, desc, inArray, isNull, lt, gt } from "drizzle-orm";
+import {
+  eq,
+  and,
+  or,
+  sql,
+  desc,
+  inArray,
+  isNotNull,
+  isNull,
+  lt,
+  gt,
+} from "drizzle-orm";
 import {
   buildRecruitmentCampaignEmail,
   RESEND_BATCH_MAX_EMAILS,
@@ -123,6 +134,91 @@ export function campaignBatchIdempotencyKey(
 function nonEmpty(statements: BatchItem<"pg">[]) {
   if (!statements.length) throw new Error("empty_batch");
   return statements as [BatchItem<"pg">, ...BatchItem<"pg">[]];
+}
+
+/** At most this many recipients a campaign, as many as its preview lists. */
+const CAMPAIGN_MAX_RECIPIENTS = 200;
+
+/** A candidate's address as campaigns compare it (REC-2): the email in lower case, as PostgreSQL lowers it. */
+const candidateAddress = sql<string>`lower(${cvApplications.email})`;
+
+/**
+ * The applications whose address has not withdrawn its consent since they
+ * were sent (REC-2). An unsubscription, a bounce or a complaint reaches every
+ * application of the address since 13 December 2026; one recorded earlier on
+ * a single application counts the same for the others sent before it. An
+ * application sent after it, the consent box ticked again, is a new consent
+ * and is kept.
+ */
+async function withoutWithdrawnAddresses<
+  T extends { address: string; createdAt: Date },
+>(db: CampaignDb, candidates: T[]): Promise<T[]> {
+  if (!candidates.length) return candidates;
+  const withdrawals = await db
+    .select({
+      address: candidateAddress,
+      unsubscribedAt: cvApplications.marketingUnsubscribedAt,
+      suppressedAt: cvApplications.marketingSuppressedAt,
+    })
+    .from(cvApplications)
+    .where(
+      and(
+        inArray(candidateAddress, [
+          ...new Set(candidates.map(candidate => candidate.address)),
+        ]),
+        or(
+          isNotNull(cvApplications.marketingUnsubscribedAt),
+          isNotNull(cvApplications.marketingSuppressedAt)
+        )
+      )
+    );
+  const lastWithdrawal = new Map<string, number>();
+  for (const { address, unsubscribedAt, suppressedAt } of withdrawals)
+    for (const date of [unsubscribedAt, suppressedAt])
+      if (date)
+        lastWithdrawal.set(
+          address,
+          Math.max(lastWithdrawal.get(address) ?? 0, date.getTime())
+        );
+  return candidates.filter(
+    candidate =>
+      (lastWithdrawal.get(candidate.address) ?? -Infinity) <
+      candidate.createdAt.getTime()
+  );
+}
+
+/**
+ * One application per address (REC-2), the most recent, at its place in
+ * `candidates`: a candidate who applied for VVIP and the standard pathway, or
+ * for other countries, gets a campaign once.
+ */
+function onePerAddress<
+  T extends { id: number; address: string; createdAt: Date },
+>(candidates: T[]): T[] {
+  const latest = new Map<string, T>();
+  for (const candidate of candidates) {
+    const kept = latest.get(candidate.address);
+    if (
+      !kept ||
+      candidate.createdAt.getTime() > kept.createdAt.getTime() ||
+      (candidate.createdAt.getTime() === kept.createdAt.getTime() &&
+        candidate.id > kept.id)
+    )
+      latest.set(candidate.address, candidate);
+  }
+  return candidates.filter(
+    candidate => latest.get(candidate.address) === candidate
+  );
+}
+
+/** The audience of a campaign from the applications its filters keep, in their order (REC-2). */
+async function campaignAudience<
+  T extends { id: number; address: string; createdAt: Date },
+>(db: CampaignDb, candidates: T[]): Promise<T[]> {
+  return onePerAddress(await withoutWithdrawnAddresses(db, candidates)).slice(
+    0,
+    CAMPAIGN_MAX_RECIPIENTS
+  );
 }
 
 /**
@@ -337,7 +433,10 @@ async function sendCampaignBatch(
           subject: campaign.subject,
           body: campaign.body,
           language: campaign.language as RecruitmentEmailLanguage,
-          ...recruitmentUnsubscribeLinks(candidate.marketingUnsubscribeToken),
+          ...recruitmentUnsubscribeLinks(
+            candidate.marketingUnsubscribeToken,
+            campaign.language as RecruitmentEmailLanguage
+          ),
         }),
       })),
       campaignBatchIdempotencyKey(campaign.id, recipientIds)
@@ -439,7 +538,7 @@ function campaignTestEmail(
     subject: input.subject,
     body: input.body,
     language: input.language,
-    ...recruitmentUnsubscribeLinks("apercu"),
+    ...recruitmentUnsubscribeLinks("apercu", input.language),
   };
 }
 
@@ -488,19 +587,27 @@ export const adminRecruitmentCampaignsRouter = router({
           );
         }
       }
-      return db
-        .select({
-          id: cvApplications.id,
-          firstName: cvApplications.firstName,
-          lastName: cvApplications.lastName,
-          email: cvApplications.email,
-          specialty: cvApplications.specialty,
-          aiScore: verifiedRecruitmentScore,
-        })
-        .from(cvApplications)
-        .where(and(...conditions))
-        .orderBy(verifiedScoreFirst, desc(cvApplications.createdAt))
-        .limit(200);
+      const audience = await campaignAudience(
+        db,
+        await db
+          .select({
+            id: cvApplications.id,
+            firstName: cvApplications.firstName,
+            lastName: cvApplications.lastName,
+            email: cvApplications.email,
+            specialty: cvApplications.specialty,
+            aiScore: verifiedRecruitmentScore,
+            address: candidateAddress,
+            createdAt: cvApplications.createdAt,
+          })
+          .from(cvApplications)
+          .where(and(...conditions))
+          .orderBy(verifiedScoreFirst, desc(cvApplications.createdAt))
+      );
+      return audience.map(
+        ({ address: _address, createdAt: _createdAt, ...candidate }) =>
+          candidate
+      );
     }),
 
   list: adminProcedure.query(async () => {
@@ -640,17 +747,21 @@ export const adminRecruitmentCampaignsRouter = router({
           );
         }
       }
-      const audience = await db
-        .select({
-          id: cvApplications.id,
-          firstName: cvApplications.firstName,
-          lastName: cvApplications.lastName,
-          email: cvApplications.email,
-          marketingUnsubscribeToken: cvApplications.marketingUnsubscribeToken,
-        })
-        .from(cvApplications)
-        .where(and(...conditions))
-        .limit(200);
+      const audience = await campaignAudience(
+        db,
+        await db
+          .select({
+            id: cvApplications.id,
+            firstName: cvApplications.firstName,
+            lastName: cvApplications.lastName,
+            email: cvApplications.email,
+            marketingUnsubscribeToken: cvApplications.marketingUnsubscribeToken,
+            address: candidateAddress,
+            createdAt: cvApplications.createdAt,
+          })
+          .from(cvApplications)
+          .where(and(...conditions))
+      );
       if (!audience.length)
         throw new TRPCError({
           code: "BAD_REQUEST",
@@ -780,29 +891,35 @@ export const adminRecruitmentCampaignsRouter = router({
           `${recipient.deliveryStatus}:${recipient.error ?? ""}`,
         ])
       );
+      // An address that withdrew its consent on another application is not retried either (REC-2).
       const eligible = toRetry.length
-        ? await db
-            .select({
-              id: cvApplications.id,
-              firstName: cvApplications.firstName,
-              lastName: cvApplications.lastName,
-              email: cvApplications.email,
-              marketingUnsubscribeToken:
-                cvApplications.marketingUnsubscribeToken,
-            })
-            .from(cvApplications)
-            .where(
-              and(
-                inArray(
-                  cvApplications.id,
-                  toRetry.map(recipient => recipient.applicationId)
-                ),
-                eq(cvApplications.marketingConsent, 1),
-                isNull(cvApplications.marketingUnsubscribedAt),
-                isNull(cvApplications.marketingSuppressedAt),
-                sql`${cvApplications.status} NOT IN ('rejected', 'archived')`
+        ? await withoutWithdrawnAddresses(
+            db,
+            await db
+              .select({
+                id: cvApplications.id,
+                firstName: cvApplications.firstName,
+                lastName: cvApplications.lastName,
+                email: cvApplications.email,
+                marketingUnsubscribeToken:
+                  cvApplications.marketingUnsubscribeToken,
+                address: candidateAddress,
+                createdAt: cvApplications.createdAt,
+              })
+              .from(cvApplications)
+              .where(
+                and(
+                  inArray(
+                    cvApplications.id,
+                    toRetry.map(recipient => recipient.applicationId)
+                  ),
+                  eq(cvApplications.marketingConsent, 1),
+                  isNull(cvApplications.marketingUnsubscribedAt),
+                  isNull(cvApplications.marketingSuppressedAt),
+                  sql`${cvApplications.status} NOT IN ('rejected', 'archived')`
+                )
               )
-            )
+          )
         : [];
       const candidateById = new Map(
         eligible.map(candidate => [candidate.id, candidate])

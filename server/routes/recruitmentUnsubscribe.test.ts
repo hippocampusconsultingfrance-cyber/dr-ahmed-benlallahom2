@@ -1,5 +1,6 @@
 import {
   afterAll,
+  afterEach,
   beforeAll,
   beforeEach,
   describe,
@@ -79,6 +80,9 @@ beforeEach(() => {
   ]);
   state.memory = memory;
   state.sent = [];
+});
+afterEach(() => {
+  vi.useRealTimers();
 });
 
 function seedCandidate(email: string, token: string | null) {
@@ -245,5 +249,133 @@ describe("désinscription en un clic des campagnes de recrutement (RGPD-19)", ()
       title: "Mission à Lausanne",
     });
     expect(state.sent.map(email => email.to)).toEqual(["zoe@test.local"]);
+  });
+
+  it("désinscrit toutes les candidatures de l’adresse, majuscules comprises, quel que soit le lien, chacune journalisée ; une candidature envoyée depuis, case cochée, réinscrit l’adresse jusqu’au prochain clic (REC-2)", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-12-13T10:00:00.000Z"));
+    const standard = seedCandidate("same@test.local", TOKEN);
+    const vvip = seedCandidate("Same@Test.local", "1".repeat(32));
+    Object.assign(vvip, { tracking_id: "CVSAMEVVIP01" });
+    const other = seedCandidate("autre@test.local", "2".repeat(32));
+
+    const response = await oneClick(TOKEN);
+    await expect(response.json()).resolves.toEqual({
+      success: true,
+      alreadyUnsubscribed: false,
+    });
+    const byId = (id: unknown) =>
+      memory.rows(cvApplications).find(row => row.id === id)!;
+    for (const application of [standard, vvip])
+      expect(byId(application.id)).toMatchObject({
+        marketing_consent: 0,
+        marketing_unsubscribed_at: expect.any(String),
+      });
+    expect(byId(other.id)).toMatchObject({
+      marketing_consent: 1,
+      marketing_unsubscribed_at: null,
+    });
+    expect(
+      memory
+        .rows(recruitmentAuditLogs)
+        .map(row => [row.application_id, row.action])
+    ).toEqual([
+      [standard.id, "unsubscribe"],
+      [vvip.id, "unsubscribe"],
+    ]);
+    // Through the other application's link: already done.
+    await expect((await oneClick("1".repeat(32))).json()).resolves.toEqual({
+      success: true,
+      alreadyUnsubscribed: true,
+    });
+
+    const campaign = {
+      title: "Mission à Genève",
+      subject: "Offre Suisse",
+      body: "Une mission à Genève, répondez par email.",
+      language: "fr" as const,
+      mode: "all_eligible" as const,
+      confirmed: true as const,
+    };
+    await admin().admin.recruitment.campaigns.send(campaign);
+    expect(state.sent.map(email => email.to)).toEqual(["autre@test.local"]);
+
+    // A new application, sent the next day with the box ticked.
+    vi.setSystemTime(new Date("2026-12-14T09:00:00.000Z"));
+    const resubscribed = seedCandidate("SAME@test.local", "3".repeat(32));
+    Object.assign(resubscribed, { tracking_id: "CVSAMENEW01" });
+    state.sent = [];
+    await admin().admin.recruitment.campaigns.send({
+      ...campaign,
+      title: "Mission à Lausanne",
+    });
+    expect(state.sent.map(email => email.to).sort()).toEqual([
+      "SAME@test.local",
+      "autre@test.local",
+    ]);
+    // The link of an older email unsubscribes it too.
+    await expect((await oneClick(TOKEN)).json()).resolves.toEqual({
+      success: true,
+      alreadyUnsubscribed: false,
+    });
+    expect(byId(resubscribed.id)).toMatchObject({
+      marketing_consent: 0,
+      marketing_unsubscribed_at: expect.any(String),
+    });
+  });
+
+  it("une campagne en anglais ouvre la page de désinscription en anglais, depuis le lien de l’email comme depuis l’adresse en un clic ouverte dans un navigateur (PUB-4)", async () => {
+    seedCandidate("camille@test.local", TOKEN);
+    const sendEmail = vi.mocked(
+      (await import("../_core/notifications")).sendRecruitmentCampaignBatch
+    );
+    sendEmail.mockClear();
+    await admin().admin.recruitment.campaigns.send({
+      title: "Mission in Geneva",
+      subject: "Offer in Switzerland",
+      body: "A mission in Geneva, reply by email.",
+      language: "en",
+      mode: "all_eligible",
+      confirmed: true,
+    });
+    const [[emails]] = sendEmail.mock.calls as unknown as Array<
+      [Array<{ html: string; text: string; headers: Record<string, string> }>]
+    >;
+    const [email] = emails!;
+    const page = `https://drahmedbenlallahom.com/recruitment/unsubscribe?token=${TOKEN}&lang=en`;
+    expect(email!.text).toContain(
+      `Unsubscribe from future recruitment opportunities: ${page}`
+    );
+    expect(email!.html).toContain(`href="${page.replace("&", "&amp;")}"`);
+    const oneClickAddress = `https://drahmedbenlallahom.com/api/recruitment/unsubscribe?token=${TOKEN}&lang=en`;
+    expect(email!.headers["List-Unsubscribe"]).toBe(`<${oneClickAddress}>`);
+
+    // Opened in a browser: the page of the link, in English, nobody unsubscribed.
+    const visit = await fetch(
+      oneClickAddress.replace("https://drahmedbenlallahom.com", baseUrl),
+      { redirect: "manual" }
+    );
+    expect(visit.status).toBe(303);
+    expect(visit.headers.get("location")).toBe(page);
+    // Posted by the mail client, it unsubscribes as in French.
+    const posted = await fetch(
+      oneClickAddress.replace("https://drahmedbenlallahom.com", baseUrl),
+      {
+        method: "POST",
+        body: new URLSearchParams({ "List-Unsubscribe": "One-Click" }),
+      }
+    );
+    expect(posted.status).toBe(200);
+    expect(memory.rows(cvApplications)[0]).toMatchObject({
+      marketing_consent: 0,
+    });
+    // An unknown language is not carried to the page.
+    const unknown = await fetch(
+      `${baseUrl}/api/recruitment/unsubscribe?token=${TOKEN}&lang=xx`,
+      { redirect: "manual" }
+    );
+    expect(unknown.headers.get("location")).toBe(
+      `https://drahmedbenlallahom.com/recruitment/unsubscribe?token=${TOKEN}`
+    );
   });
 });

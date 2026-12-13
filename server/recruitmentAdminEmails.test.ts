@@ -387,7 +387,7 @@ describe("emails envoyés depuis l’admin aux adresses saisies dans le formulai
       "Unsubscribe from future recruitment opportunities"
     );
     expect(payload!.text).toMatch(
-      /^Geneva assignment\n\nHello,\n\nAn assignment in Geneva, reply by email\.\n\nThis offer concerns your professional profile\.\n\nUnsubscribe from future recruitment opportunities: https:\/\/drahmedbenlallahom\.com\/recruitment\/unsubscribe\?token=[0-9a-f]{32}\n\nHippocampus Consulting$/
+      /^Geneva assignment\n\nHello,\n\nAn assignment in Geneva, reply by email\.\n\nThis offer concerns your professional profile\.\n\nUnsubscribe from future recruitment opportunities: https:\/\/drahmedbenlallahom\.com\/recruitment\/unsubscribe\?token=[0-9a-f]{32}&lang=en\n\nHippocampus Consulting$/
     );
     expectNoTrapText(payload!.html);
   });

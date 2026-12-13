@@ -21,6 +21,12 @@ export type TrackedCvConfirmationInput = {
   deliveryAttempt?: number;
   /** Language of the application form: French email for "fr", English otherwise (EN-02). */
   language?: string;
+  /**
+   * The answer to an application sent again (« already received », DATA-11),
+   * with a new invitation link and the form's language and first name: a
+   * key of its own (REC-3).
+   */
+  repeatedSending?: boolean;
 };
 
 export type CvConfirmationTraceEvent = {
@@ -356,6 +362,15 @@ export function buildCvConfirmationEmailEvent(
   };
 }
 
+/**
+ * Sends the confirmation of an application and records it in its chain. An
+ * application sent again (`repeatedSending`) gets its confirmation under a key
+ * of its own (REC-3): its invitation link is new, so under the key of the
+ * first email Resend would refuse it as another email (409). It is recorded as
+ * the chain's latest attempt, but for a failure over a confirmation that went
+ * out (or may have), which the candidate has: the chain, and its retry, stay
+ * as they were.
+ */
 export async function sendTrackedCvApplicationConfirmationEmail(
   input: TrackedCvConfirmationInput
 ): Promise<CvApplicationConfirmationDelivery> {
@@ -364,18 +379,35 @@ export async function sendTrackedCvApplicationConfirmationEmail(
     input.candidateFirstName,
     input.trackingId,
     input.candidatePortalInviteUrl,
-    `cv-application-confirmation-${input.trackingId}-attempt-${input.deliveryAttempt || 1}`,
+    input.repeatedSending
+      ? `cv-application-confirmation-${input.trackingId}-repeat-${randomUUID()}`
+      : `cv-application-confirmation-${input.trackingId}-attempt-${input.deliveryAttempt || 1}`,
     emailLanguageFor(input.language)
   );
 
   try {
     const db = await getDb();
     if (db) {
-      // The same key gives Resend's same id, so the same send:<id> trace: an
-      // answer « already received » (DATA-11) finds it recorded, no error.
+      let deliveryAttempt = input.deliveryAttempt;
+      if (input.repeatedSending) {
+        const chain = resolveCvConfirmationDelivery(
+          await loadConfirmationEvents(input.applicationId)
+        );
+        if (
+          delivery.status === "failed" &&
+          chain.eventType &&
+          chain.eventType !== "email.failed"
+        )
+          return delivery;
+        deliveryAttempt = chain.attempts + 1;
+      }
+      // A key sent again with the same email gives Resend's same id, so the
+      // same send:<id> trace, found recorded without an error.
       await db
         .insert(recruitmentEmailEvents)
-        .values(buildCvConfirmationEmailEvent(input, delivery))
+        .values(
+          buildCvConfirmationEmailEvent({ ...input, deliveryAttempt }, delivery)
+        )
         .onConflictDoNothing({
           target: recruitmentEmailEvents.providerEventId,
         });

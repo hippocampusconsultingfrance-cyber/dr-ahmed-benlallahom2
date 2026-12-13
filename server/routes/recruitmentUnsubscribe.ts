@@ -5,6 +5,7 @@ import {
   unsubscribeFromRecruitmentMarketing,
 } from "../routers/recruitmentPreferences";
 import { PUBLIC_APP_ORIGIN, safeErrorName } from "./routeHelpers";
+import { SITE_LANGUAGES, type SiteLanguage } from "../emailLanguage";
 
 /**
  * One-click unsubscribe of the recruitment campaigns (RGPD-19, RFC 8058). The
@@ -14,7 +15,8 @@ import { PUBLIC_APP_ORIGIN, safeErrorName } from "./routeHelpers";
  * is unsubscribed at once, without signing in, the token being the proof.
  * The answer is never a redirect (RFC 8058). A GET, which a link scanner or a
  * client opening the address sends, unsubscribes nobody: it leads to the page
- * of the link, which asks for a confirmation.
+ * of the link, which asks for a confirmation, in the language of the campaign
+ * the address carries (?lang=en, PUB-4).
  */
 export function registerRecruitmentUnsubscribeRoute(app: Express) {
   const tokenOf = (query: unknown) =>
@@ -56,6 +58,9 @@ export function registerRecruitmentUnsubscribeRoute(app: Express) {
     const page = new URL("/recruitment/unsubscribe", PUBLIC_APP_ORIGIN);
     const token = tokenOf(req.query);
     if (token.success) page.searchParams.set("token", token.data);
+    const language = (req.query as { lang?: unknown }).lang;
+    if (SITE_LANGUAGES.includes(language as SiteLanguage))
+      page.searchParams.set("lang", language as SiteLanguage);
     res.redirect(303, page.toString());
   });
 }

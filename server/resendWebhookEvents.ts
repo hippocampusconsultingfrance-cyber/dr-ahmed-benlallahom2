@@ -1,4 +1,14 @@
-import { and, desc, eq, isNotNull, isNull, lt, or } from "drizzle-orm";
+import {
+  and,
+  desc,
+  eq,
+  inArray,
+  isNotNull,
+  isNull,
+  lt,
+  or,
+  sql,
+} from "drizzle-orm";
 import type { BatchItem } from "drizzle-orm/batch";
 import {
   appointments,
@@ -82,8 +92,11 @@ function nonEmpty(statements: BatchItem<"pg">[]) {
 /**
  * The writes an event calls for: its campaign recipient's delivery status and,
  * for a bounce, a complaint or a suppression, the withdrawal of the
- * candidate's marketing consent. `onlyIfNotApplied` keeps a replay from
- * overwriting a later event or an earlier suppression.
+ * candidate's marketing consent, on every application of the address
+ * (REC-2): the email compared in lower case as PostgreSQL lowers it, so that
+ * no other application of the same candidate keeps the address in the
+ * campaigns. `onlyIfNotApplied` keeps a replay from overwriting a later event
+ * or an earlier suppression.
  */
 function eventEffects(
   db: Database,
@@ -147,7 +160,13 @@ function eventEffects(
         })
         .where(
           and(
-            eq(cvApplications.id, applicationId),
+            inArray(
+              sql`lower(${cvApplications.email})`,
+              db
+                .select({ address: sql`lower(${cvApplications.email})` })
+                .from(cvApplications)
+                .where(eq(cvApplications.id, applicationId))
+            ),
             input.onlyIfNotApplied
               ? isNull(cvApplications.marketingSuppressedAt)
               : undefined

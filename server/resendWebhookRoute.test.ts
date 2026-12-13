@@ -158,12 +158,13 @@ describe("POST /api/webhooks/resend — effets et enregistrement de l’évènem
       data: { email_id: "email-1", to: ["race@test.local"] },
     };
 
-    // The withdrawal of the marketing consent is refused, as by a trigger.
+    // The withdrawal of the marketing consent is refused, as by a trigger:
+    // our failure, not a refused signature (SEC-4).
     memory.failNext(/^update "cv_applications" set "marketing_consent"/);
     vi.spyOn(console, "error").mockImplementation(() => undefined);
     expect(await deliver("msg_integ_complaint_1", complaint)).toEqual({
-      status: 400,
-      body: "Invalid Resend webhook",
+      status: 500,
+      body: "Resend webhook processing failed",
     });
     // Nothing is left half done: no event recorded, the recipient as it was.
     expect(memory.rows(recruitmentEmailEvents)).toEqual([]);
@@ -333,5 +334,103 @@ describe("POST /api/webhooks/resend — effets et enregistrement de l’évènem
       marketing_consent: 0,
       marketing_suppressed_at: "2026-10-24 08:05:00.000",
     });
+  });
+
+  it("un rebond ou une plainte retire l’adresse de toutes les candidatures du candidat, majuscules comprises, et la campagne suivante ne lui part plus (REC-2)", async () => {
+    const campaigned = seedCandidate("double@test.local");
+    const vvip = seedCandidate("Double@Test.local", {
+      tracking_id: "CVDOUBLEVVIP01",
+      specialty: "[VVIP / Offshore] Anesthésie",
+    });
+    const other = seedCandidate("autre@test.local");
+    const [recipient] = memory.seed(recruitmentCampaignRecipients, [
+      {
+        campaign_id: 1,
+        application_id: campaigned.id,
+        recipient_email: "double@test.local",
+        delivery_status: "sent",
+        provider_email_id: "email-double",
+      },
+    ]);
+    expect(
+      await deliver("msg_double_bounce", {
+        type: "email.bounced",
+        created_at: "2026-12-13T09:00:00.000Z",
+        data: {
+          email_id: "email-double",
+          to: ["double@test.local"],
+          bounce: { message: "Mailbox does not exist" },
+        },
+      })
+    ).toEqual({ status: 200, body: { received: true } });
+    expect(recipient).toMatchObject({ delivery_status: "bounced" });
+    const byId = (id: unknown) =>
+      memory.rows(cvApplications).find(row => row.id === id)!;
+    for (const application of [campaigned, vvip])
+      expect(byId(application.id)).toMatchObject({
+        marketing_consent: 0,
+        marketing_suppressed_at: "2026-12-13 09:00:00.000",
+      });
+    expect(byId(other.id)).toMatchObject({
+      marketing_consent: 1,
+      marketing_suppressed_at: null,
+    });
+
+    await admin().admin.recruitment.campaigns.send(campaign);
+    expect(state.sentTo).toEqual(["autre@test.local"]);
+  });
+});
+
+describe("POST /api/webhooks/resend — signature refusée ou panne de l’enregistrement (SEC-4)", () => {
+  const labels = (error: { mock: { calls: unknown[][] } }) =>
+    error.mock.calls.map(([line]) => {
+      try {
+        return (JSON.parse(String(line)) as { label?: string }).label;
+      } catch {
+        return undefined;
+      }
+    });
+
+  it("une base indisponible pendant un évènement signé répond 500 et se journalise comme une panne, pas comme une signature refusée, que Resend renvoie", async () => {
+    const error = vi
+      .spyOn(console, "error")
+      .mockImplementation(() => undefined);
+    const delivered = {
+      type: "email.delivered",
+      created_at: "2026-12-13T09:00:00.000Z",
+      data: { email_id: "email-down", to: ["panne@test.local"] },
+    };
+    state.memory = null;
+    expect(await deliver("msg_database_down", delivered)).toEqual({
+      status: 500,
+      body: "Resend webhook processing failed",
+    });
+    expect(labels(error)).toEqual(["Resend webhook processing failed"]);
+
+    // A refused signature stays a 400, logged as such.
+    error.mockClear();
+    const refused = await fetch(`${baseUrl}/api/webhooks/resend`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "svix-id": "msg_forged",
+        "svix-timestamp": String(Math.floor(Date.now() / 1000)),
+        "svix-signature": "v1,Zm9yZ2Vk",
+      },
+      body: JSON.stringify(delivered),
+    });
+    expect(refused.status).toBe(400);
+    expect(await refused.text()).toBe("Invalid Resend webhook");
+    expect(labels(error)).toEqual(["Resend webhook verification failed"]);
+
+    // The database back, Resend's next delivery is recorded.
+    state.memory = memory;
+    expect(await deliver("msg_database_down", delivered)).toEqual({
+      status: 200,
+      body: { received: true },
+    });
+    expect(memory.rows(recruitmentEmailEvents)).toMatchObject([
+      { provider_event_id: "msg_database_down" },
+    ]);
   });
 });

@@ -38,26 +38,38 @@ export function registerResendWebhookRoute(app: Express) {
         res.status(500).send("Resend webhook unavailable");
         return;
       }
+      // A refused signature answers 400. Once it is verified, a failure to
+      // record the event (a database down) is ours: 500, logged as such and
+      // not as a refused signature that would send the owner to change
+      // RESEND_WEBHOOK_SECRET (SEC-4). Resend delivers the event again after
+      // either.
+      const payload = Buffer.isBuffer(req.body)
+        ? req.body.toString("utf8")
+        : String(req.body || "");
+      let event: {
+        type?: string;
+        created_at?: string;
+        data?: ResendWebhookEventData;
+      };
       try {
-        const payload = Buffer.isBuffer(req.body)
-          ? req.body.toString("utf8")
-          : String(req.body || "");
-        const event = new Webhook(webhookSecret).verify(payload, {
+        event = new Webhook(webhookSecret).verify(payload, {
           "svix-id": String(req.headers["svix-id"] || ""),
           "svix-timestamp": String(req.headers["svix-timestamp"] || ""),
           "svix-signature": String(req.headers["svix-signature"] || ""),
-        }) as {
-          type?: string;
-          created_at?: string;
-          data?: ResendWebhookEventData;
-        };
-        const providerEventId = String(req.headers["svix-id"] || "");
-        if (!providerEventId || !event.type) {
-          res.status(400).send("Invalid Resend webhook payload");
-          return;
-        }
+        }) as typeof event;
+      } catch (error) {
+        logError("Resend webhook verification failed", error, { req });
+        res.status(400).send("Invalid Resend webhook");
+        return;
+      }
+      const providerEventId = String(req.headers["svix-id"] || "");
+      if (!providerEventId || !event.type) {
+        res.status(400).send("Invalid Resend webhook payload");
+        return;
+      }
+      try {
         // The event and its effects are written together (DATA-04): a failure
-        // answers an error, and Resend's next delivery applies it all again.
+        // answers 500, and Resend's next delivery applies it all again.
         const { duplicate } = await recordResendEmailEvent({
           providerEventId,
           event: {
@@ -73,8 +85,8 @@ export function registerResendWebhookRoute(app: Express) {
             duplicate ? { received: true, duplicate: true } : { received: true }
           );
       } catch (error) {
-        logError("Resend webhook verification failed", error, { req });
-        res.status(400).send("Invalid Resend webhook");
+        logError("Resend webhook processing failed", error, { req });
+        res.status(500).send("Resend webhook processing failed");
       }
     }
   );

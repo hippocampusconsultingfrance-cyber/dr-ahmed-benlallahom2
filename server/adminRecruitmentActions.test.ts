@@ -896,6 +896,164 @@ describe("actions d’administration du recrutement", () => {
     });
   });
 
+  it("une campagne part une fois par adresse, majuscules comprises, sur sa candidature la plus récente, comme l’aperçu la liste (REC-2)", async () => {
+    // The same person: the standard pathway, VVIP, and other target countries.
+    seedCandidate(1, {
+      email: "same@test.local",
+      createdAt: "2026-10-01 09:00:00.000",
+    });
+    const latest = seedCandidate(2, {
+      email: "Same@test.local",
+      specialty: "[VVIP / Offshore] Anesthésie",
+      createdAt: "2026-11-02 09:00:00.000",
+    });
+    seedCandidate(3, {
+      email: "same@test.local",
+      target_countries: '["Suisse"]',
+      createdAt: "2026-10-15 09:00:00.000",
+    });
+    const other = seedCandidate(4);
+
+    const preview = await admin().admin.recruitment.campaigns.previewAudience({
+      mode: "all_eligible",
+    });
+    expect(preview.map(candidate => candidate.id).sort()).toEqual(
+      [latest.id, other.id].sort()
+    );
+    const result = await admin().admin.recruitment.campaigns.send({
+      title: "Offre test",
+      subject: "Offre Suisse",
+      body: "Une mission à Genève, répondez par email.",
+      language: "fr",
+      mode: "all_eligible",
+      confirmed: true,
+    });
+    expect(result).toMatchObject({ total: 2, sent: 2, failed: 0 });
+    expect([...state.sentTo].sort()).toEqual([
+      "Same@test.local",
+      "c4@test.local",
+    ]);
+    expect(memory.rows(recruitmentCampaigns)[0]).toMatchObject({
+      recipient_count: 2,
+    });
+    expect(
+      memory
+        .rows(recruitmentCampaignRecipients)
+        .map(row => row.application_id)
+        .sort()
+    ).toEqual([latest.id, other.id].sort());
+
+    // Selected by hand, the three applications still make one recipient.
+    state.sentTo = [];
+    await expect(
+      admin().admin.recruitment.campaigns.send({
+        title: "Offre test",
+        subject: "Offre Dubaï",
+        body: "Une mission à Dubaï, répondez par email.",
+        language: "fr",
+        mode: "selected",
+        selectedIds: memory
+          .rows(cvApplications)
+          .filter(row => row.id !== other.id)
+          .map(row => row.id as number),
+        confirmed: true,
+      })
+    ).resolves.toMatchObject({ total: 1, sent: 1 });
+    expect(state.sentTo).toEqual(["Same@test.local"]);
+  });
+
+  it("n’écrit plus à une adresse désinscrite ou en rebond sur une autre de ses candidatures avant le 13 décembre 2026, ni en campagne ni en relance ; une candidature envoyée depuis, case cochée, la réinscrit (REC-2)", async () => {
+    const applications = {
+      // Unsubscribed on one application only, as before the fix.
+      unsubscribed: seedCandidate(1, {
+        email: "parti@test.local",
+        marketing_consent: 0,
+        marketing_unsubscribed_at: "2026-11-01 10:00:00.000",
+        createdAt: "2026-09-01 09:00:00.000",
+      }),
+      siblingBefore: seedCandidate(2, {
+        email: "PARTI@test.local",
+        createdAt: "2026-10-01 09:00:00.000",
+      }),
+      // Bounced on one application only.
+      bounced: seedCandidate(3, {
+        email: "rebond@test.local",
+        marketing_consent: 0,
+        marketing_suppressed_at: "2026-11-05 10:00:00.000",
+        createdAt: "2026-09-01 09:00:00.000",
+      }),
+      bouncedSibling: seedCandidate(4, {
+        email: "rebond@test.local",
+        createdAt: "2026-09-02 09:00:00.000",
+      }),
+      // Sent after the unsubscription, the consent box ticked again.
+      resubscribed: seedCandidate(5, {
+        email: "parti@test.local",
+        createdAt: "2026-11-20 09:00:00.000",
+      }),
+      other: seedCandidate(6),
+    };
+    const preview = await admin().admin.recruitment.campaigns.previewAudience({
+      mode: "all_eligible",
+    });
+    expect(preview.map(candidate => candidate.id).sort()).toEqual(
+      [applications.resubscribed.id, applications.other.id].sort()
+    );
+    await expect(
+      admin().admin.recruitment.campaigns.send({
+        title: "Offre test",
+        subject: "Offre Suisse",
+        body: "Une mission à Genève, répondez par email.",
+        language: "fr",
+        mode: "selected",
+        selectedIds: [
+          applications.siblingBefore.id as number,
+          applications.bouncedSibling.id as number,
+          applications.other.id as number,
+        ],
+        confirmed: true,
+      })
+    ).resolves.toMatchObject({ total: 1, sent: 1 });
+    expect(state.sentTo).toEqual(["c6@test.local"]);
+
+    // A campaign sent before the fix, whose recipients failed: the addresses
+    // that withdrew on another application are skipped, not retried.
+    const [campaign] = memory.seed(recruitmentCampaigns, [
+      {
+        title: "Ancienne offre",
+        subject: "Offre",
+        body: "Une mission, répondez par email.",
+        language: "fr",
+        audience_mode: "all_eligible",
+        recipient_count: 3,
+        status: "partially_sent",
+        created_by_open_id: "user_owner",
+      },
+    ]);
+    memory.seed(
+      recruitmentCampaignRecipients,
+      [
+        applications.siblingBefore,
+        applications.bouncedSibling,
+        applications.resubscribed,
+      ].map(application => ({
+        campaign_id: campaign!.id,
+        application_id: application.id,
+        recipient_email: application.email,
+        delivery_status: "failed",
+        error: "fetch failed",
+      }))
+    );
+    state.sentTo = [];
+    await expect(
+      admin().admin.recruitment.campaigns.retryFailed({
+        campaignId: campaign!.id as number,
+        confirmed: true,
+      })
+    ).resolves.toMatchObject({ attempted: 3, sent: 1, skipped: 2 });
+    expect(state.sentTo).toEqual(["parti@test.local"]);
+  });
+
   it("rapporte l’issue réelle d’une relance d’analyse ou de copie Drive (ADM-REC-02, ADM-DRIVE-01)", () => {
     expect(
       reanalysisOutcome(
