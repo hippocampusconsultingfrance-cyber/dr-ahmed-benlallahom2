@@ -191,11 +191,12 @@ describe("appointments.create — plafond de créneaux retenus par email", () =>
 describe("appointments.create — maintien avant paiement et session Checkout (P0/P1)", () => {
   const confirmationUrl = (
     status: "success" | "canceled",
-    trackingId: string
+    trackingId: string,
+    lang = ""
   ) =>
     status === "success"
-      ? `https://drahmedbenlallahom.com/booking/confirmation?status=success&trackingId=${trackingId}&session_id={CHECKOUT_SESSION_ID}`
-      : "https://drahmedbenlallahom.com/booking/confirmation?status=canceled&session_id={CHECKOUT_SESSION_ID}";
+      ? `https://drahmedbenlallahom.com/booking/confirmation?status=success&trackingId=${trackingId}${lang}&session_id={CHECKOUT_SESSION_ID}`
+      : `https://drahmedbenlallahom.com/booking/confirmation?status=canceled${lang}&session_id={CHECKOUT_SESSION_ID}`;
 
   it("retient le créneau sans le confirmer, et la session Stripe expire avec ce maintien, sans code promotionnel", async () => {
     const db = fakeDb(0);
@@ -280,11 +281,31 @@ describe("appointments.create — maintien avant paiement et session Checkout (P
       Math.floor(holdExpiresAt.getTime() / 1000)
     );
     expect(stripeParams).not.toHaveProperty("allow_promotion_codes");
+    // Booked in English, back from Stripe in English (PUB-5).
     expect(stripeParams.success_url).toBe(
-      confirmationUrl("success", held.trackingId)
+      confirmationUrl("success", held.trackingId, "&lang=en")
     );
     expect(stripeParams.cancel_url).toBe(
-      confirmationUrl("canceled", held.trackingId)
+      confirmationUrl("canceled", held.trackingId, "&lang=en")
+    );
+  });
+
+  it("renvoie le patient de Stripe dans la langue de sa réservation, même quand son navigateur ne la garde pas (PUB-5)", async () => {
+    mocks.getDb.mockResolvedValue(fakeDb(0));
+    const result = await appRouter
+      .createCaller(publicContext())
+      .appointments.create({
+        ...bookingInput(),
+        language: "de",
+      } as ReturnType<typeof bookingInput>);
+
+    const [stripeParams] = mocks.stripeCreate.mock.calls[0];
+    // Stripe's placeholder left as written, for Stripe to replace.
+    expect(stripeParams.success_url).toBe(
+      confirmationUrl("success", result.trackingId, "&lang=de")
+    );
+    expect(stripeParams.cancel_url).toBe(
+      confirmationUrl("canceled", result.trackingId, "&lang=de")
     );
   });
 

@@ -10,6 +10,7 @@ import {
   clientBriefCandidates,
 } from "../../../drizzle/schema";
 import { eq, and, or, sql, inArray, isNotNull, type SQL } from "drizzle-orm";
+import { alias } from "drizzle-orm/pg-core";
 import {
   certificationFacts,
   languageFacts,
@@ -71,6 +72,19 @@ export const scoreAtLeastOrUnavailable = (minimumScore: number) =>
 
 /** Best verified score first: a plain DESC would put the dossiers without one first in PostgreSQL, and a limit would then keep only them. */
 export const verifiedScoreFirst = sql`${verifiedRecruitmentScore} DESC NULLS LAST`;
+
+const withdrawnApplications = alias(cvApplications, "withdrawn_applications");
+
+/**
+ * An application whose address has not withdrawn its marketing consent since
+ * it was sent (REC-2), for the pool, its export, its count and the campaigns.
+ * An unsubscription, a bounce or a complaint reaches every application of the
+ * address, the email compared in lower case, since 13 December 2026; one
+ * recorded earlier on a single application counts the same for the others
+ * sent before it. An application sent after it, the consent box ticked again,
+ * is a new consent and is kept.
+ */
+export const addressNotWithdrawnSinceApplied = sql`NOT EXISTS (SELECT 1 FROM ${cvApplications} ${withdrawnApplications} WHERE lower(${withdrawnApplications.email}) = lower(${cvApplications.email}) AND (${withdrawnApplications.marketingUnsubscribedAt} >= ${cvApplications.createdAt} OR ${withdrawnApplications.marketingSuppressedAt} >= ${cvApplications.createdAt}))`;
 
 type AdminDb = NonNullable<Awaited<ReturnType<typeof getDb>>>;
 

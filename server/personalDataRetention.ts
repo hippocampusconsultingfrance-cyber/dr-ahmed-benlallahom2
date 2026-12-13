@@ -470,6 +470,8 @@ export async function runPersonalDataRetention(
       recruitmentEmailEvents.id,
       and(
         isNull(recruitmentEmailEvents.applicationId),
+        // Not the checkpoint of the confirmations' retry, which names no one.
+        ne(recruitmentEmailEvents.eventType, "internal.cursor"),
         lt(
           recruitmentEmailEvents.occurredAt,
           new Date(now.getTime() - PATIENT_EMAIL_EVENT_RETENTION_DAYS * DAY_MS)

@@ -63,6 +63,7 @@ import {
   adminSearchInput,
 } from "../../adminSearch";
 import {
+  addressNotWithdrawnSinceApplied,
   verifiedRecruitmentScore,
   scoreAtLeastOrUnavailable,
   verifiedScoreFirst,
@@ -1378,7 +1379,7 @@ export const adminRecruitmentRouter = router({
     const [candidateStats] = await db
       .select({
         total: sql<number>`COUNT(*)`,
-        marketingEligible: sql<number>`SUM(CASE WHEN ${cvApplications.marketingConsent} = 1 AND ${cvApplications.marketingUnsubscribedAt} IS NULL AND ${cvApplications.marketingSuppressedAt} IS NULL THEN 1 ELSE 0 END)`,
+        marketingEligible: sql<number>`SUM(CASE WHEN ${cvApplications.marketingConsent} = 1 AND ${cvApplications.marketingUnsubscribedAt} IS NULL AND ${cvApplications.marketingSuppressedAt} IS NULL AND ${addressNotWithdrawnSinceApplied} THEN 1 ELSE 0 END)`,
         analysesQueued: sql<number>`SUM(CASE WHEN ${cvApplications.analysisStatus} = 'queued' THEN 1 ELSE 0 END)`,
         analysesInProgress: sql<number>`SUM(CASE WHEN ${cvApplications.analysisStatus} IN ('extracting', 'analyzing') THEN 1 ELSE 0 END)`,
         analysesCompleted: sql<number>`SUM(CASE WHEN ${cvApplications.analysisStatus} = 'completed' THEN 1 ELSE 0 END)`,
@@ -1503,7 +1504,9 @@ export const adminRecruitmentRouter = router({
         conditions.push(
           eq(cvApplications.marketingConsent, 1),
           isNull(cvApplications.marketingUnsubscribedAt),
-          isNull(cvApplications.marketingSuppressedAt)
+          isNull(cvApplications.marketingSuppressedAt),
+          // Never an address withdrawn on another of its applications (REC-2).
+          addressNotWithdrawnSinceApplied
         );
       }
       const rows = await db

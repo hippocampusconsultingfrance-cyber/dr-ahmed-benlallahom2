@@ -237,6 +237,25 @@ export function consultationCheckoutProductData(
   };
 }
 
+/**
+ * Pages où Stripe renvoie le patient, dans la langue de sa réservation
+ * (PUB-5) : un navigateur qui ne garde aucune préférence les afficherait
+ * sinon en français. Le français, langue par défaut, n’ajoute rien. Écrites à
+ * la main, pas avec URL, qui encoderait le {CHECKOUT_SESSION_ID} de Stripe.
+ */
+function checkoutReturnUrls(trackingId: string, language: string) {
+  const lang =
+    language !== "fr" &&
+    (SITE_LANGUAGES as readonly string[]).includes(language)
+      ? `&lang=${language}`
+      : "";
+  const confirmation = `${getSafeCheckoutOrigin()}/booking/confirmation`;
+  return {
+    success_url: `${confirmation}?status=success&trackingId=${encodeURIComponent(trackingId)}${lang}&session_id={CHECKOUT_SESSION_ID}`,
+    cancel_url: `${confirmation}?status=canceled${lang}&session_id={CHECKOUT_SESSION_ID}`,
+  };
+}
+
 /** Montant en centimes écrit comme les colonnes base_price et final_price (« 150.00 »). */
 function decimalAmount(cents: number): string {
   return (cents / 100).toFixed(2);
@@ -658,8 +677,7 @@ export const appointmentsRouter = router({
             customer_email: input.customerEmail,
             metadata: { trackingId, customerName: input.customerName },
             expires_at: stripeExpiresAt(holdExpiresAt),
-            success_url: `${getSafeCheckoutOrigin()}/booking/confirmation?status=success&trackingId=${encodeURIComponent(trackingId)}&session_id={CHECKOUT_SESSION_ID}`,
-            cancel_url: `${getSafeCheckoutOrigin()}/booking/confirmation?status=canceled&session_id={CHECKOUT_SESSION_ID}`,
+            ...checkoutReturnUrls(trackingId, input.language),
           });
           if (!session.id || !session.url)
             throw new Error("stripe_checkout_session_unavailable");
@@ -863,8 +881,7 @@ export const appointmentsRouter = router({
             customerName: appointment.customerName,
           },
           expires_at: stripeExpiresAt(appointment.holdExpiresAt),
-          success_url: `${getSafeCheckoutOrigin()}/booking/confirmation?status=success&trackingId=${encodeURIComponent(input.trackingId)}&session_id={CHECKOUT_SESSION_ID}`,
-          cancel_url: `${getSafeCheckoutOrigin()}/booking/confirmation?status=canceled&session_id={CHECKOUT_SESSION_ID}`,
+          ...checkoutReturnUrls(input.trackingId, appointment.language),
         });
 
         if (session.id) {

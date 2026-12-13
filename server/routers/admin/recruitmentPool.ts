@@ -6,6 +6,7 @@ import { eq, and, sql, desc, isNull } from "drizzle-orm";
 import { RECRUITMENT_ANALYSIS_PROMPT_VERSION } from "../../recruitmentAnalysis";
 import { adminFilterContains } from "../../adminSearch";
 import {
+  addressNotWithdrawnSinceApplied,
   verifiedRecruitmentScore,
   scoreAtLeastOrUnavailable,
   verifiedScoreFirst,
@@ -35,6 +36,8 @@ export const adminRecruitmentPoolRouter = router({
         eq(cvApplications.marketingConsent, 1),
         isNull(cvApplications.marketingUnsubscribedAt),
         isNull(cvApplications.marketingSuppressedAt),
+        // Not an address withdrawn on another of its applications (REC-2), as campaigns.
+        addressNotWithdrawnSinceApplied,
         sql`${cvApplications.status} NOT IN ('rejected', 'archived')`,
       ];
       if (input?.specialty)

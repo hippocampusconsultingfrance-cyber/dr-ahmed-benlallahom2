@@ -4,7 +4,9 @@
  * It plugs into drizzle's `pg-proxy` driver and executes the small SQL subset
  * drizzle generates for the queries of this code base (single-table SELECT
  * [DISTINCT] / INSERT / UPDATE / DELETE with AND/OR/IN/IS NULL predicates, IN
- * (SELECT one column FROM a table [WHERE …]) without correlation, lower(), translate(),
+ * (SELECT one column FROM a table [WHERE …]) without correlation, [NOT] EXISTS
+ * (SELECT … FROM a table [alias] [WHERE …]) correlated through the outer
+ * query's qualified columns, lower(), translate(),
  * replace(), normalize(), the || concatenation, LIKE / ILIKE with the backslash
  * escape, CASE, COUNT(*) and SUM() over the rows read, ORDER BY, LIMIT,
  * RETURNING, ON CONFLICT DO NOTHING / DO UPDATE [WHERE]). Anything else throws, so a
@@ -118,7 +120,7 @@ function tokenize(sqlText: string): Token[] {
 type Expr =
   | { type: "param"; index: number }
   | { type: "literal"; value: Value }
-  | { type: "column"; name: string }
+  | { type: "column"; name: string; table?: string }
   | { type: "binary"; op: string; left: Expr; right: Expr }
   | { type: "isNull"; expr: Expr; negated: boolean }
   | { type: "in"; expr: Expr; list: Expr[]; negated: boolean }
@@ -129,6 +131,12 @@ type Expr =
       rows: () => Row[];
       where: Expr | null;
       negated: boolean;
+    }
+  | {
+      type: "exists";
+      alias: string;
+      rows: () => Row[];
+      where: Expr | null;
     }
   | {
       type: "like";
@@ -318,7 +326,32 @@ class Parser {
       this.next();
       expr = { type: "literal", value: token.text };
     } else if (token.kind === "ident") {
-      expr = { type: "column", name: this.columnRef() };
+      const first = this.ident();
+      expr = this.acceptPunct(".")
+        ? { type: "column", table: first, name: this.ident() }
+        : { type: "column", name: first };
+    } else if (
+      token.kind === "word" &&
+      token.text === "exists" &&
+      this.peek(1)?.text === "("
+    ) {
+      // EXISTS (SELECT … FROM "table" ["alias"] [WHERE …]): the select list is never read.
+      this.next();
+      this.expectPunct("(");
+      this.expectWord("select");
+      do this.expression();
+      while (this.acceptPunct(","));
+      this.expectWord("from");
+      const table = this.ident();
+      const alias = this.peek()?.kind === "ident" ? this.ident() : table;
+      const where = this.acceptWord("where") ? this.expression() : null;
+      this.expectPunct(")");
+      expr = {
+        type: "exists",
+        alias,
+        rows: () => this.tableRows(table),
+        where,
+      };
     } else if (token.kind === "word" && token.text === "null") {
       this.next();
       expr = { type: "literal", value: null };
@@ -476,6 +509,21 @@ function likePatternSource(pattern: string) {
   return source;
 }
 
+/**
+ * The row an EXISTS subquery reads, with the outer row it is correlated to:
+ * the outer row's columns, and its own under "alias.column". An unqualified
+ * column is its own first, as in PostgreSQL; one qualified by another table
+ * (the outer query's) is the outer row's.
+ */
+const subqueryRows = new WeakMap<Row, Row>();
+function correlatedRow(outer: Row, alias: string, inner: Row): Row {
+  const row: Row = { ...outer };
+  for (const [column, value] of Object.entries(inner))
+    row[`${alias}.${column}`] = value;
+  subqueryRows.set(row, inner);
+  return row;
+}
+
 function evaluate(expr: Expr, row: Row, params: unknown[], now: string): Value {
   switch (expr.type) {
     case "param":
@@ -483,10 +531,27 @@ function evaluate(expr: Expr, row: Row, params: unknown[], now: string): Value {
     case "literal":
       return expr.value;
     case "column": {
+      if (expr.table && `${expr.table}.${expr.name}` in row)
+        return row[`${expr.table}.${expr.name}`] ?? null;
+      const inner = expr.table ? undefined : subqueryRows.get(row);
+      if (inner && expr.name in inner) return inner[expr.name] ?? null;
       if (!(expr.name in row))
         throw new Error(`memoryPgProxy: unknown column ${expr.name}`);
       return row[expr.name] ?? null;
     }
+    case "exists":
+      return expr
+        .rows()
+        .some(
+          inner =>
+            !expr.where ||
+            evaluate(
+              expr.where,
+              correlatedRow(row, expr.alias, inner),
+              params,
+              now
+            ) === true
+        );
     case "now":
       return now;
     case "lower": {

@@ -220,7 +220,7 @@ describe("RGPD-09 — sessions candidat et envois après paiement", () => {
 });
 
 describe("OPS-2 — suivi des emails hors recrutement : 90 jours", () => {
-  it("supprime le suivi d’un email au patient de plus de 90 jours, garde le récent et celui d’une candidature", async () => {
+  it("supprime le suivi d’un email au patient de plus de 90 jours, garde le récent, celui d’une candidature et le point de reprise des confirmations", async () => {
     const event = (
       providerEventId: string,
       occurredAt: Date,
@@ -236,14 +236,31 @@ describe("OPS-2 — suivi des emails hors recrutement : 90 jours", () => {
       }),
       occurred_at: occurredAt,
     });
-    const [, recent, application] = memory.seed(recruitmentEmailEvents, [
-      event("evt_old", daysAgo(91)),
-      event("evt_recent", daysAgo(89)),
-      // Follows its dossier (2 years after the candidate's latest activity).
-      event("evt_application", daysAgo(200), 7),
-    ]);
+    const [, recent, application, cursor] = memory.seed(
+      recruitmentEmailEvents,
+      [
+        event("evt_old", daysAgo(91)),
+        event("evt_recent", daysAgo(89)),
+        // Follows its dossier (2 years after the candidate's latest activity).
+        event("evt_application", daysAgo(200), 7),
+        // The confirmations' retry checkpoint, untouched with no failure to retry: no one's email.
+        {
+          provider_event_id: "internal:cv_confirmation_retry_cursor:v1",
+          provider_email_id: null,
+          application_id: null,
+          event_type: "internal.cursor",
+          recipient_email: null,
+          payload: JSON.stringify({ lastScannedFailedEventId: null }),
+          occurred_at: daysAgo(120),
+        },
+      ]
+    );
     expect(await run()).toMatchObject({ patientEmailEvents: 1 });
-    expect(ids(recruitmentEmailEvents)).toEqual([recent!.id, application!.id]);
+    expect(ids(recruitmentEmailEvents)).toEqual([
+      recent!.id,
+      application!.id,
+      cursor!.id,
+    ]);
   });
 });
 

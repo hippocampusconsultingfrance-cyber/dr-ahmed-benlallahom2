@@ -136,6 +136,11 @@ expressément.
   nombres), dans le journal de recrutement.
 - **Trace des actions de l’administration** : sans donnée personnelle de la
   personne, 90 jours.
+- **Suivi d’un email signalé après l’effacement** : Resend peut signaler
+  plus tard un email parti avant (livré en retard, ouvert, lien cliqué) ; ce
+  suivi est alors enregistré à nouveau avec l’adresse et le sujet (référence
+  du rendez-vous). Il est supprimé 90 jours après l’événement, ou tout de
+  suite par un nouvel **Effacer / anonymiser**.
 
 ## 5. Suppressions automatiques
 

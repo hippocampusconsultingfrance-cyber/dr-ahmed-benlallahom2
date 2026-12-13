@@ -1054,6 +1054,78 @@ describe("actions d’administration du recrutement", () => {
     expect(state.sentTo).toEqual(["parti@test.local"]);
   });
 
+  it("l’aperçu d’une campagne à tous les éligibles lit les désinscriptions dans sa requête, sans un paramètre par adresse que PostgreSQL limite à 65 535 (REC-2)", async () => {
+    for (let index = 1; index <= 250; index += 1) seedCandidate(index);
+    const before = memory.statements.length;
+    const preview = await admin().admin.recruitment.campaigns.previewAudience({
+      mode: "all_eligible",
+    });
+    expect(preview).toHaveLength(200);
+    const reads = memory.statements
+      .slice(before)
+      .filter(statement => statement.sql.includes('from "cv_applications"'));
+    expect(reads).toHaveLength(1);
+    expect(reads[0]!.params.length).toBeLessThan(10);
+  });
+
+  it("le vivier, son export et le compte du tableau de bord laissent de côté, comme les campagnes, une adresse désinscrite ou en rebond sur une autre de ses candidatures avant le 13 décembre 2026 (REC-2)", async () => {
+    // Withdrawn on one application only, as before the fix.
+    seedCandidate(1, {
+      email: "parti@test.local",
+      marketing_consent: 0,
+      marketing_unsubscribed_at: "2026-11-01 10:00:00.000",
+      createdAt: "2026-09-01 09:00:00.000",
+    });
+    const siblingBefore = seedCandidate(2, {
+      email: "PARTI@test.local",
+      createdAt: "2026-10-01 09:00:00.000",
+    });
+    seedCandidate(3, {
+      email: "rebond@test.local",
+      marketing_consent: 0,
+      marketing_suppressed_at: "2026-11-05 10:00:00.000",
+      createdAt: "2026-09-01 09:00:00.000",
+    });
+    const bouncedSibling = seedCandidate(4, {
+      email: "rebond@test.local",
+      createdAt: "2026-09-02 09:00:00.000",
+    });
+    // Sent after the unsubscription, the consent box ticked again.
+    const resubscribed = seedCandidate(5, {
+      email: "parti@test.local",
+      createdAt: "2026-11-20 09:00:00.000",
+    });
+    const other = seedCandidate(6);
+
+    const pool = await admin().admin.recruitment.pool.list();
+    expect(pool.map(candidate => candidate.id).sort()).toEqual(
+      [resubscribed.id, other.id].sort()
+    );
+    expect(
+      (await admin().admin.recruitment.dashboard())!.candidateStats
+    ).toMatchObject({ total: 6, marketingEligible: 2 });
+
+    const exported = await admin().admin.recruitment.exportCsv({
+      type: "pool",
+      candidateIds: [
+        siblingBefore.id as number,
+        bouncedSibling.id as number,
+        other.id as number,
+      ],
+    });
+    expect(exported.count).toBe(1);
+    expect(exported.csv).toContain("c6@test.local");
+    expect(exported.csv).not.toMatch(/parti@|rebond@/i);
+    await expect(
+      admin().admin.recruitment.exportCsv({
+        type: "pool",
+        candidateIds: [siblingBefore.id as number],
+      })
+    ).rejects.toThrow(
+      "Aucun des candidats sélectionnés ne peut plus être exporté (refusé, archivé ou désinscrit)."
+    );
+  });
+
   it("rapporte l’issue réelle d’une relance d’analyse ou de copie Drive (ADM-REC-02, ADM-DRIVE-01)", () => {
     expect(
       reanalysisOutcome(
