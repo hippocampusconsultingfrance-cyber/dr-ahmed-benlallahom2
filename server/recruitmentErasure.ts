@@ -45,17 +45,12 @@ import { mutationRowCount } from "./dbMutation";
 import { hashSecurityValue } from "./candidateSecurity";
 import {
   deleteCvCopiesFromGoogleDrive,
+  ERASURE_PENDING_DRIVE_PREFIX,
   type GoogleDriveCopyDeletion,
 } from "./googleDriveExport";
 import { storageDelete, storageListKeys } from "./storage";
 
-/**
- * Marker kept on a scrubbed `cv_google_drive_export_jobs` row when the Drive
- * copy of an erased dossier could not be deleted yet. The row holds only the
- * opaque Drive file id and the pseudonymous tracking id needed to finish the
- * deletion; the retry worker removes it once Drive confirms.
- */
-export const ERASURE_PENDING_DRIVE_PREFIX = "erasure_pending_drive_delete:";
+export { ERASURE_PENDING_DRIVE_PREFIX };
 
 /** A job started within this delay may still write to the dossier. */
 const ACTIVE_JOB_WINDOW_MS = 15 * 60_000;

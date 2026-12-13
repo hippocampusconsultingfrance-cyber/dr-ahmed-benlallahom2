@@ -17,6 +17,8 @@ const {
   default: VvipOffshorePage,
   createInitialForm,
   VVIP_ENVIRONMENTS,
+  VVIP_OTHER_SPECIALTY,
+  VVIP_SPECIALTY_VALUES,
   vvipFieldsToCorrect,
   vvipInvalidFields,
   vvipOffshoreCopy,
@@ -25,13 +27,7 @@ const { reportFieldsToCorrect } = await import("@/lib/formFieldsToCorrect");
 
 const languages = ["fr", "en", "de", "zh"] as const;
 // What the page refuses when sent empty, before the anti-bot check has given a token.
-const emptyFormFields = vvipInvalidFields(
-  createInitialForm(),
-  null,
-  null,
-  "",
-  "fr"
-);
+const emptyFormFields = vvipInvalidFields(createInitialForm(), null, null, "");
 const oversizedCv = {
   name: "cv.pdf",
   size: 4 * 1024 * 1024 + 1,
@@ -60,69 +56,63 @@ afterEach(() => {
 });
 
 describe("A11Y-03 — formulaire VVIP refusé avant l’envoi", () => {
-  it.each(languages)(
-    "refuse les champs dans l’ordre du formulaire, sans spécialité choisie d’avance (%s)",
-    language => {
-      const empty = createInitialForm();
-      const specialties = vvipOffshoreCopy[language].specialties;
-      const complete = {
-        ...empty,
-        firstName: "Amina",
-        lastName: "Haddad",
-        email: "amina@example.org",
-        specialty: specialties[0],
-        environments: [VVIP_ENVIRONMENTS[1].value],
-        targetCountries: ["Qatar"],
-        gdprConsent: true,
-      };
+  it("refuse les champs dans l’ordre du formulaire, sans spécialité choisie d’avance, quelle que soit la langue de la page", () => {
+    const empty = createInitialForm();
+    const complete = {
+      ...empty,
+      firstName: "Amina",
+      lastName: "Haddad",
+      email: "amina@example.org",
+      // Sent in French whatever the language of the page.
+      specialty: VVIP_SPECIALTY_VALUES[0],
+      environments: [VVIP_ENVIRONMENTS[1].value],
+      targetCountries: ["Qatar"],
+      gdprConsent: true,
+    };
 
-      // REC-11: the specialty and the target countries are the candidate's to choose.
-      expect([...vvipInvalidFields(empty, null, null, "", language)]).toEqual([
-        "firstName",
-        "lastName",
-        "email",
-        "specialty",
-        "environments",
-        "targetCountries",
-        "diplomaCountry",
-        "cv",
-        "gdprConsent",
-        "turnstile",
-      ]);
-      expect([
-        ...vvipInvalidFields(complete, acceptedCv, "token", "MA", language),
-      ]).toEqual([]);
-      // The last specialty of the page's language asks for the typed one.
-      expect([
-        ...vvipInvalidFields(
-          { ...complete, specialty: specialties[specialties.length - 1] },
-          oversizedCv,
-          "token",
-          "MA",
-          language
-        ),
-      ]).toEqual(["specialtyCustom", "cv"]);
-      expect([
-        ...vvipInvalidFields(
-          { ...complete, specialty: "" },
-          acceptedCv,
-          "token",
-          "MA",
-          language
-        ),
-      ]).toEqual(["specialty"]);
-      // « Autre pays » asks for the country typed, as on the standard form.
-      expect([
-        ...vvipInvalidFields(
-          { ...complete, targetCountries: ["Autre pays / Mobilité mondiale"] },
-          acceptedCv,
-          "token",
-          "MA",
-          language
-        ),
-      ]).toEqual(["otherTargetCountry"]);
-    }
-  );
+    // REC-11: the specialty and the target countries are the candidate's to choose.
+    expect([...vvipInvalidFields(empty, null, null, "")]).toEqual([
+      "firstName",
+      "lastName",
+      "email",
+      "specialty",
+      "environments",
+      "targetCountries",
+      "diplomaCountry",
+      "cv",
+      "gdprConsent",
+      "turnstile",
+    ]);
+    expect([...vvipInvalidFields(complete, acceptedCv, "token", "MA")]).toEqual(
+      []
+    );
+    // The last specialty asks for the typed one.
+    expect([
+      ...vvipInvalidFields(
+        { ...complete, specialty: VVIP_OTHER_SPECIALTY },
+        oversizedCv,
+        "token",
+        "MA"
+      ),
+    ]).toEqual(["specialtyCustom", "cv"]);
+    expect([
+      ...vvipInvalidFields(
+        { ...complete, specialty: "" },
+        acceptedCv,
+        "token",
+        "MA"
+      ),
+    ]).toEqual(["specialty"]);
+    // « Autre pays » asks for the country typed, as on the standard form.
+    expect([
+      ...vvipInvalidFields(
+        { ...complete, targetCountries: ["Autre pays / Mobilité mondiale"] },
+        acceptedCv,
+        "token",
+        "MA"
+      ),
+    ]).toEqual(["otherTargetCountry"]);
+  });
 
   it("nomme chaque champ à reprendre au lieu de ne parler que du CV, et place le focus sur le premier", () => {
     const { flush, focused } = stubFocus();

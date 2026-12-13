@@ -66,17 +66,23 @@ vi.mock("./_core/notification", () => ({
 }));
 vi.mock("./storage", () => ({
   storageGetSignedUrl: vi.fn(async (key: string) => `https://blob.test/${key}`),
+  storageDelete: vi.fn(async () => undefined),
+  storageListKeys: vi.fn(async () => []),
 }));
 
 const {
   deleteCvCopiesFromGoogleDrive,
   encryptGoogleDriveRefreshToken,
+  ERASURE_PENDING_DRIVE_PREFIX,
   googleDriveExportStatus,
   processDueCvGoogleDriveExports,
   recoverStaleCvGoogleDriveExportJobs,
   requeueGoogleDriveExportsAfterReconnection,
   saveGoogleDriveConnection,
 } = await import("./googleDriveExport");
+const { retryPendingGoogleDriveErasures } = await import(
+  "./recruitmentErasure"
+);
 const { appRouter } = await import("./routers");
 
 let memory: MemoryPg;
@@ -511,6 +517,76 @@ describe("Google Drive déconnecté (REC-09)", () => {
     expect(
       await admin().admin.recruitment.driveExport.retryAllFailed()
     ).toMatchObject({ requeued: 0, processed: 0 });
+  });
+
+  it("« Relancer toutes les copies échouées » laisse les copies Drive d’un dossier effacé à la reprise des effacements, qui les supprime ensuite (audit du 13 décembre, REC-1)", async () => {
+    seedConnection();
+    const failed = seedCopy(1, {
+      status: "failed",
+      attempts: 5,
+      last_error: "google_drive_upload_500_Backend Error",
+    });
+    // The two markers an erasure leaves when Drive refused the deletion: an
+    // export job it updated, and one it inserted (no job existed, maxAttempts 0).
+    // Their dossier is gone: only the job row is left.
+    memory.seed(cvGoogleDriveExportJobs, [
+      {
+        application_id: 9001,
+        status: "failed",
+        attempts: 2,
+        max_attempts: 5,
+        drive_file_id: "drive-erased-1",
+        last_error: `${ERASURE_PENDING_DRIVE_PREFIX}CVERASED00000001`,
+        scheduled_for: new Date(Date.now() - 60_000),
+      },
+      {
+        application_id: 9002,
+        status: "failed",
+        attempts: 0,
+        max_attempts: 0,
+        drive_file_id: "drive-erased-2",
+        last_error: `${ERASURE_PENDING_DRIVE_PREFIX}CVERASED00000002`,
+        scheduled_for: new Date(Date.now() - 60_000),
+      },
+    ]);
+
+    expect(await admin().admin.recruitment.driveExport.status()).toMatchObject({
+      failedExports: 1,
+    });
+    expect(
+      await admin().admin.recruitment.driveExport.retryAllFailed()
+    ).toMatchObject({ requeued: 1, processed: 1, copied: 1 });
+    expect(copyOf(failed).status).toBe("completed");
+    expect(copyOf(9001)).toMatchObject({
+      status: "failed",
+      attempts: 2,
+      last_error: `${ERASURE_PENDING_DRIVE_PREFIX}CVERASED00000001`,
+    });
+    expect(copyOf(9002)).toMatchObject({
+      status: "failed",
+      attempts: 0,
+      last_error: `${ERASURE_PENDING_DRIVE_PREFIX}CVERASED00000002`,
+    });
+
+    // The daily erasure retry still finds both and deletes the copies.
+    const deletions: Array<{ trackingId: string; knownFileIds: string[] }> = [];
+    await expect(
+      retryPendingGoogleDriveErasures(10, async request => {
+        deletions.push(request);
+        return { status: "deleted", deleted: 1, error: null };
+      })
+    ).resolves.toEqual({ processed: 2, completed: 2, pending: 0 });
+    expect(deletions).toEqual(
+      expect.arrayContaining([
+        { trackingId: "CVERASED00000001", knownFileIds: ["drive-erased-1"] },
+        { trackingId: "CVERASED00000002", knownFileIds: ["drive-erased-2"] },
+      ])
+    );
+    expect(
+      memory
+        .rows(cvGoogleDriveExportJobs)
+        .filter(row => [9001, 9002].includes(row.application_id as number))
+    ).toEqual([]);
   });
 
   it("« Relancer toutes les copies échouées » qui découvre le refus de Google : une seule requête, « connexion à renouveler », aucun échec compté", async () => {

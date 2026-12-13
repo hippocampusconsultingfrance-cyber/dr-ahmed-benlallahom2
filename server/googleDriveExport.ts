@@ -609,8 +609,20 @@ export async function saveGoogleDriveConnection(input: {
 }
 
 /**
+ * Marker kept on a scrubbed `cv_google_drive_export_jobs` row when the Drive
+ * copy of an erased dossier could not be deleted yet. The row holds only the
+ * opaque Drive file id and the pseudonymous tracking id needed to finish the
+ * deletion; the erasure retry worker (recruitmentErasure.ts) removes it once
+ * Drive confirms.
+ */
+export const ERASURE_PENDING_DRIVE_PREFIX = "erasure_pending_drive_delete:";
+
+/**
  * Failed copies a new attempt can fix: not those of a CV refused by the
- * security check (`cv_rejected`, `cv_validation_failed`) or of an erased dossier.
+ * security check (`cv_rejected`, `cv_validation_failed`) or of an erased
+ * dossier, whether its copy is gone (`application_missing`) or still has to be
+ * deleted from Drive: requeued as a copy, that marker would be lost and the
+ * erasure retry worker would never delete the copy.
  */
 function retryableFailedGoogleDriveExport() {
   return and(
@@ -619,6 +631,10 @@ function retryableFailedGoogleDriveExport() {
       isNull(cvGoogleDriveExportJobs.lastError),
       and(
         notLike(cvGoogleDriveExportJobs.lastError, "cv_%"),
+        notLike(
+          cvGoogleDriveExportJobs.lastError,
+          `${ERASURE_PENDING_DRIVE_PREFIX}%`
+        ),
         ne(cvGoogleDriveExportJobs.lastError, "application_missing")
       )
     )

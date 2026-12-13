@@ -41,6 +41,8 @@ const {
   default: VvipOffshorePage,
   vvipOffshoreCopy,
   VVIP_CUSTOM_SPECIALTY_MAX_LENGTH,
+  VVIP_OTHER_SPECIALTY,
+  VVIP_SPECIALTY_VALUES,
 } = await import("./VvipOffshorePage");
 const { countryOptions, professionalLanguageOptions } = await import(
   "./RecruitmentPage"
@@ -281,11 +283,55 @@ describe("envoi de la candidature VVIP offshore", () => {
             element.props.placeholder === copy.certificationsPlaceholder
         )
       ).toHaveLength(1);
-      const options = tree
-        .filter(element => element.type === "option")
-        .map(element => element.props.value);
-      for (const specialty of copy.specialties)
-        expect(options).toContain(specialty);
+      // Each specialty is shown in the page's language and sent in French.
+      const specialtyOptions = byId("vvip-specialty").props.children[1].map(
+        (option: Element) => [option.props.value, textOf(option)]
+      );
+      expect(specialtyOptions).toEqual(
+        copy.specialties.map((label, index) => [
+          VVIP_SPECIALTY_VALUES[index],
+          label,
+        ])
+      );
+    }
+  );
+
+  it("garde la spécialité choisie et la spécialité « Autre » saisie quand le candidat change de langue, et les envoie en français (audit du 13 décembre, REC-4)", async () => {
+    fillRequiredFields();
+    change("vvip-diploma-country", { target: { value: "TN" } });
+    change("vvip-specialty", { target: { value: VVIP_OTHER_SPECIALTY } });
+    change("vvip-specialty-custom", {
+      target: { value: "Médecin hyperbare plongée" },
+    });
+
+    view.language = "en";
+    expect(byId("vvip-specialty").props.value).toBe(VVIP_OTHER_SPECIALTY);
+    expect(byId("vvip-specialty-custom").props.value).toBe(
+      "Médecin hyperbare plongée"
+    );
+    await submit();
+    expect(sent[0]!.get("specialty")).toBe(
+      "[VVIP / Offshore] Médecin hyperbare plongée"
+    );
+  });
+
+  it.each(["en", "de", "zh"] as const)(
+    "envoie l’intitulé français de la spécialité choisie sur la page en %s",
+    async language => {
+      view.language = language;
+      fillRequiredFields();
+      change("vvip-diploma-country", { target: { value: "TN" } });
+      expect(
+        textOf(
+          byId("vvip-specialty").props.children[1].find(
+            (option: Element) => option.props.value === VVIP_SPECIALTY_VALUES[0]
+          )
+        )
+      ).toBe(vvipOffshoreCopy[language].specialties[0]);
+      await submit();
+      expect(sent[0]!.get("specialty")).toBe(
+        `[VVIP / Offshore] ${VVIP_SPECIALTY_VALUES[0]}`
+      );
     }
   );
 });

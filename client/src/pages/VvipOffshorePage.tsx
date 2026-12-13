@@ -461,6 +461,19 @@ export const VVIP_ENVIRONMENTS = [
   { value: "Événements internationaux de prestige", labelKey: "env4" },
 ] as const;
 
+/**
+ * Specialties as sent to the API whatever the display language: the French
+ * titles, by position in each language's list. The admin filters, the
+ * campaigns and the matching of profiles to missions read French titles, as
+ * for the standard form (REC-04), and a choice kept across a change of
+ * language stays one of the options.
+ */
+export const VVIP_SPECIALTY_VALUES = vvipOffshoreCopy.fr.specialties;
+
+/** The last specialty, which asks for the one typed by the candidate. */
+export const VVIP_OTHER_SPECIALTY =
+  VVIP_SPECIALTY_VALUES[VVIP_SPECIALTY_VALUES.length - 1];
+
 /** With the "[VVIP / Offshore] " prefix, a free-text specialty stays within the 160 characters accepted by the API (INTL-03). */
 export const VVIP_CUSTOM_SPECIALTY_MAX_LENGTH = 140;
 
@@ -550,12 +563,9 @@ export function vvipInvalidFields(
   form: FormState,
   file: Pick<File, "name" | "size" | "type"> | null,
   turnstileToken: string | null,
-  diplomaCountry: string,
-  language: Language
+  diplomaCountry: string
 ): Set<VvipField> {
-  const specialties = vvipOffshoreCopy[language].specialties;
-  const isCustomSpecialty =
-    form.specialty === specialties[specialties.length - 1];
+  const isCustomSpecialty = form.specialty === VVIP_OTHER_SPECIALTY;
   const invalid = new Set<VvipField>();
   if (!form.firstName.trim()) invalid.add("firstName");
   if (!form.lastName.trim()) invalid.add("lastName");
@@ -799,8 +809,7 @@ export default function VvipOffshorePage() {
       diplomaCountries
     );
 
-    const isCustomSpecialty =
-      form.specialty === t.specialties[t.specialties.length - 1];
+    const isCustomSpecialty = form.specialty === VVIP_OTHER_SPECIALTY;
     const finalSpecialty = isCustomSpecialty
       ? form.specialtyCustom.trim()
       : form.specialty;
@@ -808,8 +817,7 @@ export default function VvipOffshorePage() {
       form,
       file,
       turnstileToken,
-      submittedDiplomaCountry,
-      lang
+      submittedDiplomaCountry
     );
     if (nextInvalidFields.size) {
       setInvalidFields(nextInvalidFields);
@@ -1061,14 +1069,16 @@ export default function VvipOffshorePage() {
                         >
                           {/* No profile chosen for the candidate (REC-11). */}
                           <option value="">{t.selectSpecialty}</option>
-                          {t.specialties.map(opt => (
-                            <option key={opt} value={opt}>
-                              {opt}
+                          {t.specialties.map((label, index) => (
+                            <option
+                              key={VVIP_SPECIALTY_VALUES[index]}
+                              value={VVIP_SPECIALTY_VALUES[index]}
+                            >
+                              {label}
                             </option>
                           ))}
                         </select>
-                        {form.specialty ===
-                          t.specialties[t.specialties.length - 1] && (
+                        {form.specialty === VVIP_OTHER_SPECIALTY && (
                           <input
                             id="vvip-specialty-custom"
                             required
