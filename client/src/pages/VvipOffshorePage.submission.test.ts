@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import {
   VVIP_CUSTOM_SPECIALTY_MAX_LENGTH,
   VVIP_ENVIRONMENTS,
+  VVIP_OTHER_SPECIALTY,
+  VVIP_SPECIALTY_VALUES,
   buildVvipApplicationFormData,
   createInitialForm,
   vvipOffshoreCopy,
@@ -47,15 +49,28 @@ describe("INTL-03 — spécialité VVIP envoyée à l’API", () => {
     );
   });
 
+  it("reste sous 160 caractères avec les 4 environnements, pour chaque spécialité envoyée (l’intitulé français, quelle que soit la langue de la page)", () => {
+    for (const specialty of VVIP_SPECIALTY_VALUES) {
+      expect(
+        String(bodyFor(specialty).get("specialty")).length,
+        specialty
+      ).toBeLessThanOrEqual(API_SPECIALTY_MAX_LENGTH);
+    }
+  });
+
   it.each(languages)(
-    "reste sous 160 caractères avec les 4 environnements, pour chaque spécialité proposée (%s)",
+    "propose en %s les spécialités de la liste française, une à une et dans le même ordre, « Autre » en dernier",
     language => {
-      for (const specialty of vvipOffshoreCopy[language].specialties) {
-        expect(
-          String(bodyFor(specialty).get("specialty")).length,
-          specialty
-        ).toBeLessThanOrEqual(API_SPECIALTY_MAX_LENGTH);
-      }
+      // Each option sends the French title at its position: a list of another
+      // length would send no title, or « Autre » would no longer ask for the
+      // typed specialty.
+      expect(vvipOffshoreCopy[language].specialties).toHaveLength(
+        VVIP_SPECIALTY_VALUES.length
+      );
+      expect(VVIP_SPECIALTY_VALUES.at(-1)).toBe(VVIP_OTHER_SPECIALTY);
+      expect(new Set(vvipOffshoreCopy[language].specialties).size).toBe(
+        VVIP_SPECIALTY_VALUES.length
+      );
     }
   );
 

@@ -12,7 +12,8 @@
  *
  * French and German terms serve the specialties typed as free text («
  * Autre ») and the VVIP / Offshore profiles (client/src/pages/VvipOffshorePage.tsx),
- * stored in the language of the form: « Médecin urgentiste », « Notarzt »,
+ * sent with their French title since 13 December 2026 and stored in the
+ * language of the form before: « Médecin urgentiste », « Notarzt »,
  * « Réanimateur », « Infirmier(ère) anesthésiste (IADE) »… The platform
  * physician, private physician and offshore paramedic profiles have no
  * equivalent among the form specialties.

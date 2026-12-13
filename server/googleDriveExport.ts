@@ -835,8 +835,9 @@ export async function retryCvGoogleDriveExport(
 
 /**
  * « Relancer toutes les copies échouées » (REC-09): each retryable failed copy
- * goes back to the queue with a fresh budget. Compare-and-set on the failed
- * status, so a copy reopened meanwhile is left as it is.
+ * goes back to the queue with a fresh budget. Compare-and-set on the same
+ * filter, so a copy reopened meanwhile, or made the marker of a Drive copy to
+ * delete by an erasure that ran meanwhile, is left as it is.
  */
 export async function retryAllFailedCvGoogleDriveExports(
   limit = 100,
@@ -869,7 +870,7 @@ export async function retryAllFailedCvGoogleDriveExports(
           cvGoogleDriveExportJobs.id,
           failed.map(job => job.id)
         ),
-        eq(cvGoogleDriveExportJobs.status, "failed")
+        retryableFailedGoogleDriveExport()
       )
     )
     .returning({ applicationId: cvGoogleDriveExportJobs.applicationId });
