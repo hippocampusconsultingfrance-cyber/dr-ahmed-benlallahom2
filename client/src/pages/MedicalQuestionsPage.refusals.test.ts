@@ -181,6 +181,28 @@ describe("question santé : adresse email refusée et double envoi (PUB-2, RUN-2
     }
   );
 
+  it.each([
+    [
+      "fr",
+      "jeanne\u200E@test.local",
+      "Un champ contient un saut de ligne ou un caractère invisible qui n’y est pas accepté, souvent laissé par un copier-coller : retapez ce texte au clavier, puis renvoyez le formulaire.",
+    ],
+    [
+      "zh",
+      "jeanne\u200B@test.local",
+      "某个字段包含此处不允许的换行符或不可见字符，通常由复制粘贴带入：请用键盘重新输入该内容，然后重新提交表单。",
+    ],
+  ] as const)(
+    "dit de retaper au clavier, avant l’envoi, une adresse collée avec un caractère invisible, qui paraît complète (%s)",
+    (language, email, expected) => {
+      state.language = language;
+      sendQuestion(email);
+      expect(state.mutate).not.toHaveBeenCalled();
+      expect(byId("medical-question-email").props.invalid).toBe(true);
+      expect(alertText()).toBe(expected);
+    }
+  );
+
   it("désigne le champ email, et non l’anti-robot, quand le serveur refuse l’adresse", () => {
     state.language = "en";
     sendQuestion();

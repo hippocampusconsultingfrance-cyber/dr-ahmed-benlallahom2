@@ -573,29 +573,70 @@ export const medicalQuestionsRouter = router({
         // SEC-2: once the answer is sent, a draft would put the question back in the queue,
         // take it off the public library and replace the only copy of the text the patient
         // received. A deliberate resend replaces it with the text then sent.
-        if (question.responseSentAt)
-          throw new TRPCError({
+        const alreadySent = (sentAt: Date) =>
+          new TRPCError({
             code: "CONFLICT",
-            message: `La réponse a déjà été envoyée le ${question.responseSentAt.toLocaleString("fr-FR", { timeZone: PARIS_TIME_ZONE })} : le brouillon n’est pas enregistré, pour garder le texte que la personne a reçu. Utilisez « Renvoyer la réponse » pour un nouvel envoi volontaire, ou « Mettre à jour la publication ».`,
+            message: `La réponse a déjà été envoyée le ${sentAt.toLocaleString("fr-FR", { timeZone: PARIS_TIME_ZONE })} : le brouillon n’est pas enregistré, pour garder le texte que la personne a reçu. Utilisez « Renvoyer la réponse » pour un nouvel envoi volontaire, ou « Mettre à jour la publication ».`,
           });
-        await recordWithQuestionAudit(
-          db,
-          db
+        if (question.responseSentAt) throw alreadySent(question.responseSentAt);
+        // The update only matches a question still without a sent answer: an answer recorded
+        // between the read and this write is never overwritten (SEC-2, as « Classer sans suite »).
+        const result = await db
+          .update(medicalQuestions)
+          .set({
+            adminResponse: input.adminResponse,
+            publicQuestion: input.publicQuestion || null,
+            publicResponse: input.publicResponse || null,
+            status: "drafting",
+            respondedByOpenId: ctx.user.openId,
+          })
+          .where(
+            and(
+              eq(medicalQuestions.id, input.id),
+              isNull(medicalQuestions.responseSentAt)
+            )
+          );
+        if (mutationRowCount(result) === 0) {
+          const [current] = await db
+            .select({ responseSentAt: medicalQuestions.responseSentAt })
+            .from(medicalQuestions)
+            .where(eq(medicalQuestions.id, input.id))
+            .limit(1);
+          throw current?.responseSentAt
+            ? alreadySent(current.responseSentAt)
+            : new TRPCError({
+                code: "NOT_FOUND",
+                message: "Question introuvable.",
+              });
+        }
+        // The entry is written only once the draft is recorded (a batch would write it for
+        // an answer sent in between): when the database refuses it, the question is put back
+        // as it was read, unless it changed since, so that nothing was changed, as the
+        // screen then says (DATA-01).
+        await auditQuestion({
+          questionId: input.id,
+          actorOpenId: ctx.user.openId,
+          action: "draft_saved",
+        }).catch(async (error: unknown) => {
+          await db
             .update(medicalQuestions)
             .set({
-              adminResponse: input.adminResponse,
-              publicQuestion: input.publicQuestion || null,
-              publicResponse: input.publicResponse || null,
-              status: "drafting",
-              respondedByOpenId: ctx.user.openId,
+              adminResponse: question.adminResponse,
+              publicQuestion: question.publicQuestion,
+              publicResponse: question.publicResponse,
+              status: question.status,
+              respondedByOpenId: question.respondedByOpenId,
             })
-            .where(eq(medicalQuestions.id, input.id)),
-          {
-            questionId: input.id,
-            actorOpenId: ctx.user.openId,
-            action: "draft_saved",
-          }
-        );
+            .where(
+              and(
+                eq(medicalQuestions.id, input.id),
+                eq(medicalQuestions.status, "drafting"),
+                eq(medicalQuestions.adminResponse, input.adminResponse),
+                isNull(medicalQuestions.responseSentAt)
+              )
+            );
+          throw error;
+        });
         return { success: true };
       }),
     improveDraft: adminProcedure

@@ -220,6 +220,10 @@ describe("contact et RGPD — anti-robot refusé (ABUS-01)", () => {
         message: PUBLIC_FORM_SECURITY_CHECK_FAILED_MESSAGE,
         data: { code: "BAD_REQUEST", reason: "security_check_failed" },
       });
+      // Like the pages, which render a new check: reloading would erase what was typed (PUB-3).
+      expect(refused.error?.message).toBe(
+        "La vérification anti-robot a échoué. Validez la nouvelle vérification, puis renvoyez votre demande."
+      );
       expect(refused.error?.message).not.toContain("réf.");
       expect(state.stored).toEqual([]);
       expect(notifyOwner).not.toHaveBeenCalled();

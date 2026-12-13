@@ -34,7 +34,10 @@ import {
   INVALID_CHARACTERS_REASON,
   INVALID_EMAIL_REASON,
 } from "@shared/publicFormRefusalReasons";
-import { cleanTextInput } from "@shared/textInputCleaning";
+import {
+  cleanTextInput,
+  EMAIL_INVISIBLE_CHARACTER,
+} from "@shared/textInputCleaning";
 
 const copy = {
   fr: {
@@ -385,12 +388,15 @@ export function medicalQuestionCharacterCount(
 
 /**
  * What the alert names for each field refused before sending, in the order of the form, and where focus goes
- * (A11Y-03); a question begun but too short says the minimum and its length (RUN-4).
+ * (A11Y-03); a question begun but too short says the minimum and its length (RUN-4); an address holding an
+ * invisible character, left by a copy and paste, says to type it again, as the server's reason
+ * invalid_characters did before the page checked the address (INTL-05, PUB-2).
  */
 export function medicalQuestionFieldsToCorrect(
   invalid: Iterable<InvalidField>,
   language: keyof typeof copy,
-  question = ""
+  question = "",
+  email = ""
 ): FieldToCorrect[] {
   const t = copy[language];
   const questionLength = medicalQuestionLength(question);
@@ -408,19 +414,31 @@ export function medicalQuestionFieldsToCorrect(
       ? [{ label: getTurnstileWidgetCopy(language).label }]
       : field === "publication"
         ? []
-        : field === "question" && questionLength > 0
+        : field === "email" && EMAIL_INVISIBLE_CHARACTER.test(email)
           ? [
               {
-                detail: t.questionTooShort
-                  .replace(
-                    "{min}",
-                    medicalQuestionMinLength(language).toLocaleString(language)
-                  )
-                  .replace("{count}", questionLength.toLocaleString(language)),
-                focusId: medicalQuestionFieldIds.question,
+                detail: getInvalidCharactersCopy(language),
+                focusId: medicalQuestionFieldIds.email,
               },
             ]
-          : [{ label: names[field], focusId: medicalQuestionFieldIds[field] }]
+          : field === "question" && questionLength > 0
+            ? [
+                {
+                  detail: t.questionTooShort
+                    .replace(
+                      "{min}",
+                      medicalQuestionMinLength(language).toLocaleString(
+                        language
+                      )
+                    )
+                    .replace(
+                      "{count}",
+                      questionLength.toLocaleString(language)
+                    ),
+                  focusId: medicalQuestionFieldIds.question,
+                },
+              ]
+            : [{ label: names[field], focusId: medicalQuestionFieldIds[field] }]
   );
 }
 
@@ -531,7 +549,12 @@ export default function MedicalQuestionsPage() {
     setFieldsMessage(
       invalid.size
         ? reportFieldsToCorrect(
-            medicalQuestionFieldsToCorrect(invalid, lang, form.question),
+            medicalQuestionFieldsToCorrect(
+              invalid,
+              lang,
+              form.question,
+              form.email
+            ),
             lang
           )
         : ""

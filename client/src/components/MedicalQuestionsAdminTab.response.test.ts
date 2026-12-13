@@ -26,8 +26,11 @@ vi.mock("react", async importOriginal =>
 type MutationOptions = { onSuccess?: (result: unknown) => unknown };
 const state = vi.hoisted(() => {
   const mutations: Record<string, ReturnType<typeof vi.fn>> = {};
+  // Mutations still on their way, by path.
+  const pending = new Set<string>();
   return {
     mutations,
+    pending,
     page: { items: [] as Array<Record<string, unknown>>, total: 0 },
     list: { error: null as null | { message: string }, refetch: vi.fn() },
     selected: {
@@ -38,7 +41,7 @@ const state = vi.hoisted(() => {
     toast: { success: vi.fn(), error: vi.fn() },
     mutation: (path: string) => (_options?: MutationOptions) => ({
       mutate: (mutations[path] ??= vi.fn()),
-      isPending: false,
+      isPending: pending.has(path),
     }),
   };
 });
@@ -151,6 +154,7 @@ const confirm = vi.fn((_message?: string) => confirmAnswer);
 
 beforeEach(() => {
   for (const key of Object.keys(state.mutations)) delete state.mutations[key];
+  state.pending.clear();
   state.toast.success.mockClear();
   state.toast.error.mockClear();
   state.selected = { data: question(), error: null, refetch: vi.fn() };
@@ -353,6 +357,18 @@ describe("brouillon et classement sans suite d’une question santé (ADM-23)", 
         },
       ],
     ]);
+  });
+
+  it("n’enregistre pas de brouillon pendant que la réponse part, pour ne pas remettre à traiter une réponse envoyée (SEC-2)", () => {
+    write(
+      "medical-question-private-response",
+      "Oui, de l’eau claire jusqu’à 2 h avant l’anesthésie."
+    );
+    expect(button("Enregistrer le brouillon")!.props.disabled).toBe(false);
+
+    state.pending.add("sendValidatedResponse");
+    expect(button("Envoi…")!.props.disabled).toBe(true);
+    expect(button("Enregistrer le brouillon")!.props.disabled).toBe(true);
   });
 
   it("n’enregistre plus de brouillon une fois la réponse envoyée, publiée ou non, et laisse la publication et le renvoi (SEC-2)", () => {

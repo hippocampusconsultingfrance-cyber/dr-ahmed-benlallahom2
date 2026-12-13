@@ -356,9 +356,13 @@ export default function MedicalQuestionsAdminTab({
     sendValidated.isPending ||
     missingPublicContent;
   // ADM-23: a draft is kept at any length; only the sending asks for the minimum.
-  // SEC-2: none once the answer is sent, so that the text kept is the one the patient received.
+  // SEC-2: none once the answer is sent, so that the text kept is the one the patient received,
+  // nor while it is being sent.
   const draftDisabled =
-    alreadySent || responseLength === 0 || saveDraft.isPending;
+    alreadySent ||
+    responseLength === 0 ||
+    saveDraft.isPending ||
+    sendValidated.isPending;
 
   const validationHint = !responseReady
     ? `Ajoutez encore ${remainingCharacters} caractère${remainingCharacters > 1 ? "s" : ""} à la réponse privée pour activer la validation.`

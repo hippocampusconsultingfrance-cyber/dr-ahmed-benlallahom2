@@ -13,6 +13,10 @@ export const EMAIL_ADDRESS_MAX_LENGTH = 320;
 /** Longest message of the contact form and description of a GDPR request, shown with a counter. */
 export const PUBLIC_FORM_MESSAGE_MAX_LENGTH = 5000;
 
+/** Longest name and phone number of the contact form and of a GDPR request: the fields stop there, as the server does. */
+export const PUBLIC_FORM_NAME_MAX_LENGTH = 255;
+export const PUBLIC_FORM_PHONE_MAX_LENGTH = 50;
+
 /** Longest medical question, shown with a counter (RUN-4). */
 export const MEDICAL_QUESTION_MAX_LENGTH = 3000;
 

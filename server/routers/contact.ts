@@ -26,7 +26,11 @@ import {
   singleLineText,
   TEXT_INPUT_TOO_LONG,
 } from "../../shared/textInput";
-import { PUBLIC_FORM_MESSAGE_MAX_LENGTH } from "../../shared/publicFormFields";
+import {
+  PUBLIC_FORM_MESSAGE_MAX_LENGTH,
+  PUBLIC_FORM_NAME_MAX_LENGTH,
+  PUBLIC_FORM_PHONE_MAX_LENGTH,
+} from "../../shared/publicFormFields";
 import { adminLink } from "../adminLinks";
 
 /** Who wrote, as the owner's notification names it (PUB-22). */
@@ -44,11 +48,14 @@ export const contactRouter = router({
         // INTL-05 : sans caractère de contrôle ni inversion du sens du texte.
         // PUB-2 : une adresse refusée ou un champ trop long l’est avec un motif que la page traduit.
         name: singleLineText(
-          z.string().min(1, "Le nom est requis").max(255, TEXT_INPUT_TOO_LONG)
+          z
+            .string()
+            .min(1, "Le nom est requis")
+            .max(PUBLIC_FORM_NAME_MAX_LENGTH, TEXT_INPUT_TOO_LONG)
         ),
         email: publicEmailText(),
         phone: singleLineText(
-          z.string().max(50, TEXT_INPUT_TOO_LONG)
+          z.string().max(PUBLIC_FORM_PHONE_MAX_LENGTH, TEXT_INPUT_TOO_LONG)
         ).optional(),
         message: multiLineText(
           z

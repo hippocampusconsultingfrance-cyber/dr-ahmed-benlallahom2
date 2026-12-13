@@ -212,6 +212,25 @@ describe("demande RGPD et vérification anti-robot (navigateur simulé)", () => 
     expect(await screen.findByText(gdprRequestCopy.fr.received)).toBeTruthy();
     expect(view.submit).toHaveBeenCalledTimes(1);
     expect(view.toasts).toEqual([gdprRequestCopy.fr.submitted]);
+
+    // The first one answered, another request leaves with the new challenge's token.
+    fireEvent.click(
+      screen.getByRole("button", { name: gdprRequestCopy.fr.another })
+    );
+    await waitFor(() => expect(challenges).toHaveLength(2));
+    fireEvent.change(field(gdprFieldIds.name), {
+      target: { value: "Jeanne Martin" },
+    });
+    fireEvent.change(field(gdprFieldIds.email), {
+      target: { value: "jeanne@example.test" },
+    });
+    challenges[1]!.callback("second-token");
+    await waitFor(() => expect(sendButton()).toHaveProperty("disabled", false));
+    fireEvent.click(sendButton());
+    await waitFor(() => expect(view.submit).toHaveBeenCalledTimes(2));
+    expect(view.submit.mock.calls[1]![0]).toMatchObject({
+      turnstileToken: "second-token",
+    });
   });
 });
 
@@ -298,4 +317,10 @@ describe("demande RGPD : adresse email et longueur de la description (PUB-2, RUN
       expect(count()?.textContent).toBe(almostFull);
     }
   );
+
+  it("arrête le nom et le téléphone aux 255 et 50 caractères que le serveur accepte, qu’il refuserait au-delà", () => {
+    mount();
+    expect(field(gdprFieldIds.name).maxLength).toBe(255);
+    expect(field(gdprFieldIds.phone).maxLength).toBe(50);
+  });
 });

@@ -14,6 +14,8 @@ import {
 import {
   isEmailAddress,
   PUBLIC_FORM_MESSAGE_MAX_LENGTH,
+  PUBLIC_FORM_NAME_MAX_LENGTH,
+  PUBLIC_FORM_PHONE_MAX_LENGTH,
 } from "@shared/publicFormFields";
 import { INVALID_EMAIL_REASON } from "@shared/publicFormRefusalReasons";
 import { cleanTextInput } from "@shared/textInputCleaning";
@@ -303,6 +305,8 @@ export default function ContactSection() {
                       type="text"
                       autoComplete="name"
                       required
+                      // The server's limits (PUB-2): a pasted or autofilled value stops there rather than being refused.
+                      maxLength={PUBLIC_FORM_NAME_MAX_LENGTH}
                       placeholder={content.contact.form.namePlaceholder}
                       value={formData.name}
                       onChange={e =>
@@ -323,6 +327,7 @@ export default function ContactSection() {
                       name="phone"
                       type="tel"
                       autoComplete="tel"
+                      maxLength={PUBLIC_FORM_PHONE_MAX_LENGTH}
                       placeholder={content.contact.form.phonePlaceholder}
                       value={formData.phone}
                       onChange={e =>

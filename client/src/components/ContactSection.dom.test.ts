@@ -490,6 +490,12 @@ describe("formulaire de contact : adresse email, longueur du message et double c
     expect(count()?.textContent).toBe("4 999 / 5 000 caractères");
   });
 
+  it("arrête le nom et le téléphone aux 255 et 50 caractères que le serveur accepte, qu’il refuserait au-delà", () => {
+    mount();
+    expect(field("contact-name").maxLength).toBe(255);
+    expect(field("contact-phone").maxLength).toBe(50);
+  });
+
   it("n’envoie qu’un message sur un double clic, puis en accepte un autre une fois le premier parti (RUN-2)", async () => {
     let answer: (value: unknown) => void = () => undefined;
     view.submit = vi.fn(
@@ -511,5 +517,27 @@ describe("formulaire de contact : adresse email, longueur du message et double c
     expect(await screen.findByText(copy.successTitle)).toBeTruthy();
     expect(view.submit).toHaveBeenCalledTimes(1);
     expect(view.toasts).toEqual([copy.sent]);
+
+    // The first one answered, another message leaves with the new challenge's token.
+    fireEvent.click(screen.getByRole("button", { name: copy.sendAnother }));
+    fireEvent.focusIn(field("contact-name"));
+    await waitFor(() => expect(challenges).toHaveLength(2));
+    fireEvent.change(field("contact-name"), {
+      target: { value: "Jean Dupont" },
+    });
+    fireEvent.change(field("contact-email"), {
+      target: { value: "jean.dupont@gmail.com" },
+    });
+    fireEvent.change(field("contact-message"), {
+      target: { value: "Une seconde question sur la consultation." },
+    });
+    fireEvent.click(field("gdprConsent"));
+    challenges[1]!.callback("second-token");
+    await waitFor(() => expect(sendButton()).toHaveProperty("disabled", false));
+    fireEvent.click(sendButton());
+    await waitFor(() => expect(view.submit).toHaveBeenCalledTimes(2));
+    expect(view.submit.mock.calls[1]![0]).toMatchObject({
+      turnstileToken: "second-token",
+    });
   });
 });

@@ -212,8 +212,9 @@ export function withinBookingGiveBackCap(
   );
 }
 
+// PUB-3 : comme les pages, qui rendent un nouveau défi, sans demander de recharger la page qui effacerait la saisie.
 export const PUBLIC_FORM_SECURITY_CHECK_FAILED_MESSAGE =
-  "La vérification anti-robot a échoué. Rechargez la page, puis renvoyez votre demande.";
+  "La vérification anti-robot a échoué. Validez la nouvelle vérification, puis renvoyez votre demande.";
 
 export const PUBLIC_FORM_SECURITY_CHECK_UNAVAILABLE_MESSAGE =
   "La vérification anti-robot est momentanément indisponible. Votre demande n’a pas été envoyée : veuillez réessayer dans quelques minutes.";

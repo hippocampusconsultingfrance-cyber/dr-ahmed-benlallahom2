@@ -1,6 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { medicalQuestionAuditLogs, medicalQuestions } from "../drizzle/schema";
-import { createMemoryPg, type MemoryPg } from "./testing/memoryPgProxy";
+import {
+  createMemoryPg,
+  pgTimestamp,
+  type MemoryPg,
+} from "./testing/memoryPgProxy";
 import type { TrpcContext } from "./_core/context";
 
 // ADM-23 — questions santé de l’administration : un brouillon s’enregistre
@@ -242,4 +246,51 @@ describe("SEC-2 — brouillon d’une réponse déjà envoyée", () => {
       expect(state.responseEmails).toBe(1);
     }
   );
+
+  it("refuse le brouillon d’une réponse enregistrée comme envoyée entre sa lecture et son écriture, sans rien écrire par-dessus", async () => {
+    const id = seedQuestion("drafting", {
+      publication_consent: 1,
+      admin_response: "Brouillon relu",
+    });
+    const sent = "Oui, de l’eau claire jusqu’à 2 h avant l’anesthésie.";
+    // « Valider, envoyer et publier » records its sending after the draft has read the question, before its write.
+    const update = memory.db.update.bind(memory.db);
+    vi.spyOn(memory.db, "update").mockImplementationOnce(table => {
+      Object.assign(memory.rows(medicalQuestions)[0]!, {
+        status: "published",
+        admin_response: sent,
+        public_question: "Peut-on boire de l’eau avant une anesthésie ?",
+        public_response: "Oui, de l’eau claire jusqu’à 2 h avant.",
+        response_sent_at: pgTimestamp(new Date(Date.UTC(2026, 9, 2, 9))),
+      });
+      return update(table);
+    });
+    const recorded = () => ({ ...memory.rows(medicalQuestions)[0]! });
+
+    await expect(
+      admin().saveDraft({
+        id,
+        adminResponse: "Correction privée jamais envoyée au patient",
+        publicQuestion: "Question publique corrigée",
+        publicResponse: "Réponse publique corrigée",
+      })
+    ).rejects.toMatchObject({
+      code: "CONFLICT",
+      message: expect.stringMatching(
+        /^La réponse a déjà été envoyée le 02\/10\/2026 11:00:00 : le brouillon n’est pas enregistré/
+      ),
+    });
+
+    expect(recorded()).toMatchObject({
+      status: "published",
+      admin_response: sent,
+      public_question: "Peut-on boire de l’eau avant une anesthésie ?",
+      public_response: "Oui, de l’eau claire jusqu’à 2 h avant.",
+    });
+    expect(journal()).toEqual([]);
+    expect(await caller(null).published()).toHaveLength(1);
+    expect(
+      (await admin().list({ statuses: ["submitted", "drafting"] })).total
+    ).toBe(0);
+  });
 });

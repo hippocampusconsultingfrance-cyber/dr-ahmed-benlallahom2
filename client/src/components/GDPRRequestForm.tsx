@@ -14,6 +14,8 @@ import {
 import {
   isEmailAddress,
   PUBLIC_FORM_MESSAGE_MAX_LENGTH,
+  PUBLIC_FORM_NAME_MAX_LENGTH,
+  PUBLIC_FORM_PHONE_MAX_LENGTH,
 } from "@shared/publicFormFields";
 import { INVALID_EMAIL_REASON } from "@shared/publicFormRefusalReasons";
 import { cleanTextInput } from "@shared/textInputCleaning";
@@ -311,6 +313,8 @@ export default function GDPRRequestForm({ backHref }: GDPRRequestFormProps) {
                     id={gdprFieldIds.name}
                     autoComplete="name"
                     required
+                    // Les limites du serveur (PUB-2) : une valeur collée ou remplie automatiquement s’y arrête au lieu d’être refusée.
+                    maxLength={PUBLIC_FORM_NAME_MAX_LENGTH}
                     placeholder={content.gdpr.form.namePlaceholder}
                     value={formData.name}
                     onChange={e =>
@@ -369,6 +373,7 @@ export default function GDPRRequestForm({ backHref }: GDPRRequestFormProps) {
                   type="tel"
                   id={gdprFieldIds.phone}
                   autoComplete="tel"
+                  maxLength={PUBLIC_FORM_PHONE_MAX_LENGTH}
                   placeholder={content.gdpr.form.phonePlaceholder}
                   value={formData.phone}
                   onChange={e =>
