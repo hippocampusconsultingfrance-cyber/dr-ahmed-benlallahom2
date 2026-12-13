@@ -72,6 +72,7 @@ beforeEach(() => {
       contactMessagesDeleted: 2,
       medicalQuestionsDeleted: 1,
       appointmentsAnonymised: 2,
+      emailEventsDeleted: 3,
       upcomingAppointmentsKept: 2,
       recruitmentApplicationsLeft: 1,
     }),
@@ -80,6 +81,7 @@ beforeEach(() => {
       medicalQuestions: 1,
       gdprRequests: 1,
       appointments: 4,
+      emailEvents: 5,
       recruitmentApplications: 1,
     }),
     event(3, "admin_contact_message_deleted", { deleted: 1 }),
@@ -94,11 +96,11 @@ describe("RGPD-12 — traces des actions sur les données d’une personne", () 
     const html = renderToStaticMarkup(createElement(SecurityOperationsTab));
     expect(html).toContain("Effacement des données d’une personne (RGPD)");
     expect(html).toContain(
-      "Messages supprimés : 2 · Questions santé supprimées : 1 · Rendez-vous anonymisés : 2 · Rendez-vous à venir conservés : 2 · Dossiers candidat à effacer séparément : 1"
+      "Messages supprimés : 2 · Questions santé supprimées : 1 · Rendez-vous anonymisés : 2 · Suivis d’emails supprimés : 3 · Rendez-vous à venir conservés : 2 · Dossiers candidat à effacer séparément : 1"
     );
     expect(html).toContain("Export des données d’une personne (RGPD)");
     expect(html).toContain(
-      "Messages : 2 · Questions santé : 1 · Demandes RGPD : 1 · Rendez-vous : 4 · Candidatures : 1"
+      "Messages : 2 · Questions santé : 1 · Demandes RGPD : 1 · Rendez-vous : 4 · Suivis d’emails : 5 · Candidatures : 1"
     );
     expect(html).toContain("Suppression d’un message de contact");
     expect(html).toContain("Suppression d’une question santé");
@@ -122,11 +124,13 @@ describe("RGPD-12 — traces des actions sur les données d’une personne", () 
     let html = renderToStaticMarkup(createElement(SecurityOperationsTab));
     expect(html).toContain("Erasure of a person’s data (GDPR)");
     expect(html).toContain("Messages deleted: 2 · Health questions deleted: 1");
+    expect(html).toContain("Email delivery events deleted: 3");
     expect(html).toContain("Patient email corrected (appointment)");
     view.language = "de";
     html = renderToStaticMarkup(createElement(SecurityOperationsTab));
     expect(html).toContain("Löschung der Daten einer Person (DSGVO)");
     expect(html).toContain("Gelöschte Zeilen: 1");
+    expect(html).toContain("Gelöschte E-Mail-Zustellereignisse: 3");
     expect(html).toContain(
       "E-Mail-Adresse eines Patienten korrigiert (Termin)"
     );
@@ -134,6 +138,7 @@ describe("RGPD-12 — traces des actions sur les données d’une personne", () 
     html = renderToStaticMarkup(createElement(SecurityOperationsTab));
     expect(html).toContain("删除个人数据（GDPR）");
     expect(html).toContain("已删除行数：1");
+    expect(html).toContain("已删除邮件投递记录：3");
     expect(html).toContain("更正患者电子邮箱（预约）");
   });
 

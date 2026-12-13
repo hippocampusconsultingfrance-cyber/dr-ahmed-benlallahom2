@@ -223,6 +223,7 @@ describe("montants au format français dans l’administration", () => {
           invoiceNumber: null,
         },
       ],
+      emailEvents: [],
       recruitment: {
         applications: [],
         candidateAccountWithoutApplication: false,
@@ -233,6 +234,7 @@ describe("montants au format français dans l’administration", () => {
         medicalQuestions: 0,
         gdprRequests: 0,
         appointments: 1,
+        emailEvents: 0,
         recruitmentApplications: 0,
       },
       erasableRows: 1,

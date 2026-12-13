@@ -11,6 +11,7 @@ import {
   gdprRequests,
   medicalQuestionAuditLogs,
   medicalQuestions,
+  recruitmentEmailEvents,
   securityEvents,
 } from "../drizzle/schema";
 import { createMemoryPg, type MemoryPg } from "./testing/memoryPgProxy";
@@ -139,6 +140,7 @@ beforeEach(() => {
     gdprRequests,
     medicalQuestionAuditLogs,
     medicalQuestions,
+    recruitmentEmailEvents,
   ]);
   // appointment_invoices exists, as in production: the runtime DDL check finds every object.
   const execute = memory.db.execute.bind(memory.db);

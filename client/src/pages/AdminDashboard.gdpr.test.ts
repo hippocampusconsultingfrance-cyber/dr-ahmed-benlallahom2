@@ -139,6 +139,7 @@ const { default: ContactsTab } = await import("@/components/ContactsTab");
 const { default: GdprTab } = await import("@/components/GdprTab");
 const {
   default: PersonalDataSearchPanel,
+  describePersonalDataErasure,
   PersonalDataResult,
   revealPersonalDataSearch,
 } = await import("@/components/PersonalDataSearchPanel");
@@ -559,6 +560,17 @@ describe("RGPD-12 — rechercher une personne par email", () => {
         invoiceNumber: "FAC-2026-000004",
       },
     ],
+    // Resend's tracking of the emails sent to the address outside recruitment (OPS-2).
+    emailEvents: [
+      {
+        id: 5,
+        eventType: "email.delivered",
+        recipientEmail: "jeanne@test.local",
+        payload: "{}",
+        occurredAt: new Date("2026-09-03T10:00:00Z"),
+        subject: "Confirmation de votre rendez-vous APTJEANNE",
+      },
+    ],
     recruitment: {
       applications: [
         { id: 9, trackingId: "CVJEANNE0001", createdAt: new Date(2026, 7, 1) },
@@ -570,9 +582,10 @@ describe("RGPD-12 — rechercher une personne par email", () => {
       medicalQuestions: 1,
       gdprRequests: 1,
       appointments: 1,
+      emailEvents: 1,
       recruitmentApplications: 1,
     },
-    erasableRows: 3,
+    erasableRows: 4,
   };
   /** Only what the erasure keeps is left: the GDPR request (and, when asked, an upcoming booking or a candidate dossier). */
   const keptOnly = (
@@ -582,6 +595,7 @@ describe("RGPD-12 — rechercher une personne par email", () => {
     contactMessages: [],
     medicalQuestions: [],
     appointments: extra.appointments ? found.appointments : [],
+    emailEvents: [],
     recruitment: {
       applications: extra.applications ? found.recruitment.applications : [],
       candidateAccountWithoutApplication: false,
@@ -591,6 +605,7 @@ describe("RGPD-12 — rechercher une personne par email", () => {
       medicalQuestions: 0,
       gdprRequests: 1,
       appointments: extra.appointments ?? 0,
+      emailEvents: 0,
       recruitmentApplications: extra.applications ?? 0,
     },
     erasableRows: 0,
@@ -618,7 +633,7 @@ describe("RGPD-12 — rechercher une personne par email", () => {
       })
     );
     expect(html).toContain(
-      "4 élément(s) enregistré(s) pour jeanne@test.local."
+      "5 élément(s) enregistré(s) pour jeanne@test.local."
     );
     for (const text of [
       "Messages de contact (1)",
@@ -634,6 +649,8 @@ describe("RGPD-12 — rechercher une personne par email", () => {
       "APTJEANNE",
       "Payé",
       "facture FAC-2026-000004",
+      "Suivi des emails envoyés (hors recrutement) (1)",
+      "03/09/2026 · Distribué · Confirmation de votre rendez-vous APTJEANNE",
       "CVJEANNE0001",
     ])
       expect(html).toContain(text);
@@ -724,7 +741,7 @@ describe("RGPD-12 — rechercher une personne par email", () => {
     // cache, then filled: screen readers read each result out.
     expect(statusOf(section)).toBe("");
     expect(statusOf(panel())).toBe(
-      "4 élément(s) enregistré(s) pour jeanne@test.local."
+      "5 élément(s) enregistré(s) pour jeanne@test.local."
     );
     // Revealed once, on mount, and the tab told so.
     expect(onRevealed).toHaveBeenCalledTimes(1);
@@ -823,6 +840,11 @@ describe("RGPD-12 — rechercher une personne par email", () => {
     expect(window.confirm).toHaveBeenLastCalledWith(
       expect.stringContaining("facture conservés")
     );
+    expect(window.confirm).toHaveBeenLastCalledWith(
+      expect.stringContaining(
+        "le suivi des emails qui lui ont été envoyés hors recrutement"
+      )
+    );
     expect(state.mutate.erase).toHaveBeenCalledWith({
       email: "jeanne@test.local",
     });
@@ -830,6 +852,7 @@ describe("RGPD-12 — rechercher une personne par email", () => {
       contactMessagesDeleted: 1,
       medicalQuestionsDeleted: 1,
       appointmentsAnonymised: 1,
+      emailEventsDeleted: 1,
       upcomingAppointments: ["APTNEXT"],
       gdprRequestsKept: 1,
       recruitmentApplications: ["CVJEANNE0001"],
@@ -927,18 +950,31 @@ describe("RGPD-12 — rechercher une personne par email", () => {
         onChanged: vi.fn(),
       })
     );
-    state.options.erase!.onSuccess!({
+    const nothing = {
       contactMessagesDeleted: 0,
       medicalQuestionsDeleted: 0,
       appointmentsAnonymised: 0,
+      emailEventsDeleted: 0,
       upcomingAppointments: [],
       gdprRequestsKept: 1,
       recruitmentApplications: [],
-    } as never);
+    };
+    state.options.erase!.onSuccess!(nothing as never);
     expect(state.toasts.at(-1)).toEqual([
       "info",
       "Rien n’a été effacé ni anonymisé : il ne restait que des données conservées.",
     ]);
+
+    // Only the tracking of the emails sent to the address was left: it is erased (OPS-2).
+    const emailsOnly = { ...nothing, emailEventsDeleted: 2 };
+    state.options.erase!.onSuccess!(emailsOnly as never);
+    expect(state.toasts.at(-1)).toEqual([
+      "success",
+      "Données effacées ou anonymisées ; trace ajoutée au journal de sécurité.",
+    ]);
+    expect(describePersonalDataErasure(emailsOnly)).toContain(
+      "2 suivi(s) d’email supprimé(s)"
+    );
   });
 
   it("signale une liste coupée aux plus récents, l’export et l’effacement portant sur tous", () => {
@@ -964,7 +1000,7 @@ describe("RGPD-12 — rechercher une personne par email", () => {
       "Les 200 plus récents sont affichés ; l’export JSON contient les 340."
     );
     expect(html).toContain(
-      "343 élément(s) enregistré(s) pour jeanne@test.local. Seuls les plus récents de chaque liste sont affichés ; l’export JSON et l’effacement portent sur tous."
+      "344 élément(s) enregistré(s) pour jeanne@test.local. Seuls les plus récents de chaque liste sont affichés ; l’export JSON et l’effacement portent sur tous."
     );
     // Lists shown in full: no such notice.
     expect(

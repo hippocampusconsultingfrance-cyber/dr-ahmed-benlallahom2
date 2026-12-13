@@ -1,4 +1,4 @@
-import { desc, eq, inArray, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull, sql, type SQL } from "drizzle-orm";
 import type { PgColumn, PgSelect, PgTable } from "drizzle-orm/pg-core";
 import {
   appointments,
@@ -8,6 +8,7 @@ import {
   gdprRequests,
   medicalQuestionAuditLogs,
   medicalQuestions,
+  recruitmentEmailEvents,
 } from "../drizzle/schema";
 import { HIPPOCAMPUS_LEGAL } from "../shared/legalIdentity";
 import { getDb } from "./db";
@@ -19,7 +20,8 @@ import { anonymisedAppointmentFields } from "./personalDataRetention";
 /**
  * GDPR requests of a patient or a contact (RGPD-12): everything the site
  * keeps under one email address (whatever its case) in the patient and
- * contact tables, its JSON export (access, portability) and its erasure.
+ * contact tables, with the delivery events of the emails sent to it (OPS-2),
+ * its JSON export (access, portability) and its erasure.
  * Recruitment data has its own complete erasure (recruitmentErasure.ts): only
  * the dossiers found are listed here. See docs/PROCEDURE_DEMANDES_RGPD.md.
  */
@@ -39,6 +41,27 @@ export function normalizePersonEmail(email: string) {
 
 function sameEmail(column: PgColumn, email: string) {
   return sql`lower(${column}) = ${normalizePersonEmail(email)}`;
+}
+
+/**
+ * Resend's events of the emails outside a recruitment dossier
+ * (application_id NULL): a patient's confirmation, invoice, reminder or
+ * refund (OPS-2). Those of an application go with its dossier
+ * (recruitmentErasure.ts).
+ */
+function outsideRecruitment() {
+  return isNull(recruitmentEmailEvents.applicationId);
+}
+
+/** Subject of the email an event is about, read from the event Resend sent; null when it has none. */
+function resendEventSubject(payload: string | null) {
+  if (!payload) return null;
+  try {
+    const event = JSON.parse(payload) as { data?: { subject?: unknown } };
+    return typeof event?.data?.subject === "string" ? event.data.subject : null;
+  } catch {
+    return null;
+  }
 }
 
 async function requireDb(): Promise<Database> {
@@ -63,17 +86,25 @@ export async function findPersonalData(
   const limit =
     options.limit === undefined ? PERSONAL_DATA_SEARCH_LIMIT : options.limit;
   const now = options.now ?? new Date();
-  const countRows = async (table: PgTable, column: PgColumn) => {
+  const countRows = async (table: PgTable, column: PgColumn, also?: SQL) => {
     const [row] = await db
       .select({ count: sql<number>`COUNT(*)` })
       .from(table)
-      .where(sameEmail(column, email));
+      .where(and(sameEmail(column, email), also));
     return Number(row?.count ?? 0);
   };
   /** The rows to show, and the table's total when they had to be cut. */
-  const listed = async <T>(rows: T[], table: PgTable, column: PgColumn) =>
+  const listed = async <T>(
+    rows: T[],
+    table: PgTable,
+    column: PgColumn,
+    also?: SQL
+  ) =>
     limit !== null && rows.length > limit
-      ? { rows: rows.slice(0, limit), total: await countRows(table, column) }
+      ? {
+          rows: rows.slice(0, limit),
+          total: await countRows(table, column, also),
+        }
       : { rows, total: rows.length };
 
   const contacts = await listed(
@@ -221,6 +252,31 @@ export async function findPersonalData(
     cvApplications,
     cvApplications.email
   );
+  const emailEvents = await listed(
+    await upToLimit(
+      db
+        .select({
+          id: recruitmentEmailEvents.id,
+          eventType: recruitmentEmailEvents.eventType,
+          recipientEmail: recruitmentEmailEvents.recipientEmail,
+          payload: recruitmentEmailEvents.payload,
+          occurredAt: recruitmentEmailEvents.occurredAt,
+        })
+        .from(recruitmentEmailEvents)
+        .where(
+          and(
+            sameEmail(recruitmentEmailEvents.recipientEmail, email),
+            outsideRecruitment()
+          )
+        )
+        .orderBy(desc(recruitmentEmailEvents.occurredAt))
+        .$dynamic(),
+      limit
+    ),
+    recruitmentEmailEvents,
+    recruitmentEmailEvents.recipientEmail,
+    outsideRecruitment()
+  );
   // Candidate accounts store the address normalised (trimmed, lower case).
   const accounts = await db
     .select({
@@ -242,6 +298,10 @@ export async function findPersonalData(
       ...booking,
       invoiceNumber: invoices.get(booking.id)?.invoiceNumber ?? null,
     })),
+    emailEvents: emailEvents.rows.map(event => ({
+      ...event,
+      subject: resendEventSubject(event.payload),
+    })),
     recruitment: {
       applications: applications.rows,
       candidateAccountWithoutApplication:
@@ -253,9 +313,11 @@ export async function findPersonalData(
       medicalQuestions: questions.total,
       gdprRequests: requests.total,
       appointments: bookingStates.length,
+      emailEvents: emailEvents.total,
       recruitmentApplications: applications.total,
     },
-    erasableRows: contacts.total + questions.total + erasableBookings,
+    erasableRows:
+      contacts.total + questions.total + erasableBookings + emailEvents.total,
   };
 }
 
@@ -275,6 +337,7 @@ export function buildPersonalDataExport(
     medicalQuestions: data.medicalQuestions.map(withoutId),
     gdprRequests: data.gdprRequests.map(withoutId),
     appointments: data.appointments.map(withoutId),
+    emailEvents: data.emailEvents.map(withoutId),
     recruitmentApplications: data.recruitment.applications.map(withoutId),
   };
 }
@@ -297,6 +360,7 @@ export async function exportPersonalData(input: {
       medicalQuestions: data.medicalQuestions.length,
       gdprRequests: data.gdprRequests.length,
       appointments: data.appointments.length,
+      emailEvents: data.emailEvents.length,
       recruitmentApplications: data.recruitment.applications.length,
     },
   });
@@ -334,7 +398,10 @@ function isActiveUpcomingBooking(booking: BookingToErase, now: Date) {
  * Erasure for one address: contact messages and medical questions (with
  * their journal) are deleted; past, cancelled and abandoned bookings are
  * reduced to the accounting record, like after 3 years (the invoice and its
- * stored PDF stay), and their patient emails not sent yet are dropped; active
+ * stored PDF stay), and their patient emails not sent yet are dropped; the
+ * delivery events of the emails sent to the address outside a recruitment
+ * dossier are deleted (OPS-2), which would otherwise tie the booking
+ * reference kept for the accounting back to the address; active
  * upcoming bookings (isActiveUpcomingBooking) are left for the administrator
  * to cancel or refund first. GDPR requests are kept as the record of the
  * handling (1 year after closure), and recruitment dossiers are erased from
@@ -358,6 +425,17 @@ export async function erasePersonalData(input: {
       .select({ id: medicalQuestions.id })
       .from(medicalQuestions)
       .where(sameEmail(medicalQuestions.email, input.email))
+  ).map(row => row.id);
+  const emailEventIds = (
+    await db
+      .select({ id: recruitmentEmailEvents.id })
+      .from(recruitmentEmailEvents)
+      .where(
+        and(
+          sameEmail(recruitmentEmailEvents.recipientEmail, input.email),
+          outsideRecruitment()
+        )
+      )
   ).map(row => row.id);
   const bookings = await db
     .select({
@@ -392,6 +470,7 @@ export async function erasePersonalData(input: {
     contactMessagesDeleted: messageIds.length,
     medicalQuestionsDeleted: questionIds.length,
     appointmentsAnonymised: endedIds.length,
+    emailEventsDeleted: emailEventIds.length,
   };
   await db.batch([
     securityEventInsert(db, {
@@ -430,6 +509,19 @@ export async function erasePersonalData(input: {
             .update(appointments)
             .set(anonymisedAppointmentFields(now))
             .where(inArray(appointments.id, endedIds)),
+        ]
+      : []),
+    ...(emailEventIds.length
+      ? [
+          // Still outside a dossier: an event linked to an application since stays with it.
+          db
+            .delete(recruitmentEmailEvents)
+            .where(
+              and(
+                inArray(recruitmentEmailEvents.id, emailEventIds),
+                outsideRecruitment()
+              )
+            ),
         ]
       : []),
   ]);

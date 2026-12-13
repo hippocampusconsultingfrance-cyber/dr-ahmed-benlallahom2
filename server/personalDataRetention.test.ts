@@ -10,6 +10,7 @@ import {
   gdprRequests,
   medicalQuestionAuditLogs,
   medicalQuestions,
+  recruitmentEmailEvents,
   securityEvents,
 } from "../drizzle/schema";
 import {
@@ -54,6 +55,7 @@ beforeEach(() => {
       gdprRequests,
       medicalQuestionAuditLogs,
       medicalQuestions,
+      recruitmentEmailEvents,
       securityEvents,
     ],
     { now: () => NOW }
@@ -214,6 +216,34 @@ describe("RGPD-09 — sessions candidat et envois après paiement", () => {
     ]);
     expect(await run()).toMatchObject({ fulfillmentJobs: 1 });
     expect(ids(appointmentFulfillmentJobs)).toEqual([recent!.id, failed!.id]);
+  });
+});
+
+describe("OPS-2 — suivi des emails hors recrutement : 90 jours", () => {
+  it("supprime le suivi d’un email au patient de plus de 90 jours, garde le récent et celui d’une candidature", async () => {
+    const event = (
+      providerEventId: string,
+      occurredAt: Date,
+      applicationId: number | null = null
+    ) => ({
+      provider_event_id: providerEventId,
+      provider_email_id: `email_${providerEventId}`,
+      application_id: applicationId,
+      event_type: "email.delivered",
+      recipient_email: "jeanne@test.local",
+      payload: JSON.stringify({
+        data: { subject: "Confirmation de votre rendez-vous APTOLD" },
+      }),
+      occurred_at: occurredAt,
+    });
+    const [, recent, application] = memory.seed(recruitmentEmailEvents, [
+      event("evt_old", daysAgo(91)),
+      event("evt_recent", daysAgo(89)),
+      // Follows its dossier (2 years after the candidate's latest activity).
+      event("evt_application", daysAgo(200), 7),
+    ]);
+    expect(await run()).toMatchObject({ patientEmailEvents: 1 });
+    expect(ids(recruitmentEmailEvents)).toEqual([recent!.id, application!.id]);
   });
 });
 

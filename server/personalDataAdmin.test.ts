@@ -9,6 +9,8 @@ import {
   gdprRequests,
   medicalQuestionAuditLogs,
   medicalQuestions,
+  recruitmentCampaignRecipients,
+  recruitmentEmailEvents,
   securityEvents,
 } from "../drizzle/schema";
 import { createMemoryPg, type MemoryPg } from "./testing/memoryPgProxy";
@@ -49,6 +51,8 @@ vi.mock("./invoiceNumbering", async importOriginal => ({
 
 import { appRouter } from "./routers";
 import { PERSONAL_DATA_SEARCH_LIMIT } from "./personalDataAdmin";
+import { buildResendAppointmentTags } from "./resendWebhookCorrelation";
+import { recordResendEmailEvent } from "./resendWebhookEvents";
 
 const NOW = new Date();
 const DAY = 24 * 60 * 60 * 1000;
@@ -157,6 +161,8 @@ beforeEach(() => {
     gdprRequests,
     medicalQuestionAuditLogs,
     medicalQuestions,
+    recruitmentCampaignRecipients,
+    recruitmentEmailEvents,
     securityEvents,
   ]);
   state.memory = memory;
@@ -431,6 +437,7 @@ describe("RGPD-12 — au-delà des lignes affichées", () => {
       medicalQuestions: 1,
       gdprRequests: 1,
       appointments: 2,
+      emailEvents: 0,
       recruitmentApplications: 0,
     });
 
@@ -453,6 +460,7 @@ describe("RGPD-12 — au-delà des lignes affichées", () => {
       medicalQuestions: 1,
       gdprRequests: 1,
       appointments: 2,
+      emailEvents: 0,
       recruitmentApplications: 0,
     });
   });
@@ -528,6 +536,7 @@ describe("RGPD-12 — journal de sécurité de l’administration", () => {
       contactMessagesDeleted: 0,
       medicalQuestionsDeleted: 1,
       appointmentsAnonymised: 1,
+      emailEventsDeleted: 0,
       upcomingAppointmentsKept: 1,
       recruitmentApplicationsLeft: 0,
     });
@@ -563,6 +572,7 @@ describe("RGPD-12 — effacer / anonymiser une personne", () => {
       contactMessagesDeleted: 1,
       medicalQuestionsDeleted: 1,
       appointmentsAnonymised: 1,
+      emailEventsDeleted: 0,
       upcomingAppointments: [jeanne.upcoming.tracking_id],
       gdprRequestsKept: 1,
       recruitmentApplications: ["CVJEANNE0001"],
@@ -614,6 +624,7 @@ describe("RGPD-12 — effacer / anonymiser une personne", () => {
       contactMessagesDeleted: 1,
       medicalQuestionsDeleted: 1,
       appointmentsAnonymised: 1,
+      emailEventsDeleted: 0,
       upcomingAppointmentsKept: 1,
       recruitmentApplicationsLeft: 1,
     });
@@ -850,5 +861,151 @@ describe("RGPD-12 — effacer / anonymiser une personne", () => {
         notSentReason: "patient_data_erased",
       },
     ]);
+  });
+});
+
+describe("OPS-2 — suivi des emails envoyés au patient", () => {
+  /**
+   * The patient's confirmation as Resend reports it to the webhook, the
+   * candidate confirmation of an application at the same address, and
+   * another person's invoice.
+   */
+  async function seedEmailEvents() {
+    const jeanne = seedPerson("Jeanne.Durand@test.local", "Jeanne");
+    const paul = seedPerson("paul@test.local", "Paul");
+    const trackingId = jeanne.past.tracking_id as string;
+    await recordResendEmailEvent({
+      providerEventId: "evt_confirmation_jeanne",
+      event: {
+        type: "email.delivered",
+        created_at: new Date(NOW.getTime() - 40 * DAY).toISOString(),
+        data: {
+          email_id: "email_confirmation_jeanne",
+          to: ["Jeanne.Durand@test.local"],
+          subject: `Confirmation de votre rendez-vous ${trackingId}`,
+          tags: buildResendAppointmentTags(trackingId, "confirmation"),
+        },
+      },
+      payload: JSON.stringify({
+        type: "email.delivered",
+        data: {
+          email_id: "email_confirmation_jeanne",
+          to: ["Jeanne.Durand@test.local"],
+          subject: `Confirmation de votre rendez-vous ${trackingId}`,
+          tags: buildResendAppointmentTags(trackingId, "confirmation"),
+        },
+      }),
+    });
+    const [application] = memory.seed(cvApplications, [
+      {
+        tracking_id: "CVJEANNE0001",
+        first_name: "Jeanne",
+        last_name: "Durand",
+        email: "jeanne.durand@test.local",
+        specialty: "Anesthésie",
+        target_countries: "[]",
+        cv_file_key: "recruitment/cv/x.pdf",
+        cv_original_name: "cv.pdf",
+        cv_mime_type: "application/pdf",
+        cv_size_bytes: 1000,
+      },
+    ]);
+    const [candidateEvent, paulEvent] = memory.seed(recruitmentEmailEvents, [
+      {
+        provider_event_id: "evt_application_jeanne",
+        provider_email_id: "email_application_jeanne",
+        application_id: application!.id,
+        event_type: "email.delivered",
+        recipient_email: "jeanne.durand@test.local",
+        payload: JSON.stringify({ data: { subject: "Candidature reçue" } }),
+        occurred_at: new Date(NOW.getTime() - 20 * DAY),
+      },
+      {
+        provider_event_id: "evt_invoice_paul",
+        provider_email_id: "email_invoice_paul",
+        event_type: "email.delivered",
+        recipient_email: "paul@test.local",
+        payload: JSON.stringify({ data: { subject: "Votre facture" } }),
+        occurred_at: new Date(NOW.getTime() - 20 * DAY),
+      },
+    ]);
+    return { jeanne, paul, trackingId, candidateEvent, paulEvent };
+  }
+
+  it("liste et exporte les emails envoyés à l’adresse hors recrutement, avec leur sujet", async () => {
+    const { trackingId } = await seedEmailEvents();
+    // The webhook kept the patient's address with the booking reference.
+    expect(
+      memory
+        .rows(recruitmentEmailEvents)
+        .find(row => row.provider_event_id === "evt_confirmation_jeanne")
+    ).toMatchObject({
+      application_id: null,
+      recipient_email: "jeanne.durand@test.local",
+    });
+
+    const found = await caller().admin.personalData.find({
+      email: "JEANNE.durand@test.local",
+    });
+    expect(found.emailEvents).toEqual([
+      expect.objectContaining({
+        eventType: "email.delivered",
+        recipientEmail: "jeanne.durand@test.local",
+        subject: `Confirmation de votre rendez-vous ${trackingId}`,
+      }),
+    ]);
+    expect(found.totals.emailEvents).toBe(1);
+    // Message, question, past booking and the email's tracking.
+    expect(found.erasableRows).toBe(4);
+
+    const exported = await caller().admin.personalData.export({
+      email: "jeanne.durand@test.local",
+    });
+    const content = JSON.parse(exported.content);
+    expect(content.emailEvents).toEqual([
+      expect.objectContaining({
+        eventType: "email.delivered",
+        recipientEmail: "jeanne.durand@test.local",
+        subject: `Confirmation de votre rendez-vous ${trackingId}`,
+        payload: expect.stringContaining(trackingId),
+      }),
+    ]);
+    expect(content.emailEvents[0]).not.toHaveProperty("id");
+    // The application's email goes with its dossier, and Paul's is his.
+    expect(exported.content).not.toContain("Candidature reçue");
+    expect(exported.content).not.toContain("Votre facture");
+    expect(
+      JSON.parse(memory.rows(securityEvents)[0]!.metadata as string)
+    ).toMatchObject({ emailEvents: 1 });
+    expectTracesWithoutPersonalData("jeanne", trackingId);
+  });
+
+  it("efface le suivi des emails envoyés à l’adresse, sans toucher à celui d’une candidature ni à celui d’un autre", async () => {
+    const { trackingId, candidateEvent, paulEvent } = await seedEmailEvents();
+
+    const report = await caller().admin.personalData.erase({
+      email: "jeanne.durand@test.local",
+    });
+    expect(report).toMatchObject({
+      appointmentsAnonymised: 1,
+      emailEventsDeleted: 1,
+    });
+    expect(memory.rows(recruitmentEmailEvents).map(row => row.id)).toEqual([
+      candidateEvent!.id,
+      paulEvent!.id,
+    ]);
+    // Nothing left ties the booking reference kept for the accounting to the address.
+    expect(JSON.stringify(memory.rows(recruitmentEmailEvents))).not.toContain(
+      trackingId
+    );
+    expect(
+      JSON.parse(memory.rows(securityEvents)[0]!.metadata as string)
+    ).toMatchObject({ emailEventsDeleted: 1 });
+    expectTracesWithoutPersonalData("jeanne", trackingId);
+    expect(
+      await caller().admin.personalData.find({
+        email: "jeanne.durand@test.local",
+      })
+    ).toMatchObject({ emailEvents: [], totals: { emailEvents: 0 } });
   });
 });

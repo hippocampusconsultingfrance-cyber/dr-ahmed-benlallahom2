@@ -24,6 +24,7 @@ import {
   gdprRequests,
   medicalQuestionAuditLogs,
   medicalQuestions,
+  recruitmentEmailEvents,
   securityEvents,
 } from "../drizzle/schema";
 import { getDb } from "./db";
@@ -39,6 +40,16 @@ import { mutationRowCount } from "./dbMutation";
  */
 /** Access logs: security journal and administrator second-factor records. */
 export const ACCESS_LOG_RETENTION_DAYS = 90;
+/**
+ * Resend's delivery events of the emails outside a recruitment dossier
+ * (application_id NULL: a patient's confirmation, invoice, reminder or
+ * refund, an alert to the owner), which keep the recipient's address, the
+ * subject with the booking reference and the event itself (OPS-2). Those of
+ * an application follow its dossier (recruitmentErasure.ts). Not stated by
+ * the privacy policy: 90 days like the access logs, to be confirmed by the
+ * owner.
+ */
+export const PATIENT_EMAIL_EVENT_RETENTION_DAYS = 90;
 /** Post-payment jobs that completed: their state is only useful to follow the sending. */
 export const FULFILLMENT_JOB_RETENTION_DAYS = 30;
 /** GDPR requests, counted from their closure (completed or refused). */
@@ -338,6 +349,7 @@ export type PersonalDataRetentionReport = {
   adminMfaSessions: number;
   candidateSessions: number;
   fulfillmentJobs: number;
+  patientEmailEvents: number;
   gdprRequests: number;
   contactMessages: number;
   medicalQuestions: number;
@@ -452,6 +464,18 @@ export async function runPersonalDataRetention(
         )
       )
     ),
+    patientEmailEvents: await purgeRows(
+      run,
+      recruitmentEmailEvents,
+      recruitmentEmailEvents.id,
+      and(
+        isNull(recruitmentEmailEvents.applicationId),
+        lt(
+          recruitmentEmailEvents.occurredAt,
+          new Date(now.getTime() - PATIENT_EMAIL_EVENT_RETENTION_DAYS * DAY_MS)
+        )
+      )
+    ),
   };
   const report: PersonalDataRetentionReport = {
     securityEvents: results.securityEvents.count,
@@ -459,6 +483,7 @@ export async function runPersonalDataRetention(
     adminMfaSessions: results.adminMfaSessions.count,
     candidateSessions: results.candidateSessions.count,
     fulfillmentJobs: results.fulfillmentJobs.count,
+    patientEmailEvents: results.patientEmailEvents.count,
     gdprRequests: results.gdprRequests.count,
     contactMessages: results.contactMessages.count,
     medicalQuestions: results.medicalQuestions.count,

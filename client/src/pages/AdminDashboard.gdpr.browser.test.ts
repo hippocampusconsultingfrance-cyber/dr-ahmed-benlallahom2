@@ -103,6 +103,7 @@ const procedures: Record<string, Procedure> = {
     medicalQuestions: [],
     gdprRequests: [{ ...request(25), email }],
     appointments: [],
+    emailEvents: [],
     recruitment: {
       applications: [],
       candidateAccountWithoutApplication: false,
@@ -112,6 +113,7 @@ const procedures: Record<string, Procedure> = {
       medicalQuestions: 0,
       gdprRequests: 1,
       appointments: 0,
+      emailEvents: 0,
       recruitmentApplications: 0,
     },
     erasableRows: 1,

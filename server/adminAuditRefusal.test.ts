@@ -580,6 +580,7 @@ describe("DATA-01 — une modification en base et sa ligne d'audit, d'un seul co
           contactMessagesDeleted: 1,
           medicalQuestionsDeleted: 1,
           appointmentsAnonymised: 1,
+          emailEventsDeleted: 0,
           upcomingAppointmentsKept: 0,
           recruitmentApplicationsLeft: 0,
         },

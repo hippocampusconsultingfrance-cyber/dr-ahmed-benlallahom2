@@ -28,9 +28,10 @@ email.
 3. Cliquer **Ses données** (ou saisir l’adresse dans « Rechercher une personne
    par email ») : la recherche ignore la casse et liste les messages de
    contact, questions santé, demandes RGPD, rendez-vous (avec le numéro de
-   facture) et les dossiers de recrutement de cette adresse. Chaque liste
-   affiche au plus les 200 plus récents, avec le nombre total ; l’export et
-   l’effacement portent sur tous.
+   facture), le suivi des emails qui lui ont été envoyés hors recrutement
+   (confirmation, facture, rappel, remboursement) et les dossiers de
+   recrutement de cette adresse. Chaque liste affiche au plus les 200 plus
+   récents, avec le nombre total ; l’export et l’effacement portent sur tous.
 4. Selon la demande :
    - **Accès / portabilité** : **Exporter (JSON)**, puis transmettre le fichier
      à la personne par un canal sûr. Il contient aussi les notes internes de
@@ -87,6 +88,7 @@ Base de données (Neon) :
 | `gdpr_requests`                                                   | `email`                  | la demande elle-même                                                                                                                                        | conservée (§ 4)                                                                                                              |
 | `appointments`                                                    | `customer_email`         | identité, coordonnées, motif, date, montant, statuts                                                                                                        | anonymisation des rendez-vous passés, annulés ou abandonnés                                                                  |
 | `appointment_invoices`                                            | `appointment_id`         | numéro et dates de facture                                                                                                                                  | conservé (§ 4)                                                                                                               |
+| `recruitment_email_events` sans `application_id`                  | `recipient_email`        | suivi Resend des emails hors recrutement (confirmation, facture, rappel, remboursement) : adresse, sujet avec la référence du rendez-vous                   | « Effacer / anonymiser » ; purgé 90 jours après l’événement ; ceux d’une candidature partent avec son dossier                |
 | `appointment_fulfillment_jobs`                                    | `appointment_id`         | état des envois après paiement, sans identité, sauf l’adresse essayée par un email au patient que garde l’alerte de son échec tant qu’elle attend de partir | purgé 30 jours après l’envoi ; l’adresse disparaît dès que l’alerte part, abandonne ou est close (remboursement, effacement) |
 | `cv_applications` et tables liées                                 | `email`                  | candidature, CV, analyses, historique                                                                                                                       | « Effacer le dossier candidat »                                                                                              |
 | `candidate_accounts`, `candidate_sessions`, `candidate_documents` | `email` / `candidate_id` | espace candidat et coffre                                                                                                                                   | avec le dossier candidat ; un espace sans candidature est effacé après 2 ans d’inactivité, sinon le supprimer dans Neon      |
@@ -146,6 +148,7 @@ budget de temps ; ce qui reste passe la nuit suivante :
 | Journal de sécurité, codes et sessions de double authentification | 90 jours (ou dès expiration pour les codes et sessions)                                                       |
 | Sessions de l’espace candidat                                     | dès expiration                                                                                                |
 | Envois après paiement terminés                                    | 30 jours après l’envoi                                                                                        |
+| Suivi des emails envoyés hors recrutement                         | 90 jours après l’événement (durée à confirmer par le responsable)                                             |
 | Demandes RGPD closes                                              | 1 an après la réponse                                                                                         |
 | Messages de contact                                               | 3 ans après le dernier message de la personne                                                                 |
 | Questions santé et leur journal                                   | 3 ans après le dernier échange ; une question publiée avec accord ne garde que sa version publique anonymisée |
