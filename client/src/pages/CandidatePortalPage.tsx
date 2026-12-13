@@ -106,6 +106,8 @@ export const candidatePortalCopy = {
     uploadSuccess: "Document reçu. Il sera vérifié par notre équipe.",
     uploadError:
       "Le document n’a pas pu être envoyé. Vérifiez le fichier et réessayez.",
+    securityCheckRefused:
+      "La vérification anti-bot doit être renouvelée. Validez-la de nouveau, puis renvoyez le document.",
     status: {
       pending: "Reçu · en attente de vérification par notre équipe",
       reviewed: "Vérifié par notre équipe",
@@ -177,6 +179,8 @@ export const candidatePortalCopy = {
     uploadSuccess: "Document received. Our team will review it.",
     uploadError:
       "The document could not be uploaded. Check the file and try again.",
+    securityCheckRefused:
+      "The anti-bot verification must be renewed. Complete it again, then upload the document again.",
     status: {
       pending: "Received · awaiting review by our team",
       reviewed: "Verified by our team",
@@ -249,6 +253,8 @@ export const candidatePortalCopy = {
     uploadSuccess: "Dokument erhalten. Unser Team wird es prüfen.",
     uploadError:
       "Das Dokument konnte nicht hochgeladen werden. Prüfen Sie die Datei und versuchen Sie es erneut.",
+    securityCheckRefused:
+      "Die Bot-Prüfung muss erneuert werden. Schließen Sie sie erneut ab und laden Sie das Dokument dann noch einmal hoch.",
     status: {
       pending: "Erhalten · Prüfung durch unser Team ausstehend",
       reviewed: "Von unserem Team geprüft",
@@ -319,6 +325,8 @@ export const candidatePortalCopy = {
     uploading: "正在安全上传…",
     uploadSuccess: "已收到文件，我们的团队将进行审核。",
     uploadError: "无法上传文件。请检查文件后重试。",
+    securityCheckRefused:
+      "反机器人验证需要重新完成。请重新验证后再次上传文件。",
     status: {
       pending: "已收到 · 等待团队审核",
       reviewed: "已由团队核验",
@@ -482,6 +490,7 @@ export default function CandidatePortalPage() {
   >(null);
   const [uploadTurnstileKey, setUploadTurnstileKey] = useState(0);
   const [uploadMessage, setUploadMessage] = useState("");
+  const [isUploading, setIsUploading] = useState(false);
   const me = trpc.candidatePortal.me.useQuery();
   const documents = trpc.candidatePortal.documents.useQuery(undefined, {
     enabled: Boolean(me.data),
@@ -516,6 +525,8 @@ export default function CandidatePortalPage() {
   }, [me.data, me.isLoading, me.isFetching, navigate]);
   async function upload(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    // REC-6: one upload at a time. A second one would send the same anti-bot token, which Cloudflare accepts only once.
+    if (isUploading) return;
     const problem = candidateUploadProblem(
       { file, category, otherLabel, turnstileToken: uploadTurnstileToken },
       copy
@@ -526,6 +537,7 @@ export default function CandidatePortalPage() {
       return;
     }
     if (!file || !category || !uploadTurnstileToken) return;
+    setIsUploading(true);
     setUploadMessage(copy.uploading);
     const body = new FormData();
     body.set("document", file);
@@ -550,6 +562,10 @@ export default function CandidatePortalPage() {
           setUploadMessage(copy.fileTooLarge);
           return;
         }
+        if (failure?.code === "candidate_document_security_check_required") {
+          setUploadMessage(copy.securityCheckRefused);
+          return;
+        }
         setUploadMessage(
           candidateDocumentRefusalMessage(failure, language) ??
             (language === "fr" && failure?.error
@@ -572,6 +588,8 @@ export default function CandidatePortalPage() {
       console.error("Candidate document upload error:", error);
       setUploadMessage(copy.uploadError);
     } finally {
+      // Used or refused, the token is spent: a new challenge gives the next upload its own.
+      setIsUploading(false);
       setUploadTurnstileToken(null);
       setUploadTurnstileKey(key => key + 1);
     }
@@ -877,7 +895,7 @@ export default function CandidatePortalPage() {
                 <Button
                   type="submit"
                   className="w-full bg-cyan-500 text-slate-950 hover:bg-cyan-400"
-                  disabled={!me.data || !uploadTurnstileToken}
+                  disabled={!me.data || !uploadTurnstileToken || isUploading}
                 >
                   <FileUp />
                   {copy.upload}

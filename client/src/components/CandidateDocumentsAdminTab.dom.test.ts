@@ -135,6 +135,34 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+describe("ouverture d’un document par l’administrateur (SEC-3)", () => {
+  it.each([
+    ["fr", "Ouvrir"],
+    ["en", "Open"],
+    ["de", "Öffnen"],
+    ["zh", "打开"],
+  ] as const)(
+    "en %s, « %s » est un lien vers la route de téléchargement, suivi par le clic lui-même, sans aller-retour avant",
+    (language, label) => {
+      view.language = language;
+      const open = vi.spyOn(window, "open").mockReturnValue(null);
+      mount();
+      const link = screen.getByRole("link", { name: label });
+
+      // The route checks the admin and the MFA itself (server/routes/candidateDocuments.ts).
+      expect(link.getAttribute("href")).toBe(
+        "/api/admin/candidate-documents/12/download"
+      );
+      expect(link.getAttribute("target")).toBe("_blank");
+      expect(link.getAttribute("rel")).toBe("noopener noreferrer");
+      // Nothing waits for a server answer before opening: Safari would block the tab opened after it.
+      fireEvent.click(link);
+      expect(open).not.toHaveBeenCalled();
+      expect(view.toasts).toEqual([]);
+    }
+  );
+});
+
 describe("refus et archivage d’un document (ADM-11)", () => {
   it.each([["Refuser"], ["Archiver"]])(
     "« %s » sans note : rien n’est enregistré, la note est demandée et reçoit le focus",
@@ -470,7 +498,8 @@ describe("documents regroupés par candidat, avec leur candidature (ADM-19)", ()
     );
     expect(
       within(screen.getByRole("region", { name: "Omar Said" })).queryByRole(
-        "link"
+        "link",
+        { name: /Voir la candidature/ }
       )
     ).toBeNull();
 

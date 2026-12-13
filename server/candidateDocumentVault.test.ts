@@ -767,3 +767,24 @@ describe("REC-15 — document Word ancien (.doc) déposé dans le coffre", () =>
     expect(db().rows(candidateDocuments)).toHaveLength(1);
   });
 });
+
+describe("REC-6 — jeton anti-robot refusé ou déjà utilisé", () => {
+  it("refuse l’envoi avec le code stable que le portail traduit, sans rien stocker", async () => {
+    const { verifyCandidateTurnstile } = await import("./candidateTurnstile");
+    // A second request with the token of the first: Cloudflare answers timeout-or-duplicate.
+    vi.mocked(verifyCandidateTurnstile).mockRejectedValueOnce(
+      new Error("candidate_turnstile_invalid")
+    );
+    const result = await uploadDocument(baseUrl, sessionToken, {
+      category: "diploma",
+      buffer: validPdfBuffer(),
+    });
+    expect(result.status).toBe(400);
+    expect(result.body).toEqual({
+      error: "La vérification de sécurité doit être renouvelée avant l’envoi.",
+      code: "candidate_document_security_check_required",
+    });
+    expect(state.stored).toHaveLength(0);
+    expect(db().rows(candidateDocuments)).toHaveLength(0);
+  });
+});

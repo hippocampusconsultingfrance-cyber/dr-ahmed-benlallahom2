@@ -153,6 +153,8 @@ export function registerCandidateDocumentRoutes(app: Express) {
           res.status(400).json({
             error:
               "La vérification de sécurité doit être renouvelée avant l’envoi.",
+            // REC-6: a stable code, translated by the portal in its four languages.
+            code: "candidate_document_security_check_required",
           });
           return;
         }

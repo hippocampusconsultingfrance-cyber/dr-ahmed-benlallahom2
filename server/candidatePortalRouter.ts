@@ -1,5 +1,5 @@
 import { parse as parseCookie } from "cookie";
-import { and, desc, eq, gt, isNotNull, isNull, sql } from "drizzle-orm";
+import { and, desc, eq, gt, isNotNull, isNull, lte, sql } from "drizzle-orm";
 import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 import { singleLineText } from "../shared/textInput";
@@ -148,6 +148,9 @@ function candidateCookieToken(req: {
     : null;
 }
 
+/** How often a session's last activity is written while the candidate uses the portal (REC-5): not at every request. */
+const CANDIDATE_SESSION_LAST_SEEN_INTERVAL_MS = 10 * 60 * 1000;
+
 export async function getCandidateSession(req: {
   headers: Record<string, unknown>;
 }): Promise<CandidateSession | null> {
@@ -156,7 +159,11 @@ export async function getCandidateSession(req: {
   const db = await getDb();
   if (!db) return null;
   const rows = await db
-    .select({ candidate: candidateAccounts })
+    .select({
+      candidate: candidateAccounts,
+      sessionId: candidateSessions.id,
+      lastSeenAt: candidateSessions.lastSeenAt,
+    })
     .from(candidateSessions)
     .innerJoin(
       candidateAccounts,
@@ -173,7 +180,30 @@ export async function getCandidateSession(req: {
       )
     )
     .limit(1);
-  return rows[0]?.candidate ?? null;
+  const session = rows[0];
+  if (!session) return null;
+  // REC-5: « Dernière activité » of the active sessions, and the retention counted from it,
+  // follow the use of the portal, not only the sign-in. Written at most every 10 minutes.
+  const seenBefore = new Date(
+    Date.now() - CANDIDATE_SESSION_LAST_SEEN_INTERVAL_MS
+  );
+  if (session.lastSeenAt.getTime() <= seenBefore.getTime()) {
+    try {
+      await db
+        .update(candidateSessions)
+        .set({ lastSeenAt: new Date() })
+        .where(
+          and(
+            eq(candidateSessions.id, session.sessionId),
+            lte(candidateSessions.lastSeenAt, seenBefore)
+          )
+        );
+    } catch (error) {
+      // The session still authenticates: only the date shown to the candidate waits for the next request.
+      logError("candidate_session_last_seen_update_failed", error);
+    }
+  }
+  return session.candidate;
 }
 
 export async function requireCandidateSession(req: {

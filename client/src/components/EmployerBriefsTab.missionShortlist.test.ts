@@ -39,6 +39,8 @@ vi.mock("react", async importOriginal => {
     },
     useMemo: (factory: () => unknown) => factory(),
     useEffect: () => undefined,
+    // The tab useCvDownload opens during the click (SEC-3): no test here gets the server's link.
+    useRef: (initial: unknown) => ({ current: initial }),
   };
 });
 
@@ -249,8 +251,13 @@ beforeEach(() => {
   state.invalidateList.mockClear();
   state.briefs = [];
   state.toasts = [];
+  // « CV » opens its tab during the click (SEC-3); none is opened here.
+  vi.stubGlobal("window", { open: vi.fn(() => null) });
 });
-afterEach(() => vi.useRealTimers());
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
 
 describe("écran d’une mission employeur", () => {
   it("affiche l’accord du candidat dans la shortlist, le note à la date du jour modifiable et permet de le retirer (RGPD-03)", async () => {
@@ -316,6 +323,7 @@ describe("écran d’une mission employeur", () => {
     expect(dialogOf().props.applicationId).toBeNull();
 
     control(render(), "CV de Amal Haddad")();
+    expect(window.open).toHaveBeenCalledWith("", "_blank");
     expect(state.cvMutate).toHaveBeenCalledWith({ id: 11 });
 
     // Opened from this screen, translated, the sheet words its certifications in the admin's language (IA-02).

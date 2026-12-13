@@ -383,10 +383,6 @@ export default function CandidateDocumentsAdminTab() {
     },
     onError: error => toast.error(error.message),
   });
-  const download = trpc.admin.candidateDocuments.download.useMutation({
-    onSuccess: data => window.open(data.url, "_blank", "noopener,noreferrer"),
-    onError: error => toast.error(error.message),
-  });
 
   // ADM-11: refusing or archiving takes the note in the field (no wording put in for the admin, nor
   // the generic one an earlier « Valider » saved: selected, it is replaced as the note is typed), once confirmed.
@@ -553,14 +549,17 @@ export default function CandidateDocumentsAdminTab() {
                         <RotateCcw />
                         {copy.rerun}
                       </Button>
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        onClick={() => download.mutate({ id: document.id })}
-                        disabled={download.isPending}
-                      >
-                        <Download />
-                        {copy.open}
+                      {/* SEC-3: a link to the download route, which checks the admin and the MFA itself, opened by the
+                          click: opened after a round trip, outside the click, Safari's pop-up blocker could stop it. */}
+                      <Button asChild variant="outline" size="sm">
+                        <a
+                          href={`/api/admin/candidate-documents/${document.id}/download`}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                        >
+                          <Download />
+                          {copy.open}
+                        </a>
                       </Button>
                     </div>
                   </CardHeader>
