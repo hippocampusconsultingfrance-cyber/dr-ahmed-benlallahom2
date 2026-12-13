@@ -21,6 +21,7 @@ type MutationOptions = {
   onError: (error: {
     data?: { code?: string; reason?: string } | null;
   }) => void;
+  onSettled: () => void;
 };
 const state = vi.hoisted(() => ({
   language: "fr" as "fr" | "en" | "de" | "zh",
@@ -85,10 +86,10 @@ const challengeFramed = () =>
   );
 
 /** Fills and sends the question as a patient would, the security check solved. */
-function sendQuestion() {
+function sendQuestion(email = "jeanne@test.local") {
   byId("medical-question-firstName").props.onChange("Jeanne");
   byId("medical-question-lastName").props.onChange("Martin");
-  byId("medical-question-email").props.onChange("jeanne@test.local");
+  byId("medical-question-email").props.onChange(email);
   byId("medical-question-phone").props.onChange("+33 6 12 34 56 78");
   byId("medical-question-text").props.onChange({
     target: { value: "Puis-je garder mes lunettes jusqu’au bloc opératoire ?" },
@@ -155,5 +156,57 @@ describe("question santé refusée pour les caractères d’un champ (INTL-05)",
       "Vérifiez les champs requis et la vérification de sécurité, puis réessayez."
     );
     expect(challengeFramed()).toBe(true);
+  });
+});
+
+describe("question santé : adresse email refusée et double envoi (PUB-2, RUN-2)", () => {
+  it.each([
+    "jean@gmail.c",
+    "jean..dupont@gmail.com",
+    "jean@gmailcom",
+    "jean.dupont@gmail",
+  ])(
+    "refuse avant l’envoi, sous le champ, l’adresse « %s » que le serveur refuserait",
+    email => {
+      state.language = "fr";
+      sendQuestion(email);
+      expect(state.mutate).not.toHaveBeenCalled();
+      expect(byId("medical-question-email").props.invalid).toBe(true);
+      expect(alertText()).toBe("À compléter ou corriger : Email.");
+    }
+  );
+
+  it("désigne le champ email, et non l’anti-robot, quand le serveur refuse l’adresse", () => {
+    state.language = "en";
+    sendQuestion();
+    expect(state.mutate).toHaveBeenCalledTimes(1);
+
+    state.options!.onError({
+      data: { code: "BAD_REQUEST", reason: "invalid_email" },
+    });
+    expect(byId("medical-question-email").props.invalid).toBe(true);
+    expect(alertText()).toBe("Please complete or correct: Email.");
+    expect(challengeFramed()).toBe(false);
+  });
+
+  it("n’envoie qu’une question sur un double clic, puis en accepte une autre une fois la première partie (RUN-2)", () => {
+    state.language = "fr";
+    sendQuestion();
+    // The second click reaches the form rendered before the first: isPending is not set yet.
+    const form = elements().find(element => element.type === "form")!;
+    form.props.onSubmit({ preventDefault: vi.fn() });
+    expect(state.mutate).toHaveBeenCalledTimes(1);
+
+    state.options!.onSettled();
+    elements()
+      .find(element => element.type === TurnstileWidget)!
+      .props.onToken("second-token");
+    elements()
+      .find(element => element.type === "form")!
+      .props.onSubmit({ preventDefault: vi.fn() });
+    expect(state.mutate).toHaveBeenCalledTimes(2);
+    expect(state.mutate.mock.calls[1]![0]).toMatchObject({
+      turnstileToken: "second-token",
+    });
   });
 });

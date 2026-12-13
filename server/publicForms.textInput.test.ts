@@ -20,6 +20,9 @@ import { listen, validPdfBuffer } from "./testSupport/candidateUploadApp";
 import {
   TEXT_INPUT_INVALID_CHARACTERS,
   TEXT_INPUT_INVALID_CHARACTERS_MESSAGE,
+  TEXT_INPUT_INVALID_EMAIL,
+  TEXT_INPUT_REFUSAL_MESSAGES,
+  TEXT_INPUT_TOO_LONG,
 } from "../shared/textInput";
 import type { NotificationPayload } from "./_core/notification";
 
@@ -451,6 +454,67 @@ describe("formulaires publics — adresses email collées (INTL-05)", () => {
       expect(db().rows(medicalQuestions)).toEqual([]);
     } finally {
       warn.mockRestore();
+    }
+  });
+});
+
+describe("formulaires publics — adresse incomplète et texte trop long (PUB-2, RUN-3)", () => {
+  it("refuse avec le motif invalid_email une adresse que le navigateur laisse passer, sans rien enregistrer", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    try {
+      for (const email of [
+        "jean.dupont@gmail",
+        "jean@gmailcom",
+        "jean@gmail.c",
+        "jean..dupont@gmail.com",
+      ])
+        for (const [path, form] of [
+          ["contact", { ...forms.contact("Jean Dupont"), email }],
+          ["gdpr", { ...forms.gdpr("Jean Dupont"), email }],
+          ["medicalQuestions", { ...forms.medicalQuestions("Jean"), email }],
+        ] as const) {
+          const refused = await trpc(`${path}.submit`, form, "198.51.100.160");
+          expect(refused.status, `${path} ${email}`).toBe(400);
+          expect(refused.error, `${path} ${email}`).toMatchObject({
+            message: TEXT_INPUT_REFUSAL_MESSAGES[TEXT_INPUT_INVALID_EMAIL],
+            data: { code: "BAD_REQUEST", reason: TEXT_INPUT_INVALID_EMAIL },
+          });
+        }
+      expectNothingKept();
+      expect(db().rows(medicalQuestions)).toEqual([]);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it("refuse avec le motif too_long un message ou une description de plus de 5 000 caractères, et garde ceux de 5 000", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    try {
+      const tooLong = "a".repeat(5001);
+      for (const [path, form] of [
+        ["contact", { ...forms.contact("Jean Dupont"), message: tooLong }],
+        ["gdpr", { ...forms.gdpr("Jean Dupont"), description: tooLong }],
+      ] as const) {
+        const refused = await trpc(`${path}.submit`, form, "198.51.100.161");
+        expect(refused.status, path).toBe(400);
+        expect(refused.error, path).toMatchObject({
+          message: TEXT_INPUT_REFUSAL_MESSAGES[TEXT_INPUT_TOO_LONG],
+          data: { code: "BAD_REQUEST", reason: TEXT_INPUT_TOO_LONG },
+        });
+      }
+      expectNothingKept();
+
+      vi.stubEnv("RESEND_API_KEY", "");
+      const kept = await trpc(
+        "contact.submit",
+        { ...forms.contact("Jean Dupont"), message: "a".repeat(5000) },
+        "198.51.100.162"
+      );
+      expect(kept.status).toBe(200);
+      expect(state.rawInserts.at(-1)!.params[4]).toHaveLength(5000);
+    } finally {
+      warn.mockRestore();
+      vi.unstubAllEnvs();
     }
   });
 });

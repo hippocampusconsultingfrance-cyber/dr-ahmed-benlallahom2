@@ -21,6 +21,26 @@ const invalidCharactersCopy = {
   zh: "某个字段包含此处不允许的换行符或不可见字符，通常由复制粘贴带入：请用键盘重新输入该内容，然后重新提交表单。",
 } as const;
 
+/**
+ * Adresse que la page refuse avant l'envoi, sous le champ (PUB-2) : celle que
+ * le serveur refuserait (isEmailAddress, shared/publicFormFields.ts), avec les
+ * mots de la page de réservation (RES-10).
+ */
+const invalidEmailCopy = {
+  fr: "Saisissez une adresse email complète, par exemple nom@exemple.fr.",
+  en: "Enter a complete email address, for example name@example.com.",
+  de: "Geben Sie eine vollständige E-Mail-Adresse ein, zum Beispiel name@beispiel.de.",
+  zh: "请输入完整的电子邮件地址，例如 name@example.com。",
+} as const;
+
+/** Compteur d'une zone de texte limitée (PUB-2) : {count} et {max} sont écrits dans la langue de la page. */
+const characterCountCopy = {
+  fr: "{count} / {max} caractères",
+  en: "{count} / {max} characters",
+  de: "{count} / {max} Zeichen",
+  zh: "{count} / {max} 个字符",
+} as const;
+
 /** Retours réutilisables des formulaires publics, avec repli explicite vers le français. */
 export const publicFormCopy = {
   contact: {
@@ -43,7 +63,13 @@ export const publicFormCopy = {
         security_check_unavailable:
           "La vérification anti-robot est momentanément indisponible. Votre message n’a pas été envoyé : réessayez dans quelques minutes.",
         invalid_characters: invalidCharactersCopy.fr,
+        invalid_email:
+          "L’adresse email n’est pas valide. Corrigez-la, par exemple nom@exemple.fr, puis renvoyez votre message.",
+        too_long:
+          "Un champ est trop long. Raccourcissez-le (5 000 caractères au plus pour le message), puis renvoyez votre message.",
       },
+      invalidEmail: invalidEmailCopy.fr,
+      characterCount: characterCountCopy.fr,
       reference: "Votre référence :",
       categoryLegend: "Vous êtes",
       categories: {
@@ -88,7 +114,13 @@ export const publicFormCopy = {
         security_check_unavailable:
           "The anti-bot check is temporarily unavailable. Your message has not been sent: please try again in a few minutes.",
         invalid_characters: invalidCharactersCopy.en,
+        invalid_email:
+          "The email address is not valid. Correct it, for example name@example.com, then send your message again.",
+        too_long:
+          "A field is too long. Shorten it (5,000 characters at most for the message), then send your message again.",
       },
+      invalidEmail: invalidEmailCopy.en,
+      characterCount: characterCountCopy.en,
       reference: "Your reference:",
       categoryLegend: "You are",
       categories: {
@@ -133,7 +165,13 @@ export const publicFormCopy = {
         security_check_unavailable:
           "Die Bot-Prüfung ist vorübergehend nicht verfügbar. Ihre Nachricht wurde nicht gesendet: Bitte versuchen Sie es in einigen Minuten erneut.",
         invalid_characters: invalidCharactersCopy.de,
+        invalid_email:
+          "Die E-Mail-Adresse ist ungültig. Korrigieren Sie sie, zum Beispiel name@beispiel.de, und senden Sie Ihre Nachricht erneut.",
+        too_long:
+          "Ein Feld ist zu lang. Kürzen Sie es (höchstens 5.000 Zeichen für die Nachricht) und senden Sie Ihre Nachricht erneut.",
       },
+      invalidEmail: invalidEmailCopy.de,
+      characterCount: characterCountCopy.de,
       reference: "Ihre Referenz:",
       categoryLegend: "Sie sind",
       categories: {
@@ -176,7 +214,13 @@ export const publicFormCopy = {
         security_check_unavailable:
           "反机器人验证暂时不可用，您的消息尚未发送：请几分钟后重试。",
         invalid_characters: invalidCharactersCopy.zh,
+        invalid_email:
+          "电子邮件地址无效。请更正，例如 name@example.com，然后重新发送您的消息。",
+        too_long:
+          "某个字段过长。请缩短（留言最多 5,000 个字符），然后重新发送您的消息。",
       },
+      invalidEmail: invalidEmailCopy.zh,
+      characterCount: characterCountCopy.zh,
       reference: "您的参考编号：",
       categoryLegend: "您是",
       categories: {
@@ -212,12 +256,19 @@ export const publicFormCopy = {
       refusals: {
         rate_limited:
           "Trop de demandes depuis cette connexion. Réessayez dans 24 heures, ou écrivez directement à {email}.",
+        // PUB-3 : un nouveau défi remplace celui dont le jeton a servi, sans recharger la page qui effacerait la saisie.
         security_check_failed:
-          "La vérification anti-robot a échoué. Rechargez la page, puis renvoyez votre demande.",
+          "La vérification anti-robot a échoué. Validez la nouvelle vérification ci-dessous, puis renvoyez votre demande.",
         security_check_unavailable:
           "La vérification anti-robot est momentanément indisponible. Votre demande n’a pas été envoyée : réessayez dans quelques minutes, ou écrivez directement à {email}.",
         invalid_characters: invalidCharactersCopy.fr,
+        invalid_email:
+          "L’adresse email n’est pas valide. Corrigez-la, par exemple nom@exemple.fr, puis renvoyez votre demande.",
+        too_long:
+          "Un champ est trop long. Raccourcissez-le (5 000 caractères au plus pour la description), puis renvoyez votre demande.",
       },
+      invalidEmail: invalidEmailCopy.fr,
+      characterCount: characterCountCopy.fr,
     },
     en: {
       submitted: "GDPR request submitted successfully!",
@@ -230,11 +281,17 @@ export const publicFormCopy = {
         rate_limited:
           "Too many requests from this connection. Please try again in 24 hours, or write directly to {email}.",
         security_check_failed:
-          "The anti-bot check failed. Reload the page, then submit your request again.",
+          "The anti-bot check failed. Complete the new check below, then submit your request again.",
         security_check_unavailable:
           "The anti-bot check is temporarily unavailable. Your request has not been sent: please try again in a few minutes, or write directly to {email}.",
         invalid_characters: invalidCharactersCopy.en,
+        invalid_email:
+          "The email address is not valid. Correct it, for example name@example.com, then submit your request again.",
+        too_long:
+          "A field is too long. Shorten it (5,000 characters at most for the description), then submit your request again.",
       },
+      invalidEmail: invalidEmailCopy.en,
+      characterCount: characterCountCopy.en,
     },
     de: {
       submitted: "DSGVO-Anfrage erfolgreich übermittelt!",
@@ -248,11 +305,17 @@ export const publicFormCopy = {
         rate_limited:
           "Zu viele Anfragen über diese Verbindung. Bitte versuchen Sie es in 24 Stunden erneut oder schreiben Sie direkt an {email}.",
         security_check_failed:
-          "Die Bot-Prüfung ist fehlgeschlagen. Laden Sie die Seite neu und senden Sie Ihre Anfrage erneut.",
+          "Die Bot-Prüfung ist fehlgeschlagen. Bestätigen Sie die neue Prüfung unten und senden Sie Ihre Anfrage erneut.",
         security_check_unavailable:
           "Die Bot-Prüfung ist vorübergehend nicht verfügbar. Ihre Anfrage wurde nicht gesendet: Bitte versuchen Sie es in einigen Minuten erneut oder schreiben Sie direkt an {email}.",
         invalid_characters: invalidCharactersCopy.de,
+        invalid_email:
+          "Die E-Mail-Adresse ist ungültig. Korrigieren Sie sie, zum Beispiel name@beispiel.de, und senden Sie Ihre Anfrage erneut.",
+        too_long:
+          "Ein Feld ist zu lang. Kürzen Sie es (höchstens 5.000 Zeichen für die Beschreibung) und senden Sie Ihre Anfrage erneut.",
       },
+      invalidEmail: invalidEmailCopy.de,
+      characterCount: characterCountCopy.de,
     },
     zh: {
       submitted: "GDPR 请求已成功提交！",
@@ -265,11 +328,17 @@ export const publicFormCopy = {
         rate_limited:
           "此网络连接的请求次数过多。请 24 小时后再试，或直接发送邮件至 {email}。",
         security_check_failed:
-          "反机器人验证失败。请刷新页面，然后重新提交您的请求。",
+          "反机器人验证失败。请完成下方的新验证，然后重新提交您的请求。",
         security_check_unavailable:
           "反机器人验证暂时不可用，您的请求尚未发送：请几分钟后重试，或直接发送邮件至 {email}。",
         invalid_characters: invalidCharactersCopy.zh,
+        invalid_email:
+          "电子邮件地址无效。请更正，例如 name@example.com，然后重新提交您的请求。",
+        too_long:
+          "某个字段过长。请缩短（描述最多 5,000 个字符），然后重新提交您的请求。",
       },
+      invalidEmail: invalidEmailCopy.zh,
+      characterCount: characterCountCopy.zh,
     },
   },
   booking: {
@@ -408,12 +477,28 @@ export const getInvalidCharactersCopy = (language: string) =>
   publicFormCopy.invalidCharacters[fallbackLanguage(language)];
 
 /**
+ * Compteur d'une zone de texte limitée (PUB-2) : « 120 / 5 000 caractères »,
+ * les nombres écrits dans la langue de la page (« 5,000 » en anglais et en
+ * chinois, « 5.000 » en allemand).
+ */
+export function characterCountLabel(
+  count: number,
+  max: number,
+  language: string
+): string {
+  const lang = fallbackLanguage(language);
+  return characterCountCopy[lang]
+    .replace("{count}", count.toLocaleString(lang))
+    .replace("{max}", max.toLocaleString(lang));
+}
+
+/**
  * Message d'un envoi refusé du contact ou du RGPD, dans la langue de la page
  * (ABUS-01) : la traduction du motif stable envoyé par le serveur (limite par
  * connexion atteinte, avec le délai avant un nouvel essai, anti-robot refusé,
- * ou indisponible chez Cloudflare, champ refusé pour ses caractères), sinon
- * le message d'échec générique. Le
- * texte français écrit par le serveur n'est jamais affiché.
+ * ou indisponible chez Cloudflare, champ refusé pour ses caractères, adresse
+ * email invalide ou champ trop long, PUB-2), sinon le message d'échec
+ * générique. Le texte français écrit par le serveur n'est jamais affiché.
  */
 export function publicFormErrorMessage(
   error: unknown,

@@ -4,6 +4,7 @@
  */
 
 import { getParisParts } from "./parisTime";
+import { isEmailAddress } from "./publicFormFields";
 import { INVALID_CHARACTERS_REASON } from "./publicFormRefusalReasons";
 
 const HOUR_MS = 60 * 60 * 1000;
@@ -225,18 +226,13 @@ export function isPlausiblePhoneNumber(value: string): boolean {
   return toE164PhoneNumber(value) !== null;
 }
 
-// La règle de z.string().email() (zod 4), que le serveur appliquait jusque-là.
-const BOOKING_EMAIL_ADDRESS =
-  /^(?:[A-Za-z0-9_'+-]+\.)*[A-Za-z0-9_'+-]*[A-Za-z0-9_+-]@(?:[A-Za-z0-9][A-Za-z0-9-]*\.)+[A-Za-z]{2,}$/;
-
 /**
  * Address the confirmation and the invoice can reach (RES-10): one rule for
  * the page and the server (booking, correction from the dashboard), so that
  * the page refuses under the field what the server would refuse
- * ("patient@gmail", "jean@gmail.c0m", "jean..x@exemple.fr"). A dot-separated
- * local part of letters, digits and _ ' + -, a domain with an extension of
- * two letters at least.
+ * ("patient@gmail", "jean@gmail.c0m", "jean..x@exemple.fr"): that of the
+ * other public forms (isEmailAddress, shared/publicFormFields.ts, PUB-2).
  */
 export function isBookingEmailAddress(value: string): boolean {
-  return BOOKING_EMAIL_ADDRESS.test(value);
+  return isEmailAddress(value);
 }

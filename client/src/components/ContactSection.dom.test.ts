@@ -377,9 +377,10 @@ describe("formulaire de contact : qui écrit, données de santé et remplissage 
 
   it("demande, sous le message, de ne pas y écrire d’information médicale, et le lie au champ (PUB-22)", () => {
     mount();
-    const notice = document.getElementById(
-      field("contact-message").getAttribute("aria-describedby")!
-    );
+    const [notice] = field("contact-message")
+      .getAttribute("aria-describedby")!
+      .split(" ")
+      .map(id => document.getElementById(id));
     expect(notice?.textContent).toBe(copy.medicalNotice);
   });
 
@@ -404,5 +405,111 @@ describe("formulaire de contact : qui écrit, données de santé et remplissage 
         field(id).getAttribute("autocomplete")
       )
     ).toEqual(["name", "tel", "email"]);
+  });
+});
+
+describe("formulaire de contact : adresse email, longueur du message et double clic (PUB-2, RUN-3, RUN-2)", () => {
+  /** The form filled as a visitor would, with the given address, the anti-bot check solved. */
+  async function fillForm(email: string) {
+    mount();
+    fireEvent.focusIn(field("contact-name"));
+    await waitFor(() => expect(challenges).toHaveLength(1));
+    fireEvent.change(field("contact-name"), {
+      target: { value: "Jean Dupont" },
+    });
+    fireEvent.change(field("contact-email"), { target: { value: email } });
+    fireEvent.change(field("contact-message"), {
+      target: {
+        value: "Je souhaite organiser une consultation pré-anesthésique.",
+      },
+    });
+    fireEvent.click(field("gdprConsent"));
+    challenges[0]!.callback("single-use-token");
+    await waitFor(() => expect(sendButton()).toHaveProperty("disabled", false));
+  }
+
+  it("signale sous le champ, avant l’envoi, une adresse sans domaine complet que le navigateur laisse passer", async () => {
+    await fillForm("jean.dupont@gmail");
+    // The browser's own check lets it through: only the page can stop it.
+    expect(field("contact-email").checkValidity()).toBe(true);
+    fireEvent.click(sendButton());
+
+    const error = await screen.findByText(copy.invalidEmail);
+    expect(error.getAttribute("role")).toBe("alert");
+    expect(field("contact-email").getAttribute("aria-invalid")).toBe("true");
+    expect(field("contact-email").getAttribute("aria-describedby")).toBe(
+      error.id
+    );
+    expect(document.activeElement).toBe(field("contact-email"));
+    expect(view.submit).not.toHaveBeenCalled();
+
+    // Corrected, the message leaves with the token the refusal did not use.
+    fireEvent.change(field("contact-email"), {
+      target: { value: "jean.dupont@gmail.com" },
+    });
+    expect(screen.queryByText(copy.invalidEmail)).toBeNull();
+    expect(field("contact-email").getAttribute("aria-invalid")).toBeNull();
+    fireEvent.click(sendButton());
+    expect(await screen.findByText(copy.successTitle)).toBeTruthy();
+    expect(view.submit).toHaveBeenCalledTimes(1);
+    expect(view.submit).toHaveBeenCalledWith(
+      expect.objectContaining({
+        email: "jean.dupont@gmail.com",
+        turnstileToken: "single-use-token",
+      })
+    );
+  });
+
+  it("signale aussi le champ quand le serveur refuse l’adresse, avec le motif traduit", async () => {
+    view.submit = vi.fn(async () => {
+      throw Object.assign(new Error("Texte français écrit par le serveur."), {
+        data: { code: "BAD_REQUEST", reason: "invalid_email" },
+      });
+    });
+    await fillForm("jean.dupont@gmail.com");
+    fireEvent.click(sendButton());
+
+    expect(await screen.findByText(copy.invalidEmail)).toBeTruthy();
+    expect(field("contact-email").getAttribute("aria-invalid")).toBe("true");
+    expect(view.toasts).toEqual([copy.refusals.invalid_email]);
+    expect(screen.getByText(copy.refusals.invalid_email).tagName).toBe("P");
+  });
+
+  it("limite le message aux 5 000 caractères que le serveur accepte, avec un compteur lié au champ", () => {
+    mount();
+    const message = field("contact-message") as unknown as HTMLTextAreaElement;
+    const count = () => document.getElementById("contact-message-count");
+    expect(message.maxLength).toBe(5000);
+    expect(message.getAttribute("aria-describedby")!.split(" ")).toEqual([
+      "contact-message-notice",
+      "contact-message-count",
+    ]);
+    expect(count()?.textContent).toBe("0 / 5 000 caractères");
+
+    fireEvent.change(message, { target: { value: "a".repeat(4999) } });
+    expect(count()?.textContent).toBe("4 999 / 5 000 caractères");
+  });
+
+  it("n’envoie qu’un message sur un double clic, puis en accepte un autre une fois le premier parti (RUN-2)", async () => {
+    let answer: (value: unknown) => void = () => undefined;
+    view.submit = vi.fn(
+      () =>
+        new Promise(resolve => {
+          answer = resolve;
+        })
+    );
+    await fillForm("jean.dupont@gmail.com");
+
+    // Two submissions before the first is answered: the button is disabled by a later render only, the form
+    // itself lets no second message leave while the first is on its way.
+    const contactForm = field("contact-name").form!;
+    fireEvent.submit(contactForm);
+    fireEvent.submit(contactForm);
+    await waitFor(() => expect(view.submit).toHaveBeenCalled());
+    await act(async () => answer({ success: true, trackingId: "C1" }));
+
+    expect(await screen.findByText(copy.successTitle)).toBeTruthy();
+    expect(view.submit).toHaveBeenCalledTimes(1);
+    expect(view.toasts).toEqual([copy.sent]);
   });
 });

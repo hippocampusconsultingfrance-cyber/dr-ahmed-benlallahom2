@@ -19,7 +19,10 @@ vi.mock("react", async importOriginal =>
   )
 );
 
-const state = vi.hoisted(() => ({ mutate: vi.fn() }));
+const state = vi.hoisted(() => ({
+  mutate: vi.fn(),
+  onSettled: null as null | (() => void),
+}));
 vi.mock("@/contexts/LanguageContext", () => ({
   useLanguage: () => ({
     language: "fr",
@@ -39,7 +42,10 @@ vi.mock("@/lib/trpc", () => ({
     medicalQuestions: {
       published: { useQuery: () => ({ isLoading: false, data: [] }) },
       submit: {
-        useMutation: () => ({ isPending: false, mutate: state.mutate }),
+        useMutation: (options: { onSettled: () => void }) => {
+          state.onSettled = options.onSettled;
+          return { isPending: false, mutate: state.mutate };
+        },
       },
     },
   },
@@ -157,6 +163,8 @@ describe("question santé : consentements avant l’envoi", () => {
       language: "fr",
     });
 
+    // The first question answered (RUN-2: none leaves while one is on its way).
+    state.onSettled!();
     tick(1);
     submit();
     expect(state.mutate.mock.calls[1]![0]).toMatchObject({

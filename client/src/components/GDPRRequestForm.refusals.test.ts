@@ -5,7 +5,8 @@ import { siteConfig } from "@/data/site-config";
 
 // ABUS-01 — une demande RGPD refusée par la limite par connexion dit quand
 // réessayer et rappelle l'adresse de contact donnée par la politique de
-// confidentialité ; un anti-robot refusé demande de recharger la page.
+// confidentialité ; un anti-robot refusé demande de valider le nouveau défi,
+// sans recharger la page qui effacerait la saisie (PUB-3).
 
 type Language = "fr" | "en" | "de" | "zh";
 const view = vi.hoisted(() => ({
@@ -111,16 +112,16 @@ describe("GDPRRequestForm — refus traduits (ABUS-01)", () => {
     }
   });
 
-  it("demande de recharger la page après un anti-robot refusé", () => {
+  it("demande de valider la nouvelle vérification, sans recharger la page, après un anti-robot refusé (PUB-3)", () => {
     expect(
       renderAlert("fr", refusal("BAD_REQUEST", "security_check_failed"))
     ).toBe(
-      "La vérification anti-robot a échoué. Rechargez la page, puis renvoyez votre demande."
+      "La vérification anti-robot a échoué. Validez la nouvelle vérification ci-dessous, puis renvoyez votre demande."
     );
     expect(
       renderAlert("en", refusal("BAD_REQUEST", "security_check_failed"))
     ).toBe(
-      "The anti-bot check failed. Reload the page, then submit your request again."
+      "The anti-bot check failed. Complete the new check below, then submit your request again."
     );
     for (const language of ["de", "zh"] as const) {
       expect(
@@ -164,6 +165,29 @@ describe("GDPRRequestForm — refus traduits (ABUS-01)", () => {
     }
     view.onError?.(refusal("BAD_REQUEST", "invalid_characters"));
     expect(toastError).toHaveBeenLastCalledWith(INVALID_CHARACTERS.zh);
+  });
+
+  it("dit que l'adresse email n'est pas valide, ou qu'un champ est trop long, au lieu de « réessayez » (PUB-2, RUN-3)", () => {
+    expect(renderAlert("fr", refusal("BAD_REQUEST", "invalid_email"))).toBe(
+      "L’adresse email n’est pas valide. Corrigez-la, par exemple nom@exemple.fr, puis renvoyez votre demande."
+    );
+    expect(renderAlert("en", refusal("BAD_REQUEST", "too_long"))).toBe(
+      "A field is too long. Shorten it (5,000 characters at most for the description), then submit your request again."
+    );
+    for (const language of ["fr", "en", "de", "zh"] as const)
+      for (const reason of ["invalid_email", "too_long"] as const) {
+        const alert = renderAlert(language, refusal("BAD_REQUEST", reason));
+        expect(alert, `${language} ${reason}`).toBe(
+          gdprRequestCopy[language].refusals[reason]
+        );
+        expect(alert, `${language} ${reason}`).not.toBe(
+          gdprRequestCopy[language].error
+        );
+      }
+    view.onError?.(refusal("BAD_REQUEST", "invalid_email"));
+    expect(toastError).toHaveBeenLastCalledWith(
+      gdprRequestCopy.zh.refusals.invalid_email
+    );
   });
 
   it("garde l'échec générique sans motif connu, et n'affiche rien avant un envoi", () => {

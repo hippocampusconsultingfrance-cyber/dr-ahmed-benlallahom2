@@ -1,5 +1,10 @@
 import { z } from "zod";
-import { INVALID_CHARACTERS_REASON } from "./publicFormRefusalReasons";
+import { isEmailAddress } from "./publicFormFields";
+import {
+  INVALID_CHARACTERS_REASON,
+  INVALID_EMAIL_REASON,
+  TOO_LONG_REASON,
+} from "./publicFormRefusalReasons";
 import { cleanTextInput, EMAIL_INVISIBLE_CHARACTER } from "./textInputCleaning";
 
 /**
@@ -30,6 +35,27 @@ export const TEXT_INPUT_INVALID_CHARACTERS = INVALID_CHARACTERS_REASON;
  */
 export const TEXT_INPUT_INVALID_CHARACTERS_MESSAGE =
   "Un champ contient un saut de ligne ou un caractère invisible qui n’y est pas accepté, souvent laissé par un copier-coller : retapez ce texte au clavier, puis renvoyez le formulaire.";
+
+/**
+ * PUB-2: an email address refused by the rule the page applies before
+ * sending (publicEmailText), and a field longer than the server takes (its
+ * `.max()` given this message), each refused with its stable reason, which
+ * the contact form and the GDPR request translate and the medical question
+ * reads as its email field to correct.
+ */
+export const TEXT_INPUT_INVALID_EMAIL = INVALID_EMAIL_REASON;
+export const TEXT_INPUT_TOO_LONG = TOO_LONG_REASON;
+
+/** French message of each reason a field is refused with, for a client that does not translate it. */
+export const TEXT_INPUT_REFUSAL_MESSAGES = {
+  [TEXT_INPUT_INVALID_CHARACTERS]: TEXT_INPUT_INVALID_CHARACTERS_MESSAGE,
+  [TEXT_INPUT_INVALID_EMAIL]:
+    "L’adresse email n’est pas valide : vérifiez-la, par exemple nom@exemple.fr, puis renvoyez le formulaire.",
+  [TEXT_INPUT_TOO_LONG]:
+    "Un champ est trop long : raccourcissez-le, puis renvoyez le formulaire.",
+} as const;
+
+export type TextInputRefusalReason = keyof typeof TEXT_INPUT_REFUSAL_MESSAGES;
 
 // Step 1, NFC without the spaces and invisible marks at either end, which the pages apply too.
 export { cleanTextInput };
@@ -79,18 +105,41 @@ export function emailText(schema: z.ZodString) {
   return textInput(EMAIL_INVISIBLE_CHARACTER, schema);
 }
 
-/** Whether a validation error (a ZodError) refuses a field for its characters. */
-export function refusesTextInputCharacters(error: unknown): boolean {
+/**
+ * The email address of the contact form, the GDPR request and the medical
+ * question (PUB-2): cleaned and checked as emailText, then by the rule their
+ * page applies before sending (isEmailAddress, shared/publicFormFields.ts),
+ * refused with the reason `invalid_email`, which names the address to correct
+ * rather than a failure that invites sending it again.
+ */
+export function publicEmailText() {
+  return emailText(z.string().refine(isEmailAddress, TEXT_INPUT_INVALID_EMAIL));
+}
+
+/**
+ * The reason a validation error (a ZodError) refuses a field with, its
+ * characters first (to type again whatever else is wrong), then an email
+ * address, then a length (PUB-2); null for any other refusal.
+ */
+export function textInputRefusalReason(
+  error: unknown
+): TextInputRefusalReason | null {
   const issues =
     error && typeof error === "object"
       ? (error as { issues?: unknown }).issues
       : undefined;
-  return (
-    Array.isArray(issues) &&
-    issues.some(
-      issue =>
-        (issue as { message?: unknown } | null)?.message ===
-        TEXT_INPUT_INVALID_CHARACTERS
-    )
+  if (!Array.isArray(issues)) return null;
+  const messages = new Set(
+    issues.map(issue => (issue as { message?: unknown } | null)?.message)
   );
+  return (
+    (Object.keys(TEXT_INPUT_REFUSAL_MESSAGES) as TextInputRefusalReason[]).find(
+      reason => messages.has(reason)
+    ) ?? null
+  );
+}
+
+/** Whether a validation error (a ZodError) refuses a field for its characters. */
+export function refusesTextInputCharacters(error: unknown): boolean {
+  return textInputRefusalReason(error) === TEXT_INPUT_INVALID_CHARACTERS;
 }

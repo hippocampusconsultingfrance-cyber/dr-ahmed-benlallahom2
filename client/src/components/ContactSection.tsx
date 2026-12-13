@@ -1,6 +1,7 @@
 import { useLanguage } from "@/contexts/LanguageContext";
 import { siteConfig } from "@/data/site-config";
 import {
+  characterCountLabel,
   getContactFormCopy,
   publicFormCopy,
   publicFormErrorMessage,
@@ -10,6 +11,11 @@ import {
   CONTACT_CATEGORIES,
   type ContactCategory,
 } from "@shared/contactCategories";
+import {
+  isEmailAddress,
+  PUBLIC_FORM_MESSAGE_MAX_LENGTH,
+} from "@shared/publicFormFields";
+import { INVALID_EMAIL_REASON } from "@shared/publicFormRefusalReasons";
 import { cleanTextInput } from "@shared/textInputCleaning";
 import {
   Phone,
@@ -19,7 +25,7 @@ import {
   CheckCircle,
   Loader2,
 } from "lucide-react";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { toast } from "sonner";
 import { Link } from "wouter";
 import { TurnstileWidget } from "./TurnstileWidget";
@@ -62,6 +68,10 @@ export default function ContactSection() {
   const [turnstileToken, setTurnstileToken] = useState<string | null>(null);
   // A refused message has used its token (the server checks it first): a new challenge is rendered (PUB-09).
   const [turnstileAttempt, setTurnstileAttempt] = useState(0);
+  // An address the server would refuse, said under the field before sending, or after its refusal (PUB-2).
+  const [emailInvalid, setEmailInvalid] = useState(false);
+  // One message per click, a double click included: isPending only disables the button at the next render (RUN-2).
+  const sending = useRef(false);
 
   const submitMutation = trpc.contact.submit.useMutation({
     onSuccess: data => {
@@ -74,8 +84,12 @@ export default function ContactSection() {
     onError: error => {
       setTurnstileToken(null);
       setTurnstileAttempt(value => value + 1);
+      if (error.data?.reason === INVALID_EMAIL_REASON) setEmailInvalid(true);
       toast.error(publicFormErrorMessage(error, copy.refusals, copy.sendError));
       console.error("Contact form error:", error);
+    },
+    onSettled: () => {
+      sending.current = false;
     },
   });
 
@@ -83,13 +97,21 @@ export default function ContactSection() {
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (sending.current) return;
+    // The server's rule (PUB-2): the browser lets "jean.dupont@gmail" through, the server would refuse it.
+    const emailRefused = !isEmailAddress(formData.email);
+    if (emailRefused) {
+      setEmailInvalid(true);
+      document.getElementById("contact-email")?.focus();
+    }
     if (!formData.gdprConsent) {
       setConsentAttempted(true);
       toast.error(copy.consentRequired);
       return;
     }
-    if (!turnstileToken) return;
+    if (emailRefused || !turnstileToken) return;
     setConsentAttempted(false);
+    sending.current = true;
     submitMutation.mutate({
       name: formData.name,
       email: formData.email,
@@ -327,14 +349,27 @@ export default function ContactSection() {
                     placeholder={content.contact.form.emailPlaceholder}
                     value={formData.email}
                     // Pasted address: without the spaces and direction marks left at either end, as the server reads it (INTL-05).
-                    onChange={e =>
-                      setFormData({
-                        ...formData,
-                        email: cleanTextInput(e.target.value),
-                      })
+                    onChange={e => {
+                      const email = cleanTextInput(e.target.value);
+                      setFormData({ ...formData, email });
+                      if (emailInvalid && isEmailAddress(email))
+                        setEmailInvalid(false);
+                    }}
+                    aria-invalid={emailInvalid || undefined}
+                    aria-describedby={
+                      emailInvalid ? "contact-email-error" : undefined
                     }
                     className="w-full px-4 py-3 rounded-lg bg-input/50 border border-border/50 text-foreground placeholder:text-muted-foreground/60 focus:outline-none focus:ring-2 focus:ring-primary/40 focus:border-primary/40 transition-all"
                   />
+                  {emailInvalid && (
+                    <p
+                      id="contact-email-error"
+                      role="alert"
+                      className="mt-2 text-sm text-destructive"
+                    >
+                      {copy.invalidEmail}
+                    </p>
+                  )}
                 </div>
 
                 <div>
@@ -349,8 +384,9 @@ export default function ContactSection() {
                     name="message"
                     required
                     rows={5}
+                    maxLength={PUBLIC_FORM_MESSAGE_MAX_LENGTH}
                     placeholder={content.contact.form.messagePlaceholder}
-                    aria-describedby="contact-message-notice"
+                    aria-describedby="contact-message-notice contact-message-count"
                     value={formData.message}
                     onChange={e =>
                       setFormData({ ...formData, message: e.target.value })
@@ -363,6 +399,17 @@ export default function ContactSection() {
                     className="mt-2 text-xs text-muted-foreground"
                   >
                     {copy.medicalNotice}
+                  </p>
+                  {/* The server's limit, shown as the message is typed (PUB-2). */}
+                  <p
+                    id="contact-message-count"
+                    className="mt-1 text-right text-xs text-muted-foreground tabular-nums"
+                  >
+                    {characterCountLabel(
+                      formData.message.length,
+                      PUBLIC_FORM_MESSAGE_MAX_LENGTH,
+                      language
+                    )}
                   </p>
                 </div>
 

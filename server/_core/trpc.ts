@@ -14,9 +14,8 @@ import {
 import { postgresErrorCode } from "../languageColumns";
 import type { DatabaseRefusalReason } from "@shared/databaseRefusalReasons";
 import {
-  refusesTextInputCharacters,
-  TEXT_INPUT_INVALID_CHARACTERS,
-  TEXT_INPUT_INVALID_CHARACTERS_MESSAGE,
+  TEXT_INPUT_REFUSAL_MESSAGES,
+  textInputRefusalReason,
 } from "@shared/textInput";
 
 export const GENERIC_INTERNAL_ERROR_MESSAGE =
@@ -86,12 +85,15 @@ export function formatTrpcErrorShape<
         ...(error.cause.date ? { date: error.cause.date } : {}),
       },
     };
-  // INTL-05: a field refused for its characters (shared/textInput.ts), by its stable reason rather than the validation's JSON.
-  if (error.code === "BAD_REQUEST" && refusesTextInputCharacters(error.cause))
+  // INTL-05: a field refused for its characters (shared/textInput.ts), by its stable reason rather than the validation's JSON;
+  // PUB-2: likewise an email address the page's rule refuses, or a field too long.
+  const inputRefusal =
+    error.code === "BAD_REQUEST" ? textInputRefusalReason(error.cause) : null;
+  if (inputRefusal)
     return {
       ...shape,
-      message: TEXT_INPUT_INVALID_CHARACTERS_MESSAGE,
-      data: { ...shape.data, reason: TEXT_INPUT_INVALID_CHARACTERS },
+      message: TEXT_INPUT_REFUSAL_MESSAGES[inputRefusal],
+      data: { ...shape.data, reason: inputRefusal },
     };
   if (error.code !== "INTERNAL_SERVER_ERROR" || error.cause === undefined)
     return shape as ErrorShapeWithReason<TShape>;

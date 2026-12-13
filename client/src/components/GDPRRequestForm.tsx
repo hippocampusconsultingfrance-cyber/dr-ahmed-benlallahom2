@@ -2,6 +2,7 @@ import { useLanguage } from "@/contexts/LanguageContext";
 import { siteConfig } from "@/data/site-config";
 import { trpc } from "@/lib/trpc";
 import {
+  characterCountLabel,
   getGdprRequestCopy,
   publicFormCopy,
   publicFormErrorMessage,
@@ -10,9 +11,14 @@ import {
   GDPR_REQUEST_TYPES,
   type GdprRequestType,
 } from "@shared/gdprRequestTypes";
+import {
+  isEmailAddress,
+  PUBLIC_FORM_MESSAGE_MAX_LENGTH,
+} from "@shared/publicFormFields";
+import { INVALID_EMAIL_REASON } from "@shared/publicFormRefusalReasons";
 import { cleanTextInput } from "@shared/textInputCleaning";
 import { CheckCircle, Loader2, ArrowLeft } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { Link } from "wouter";
 import { TurnstileWidget } from "./TurnstileWidget";
@@ -163,6 +169,12 @@ export default function GDPRRequestForm({ backHref }: GDPRRequestFormProps) {
   });
   const [submitted, setSubmitted] = useState(false);
   const [turnstileToken, setTurnstileToken] = useState<string | null>(null);
+  // Une demande refusée a consommé son jeton (le serveur le vérifie d’abord) : un nouveau défi est rendu (PUB-3).
+  const [turnstileAttempt, setTurnstileAttempt] = useState(0);
+  // Adresse que le serveur refuserait, signalée sous le champ avant l’envoi, ou après son refus (PUB-2).
+  const [emailInvalid, setEmailInvalid] = useState(false);
+  // Une demande par clic, double clic compris : isPending ne désactive le bouton qu’au rendu suivant (RUN-2).
+  const sending = useRef(false);
   // Une fois la limite atteinte, rappeler l'adresse de contact donnée par la politique de confidentialité.
   const errorMessage = (error: unknown) =>
     publicFormErrorMessage(error, copy.refusals, copy.error).replace(
@@ -184,14 +196,28 @@ export default function GDPRRequestForm({ backHref }: GDPRRequestFormProps) {
       toast.success(copy.submitted);
     },
     onError: error => {
+      setTurnstileToken(null);
+      setTurnstileAttempt(value => value + 1);
+      if (error.data?.reason === INVALID_EMAIL_REASON) setEmailInvalid(true);
       toast.error(errorMessage(error));
       console.error("GDPR form error:", error);
+    },
+    onSettled: () => {
+      sending.current = false;
     },
   });
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (sending.current) return;
+    // La règle du serveur (PUB-2) : le navigateur laisse passer « jean.dupont@gmail », que le serveur refuserait.
+    if (!isEmailAddress(formData.email)) {
+      setEmailInvalid(true);
+      document.getElementById(gdprFieldIds.email)?.focus();
+      return;
+    }
     if (!turnstileToken) return;
+    sending.current = true;
     submitMutation.mutate({
       name: formData.name,
       email: formData.email,
@@ -308,14 +334,27 @@ export default function GDPRRequestForm({ backHref }: GDPRRequestFormProps) {
                     placeholder={content.gdpr.form.emailPlaceholder}
                     value={formData.email}
                     // Pasted address: without the spaces and direction marks left at either end, as the server reads it (INTL-05).
-                    onChange={e =>
-                      setFormData({
-                        ...formData,
-                        email: cleanTextInput(e.target.value),
-                      })
+                    onChange={e => {
+                      const email = cleanTextInput(e.target.value);
+                      setFormData({ ...formData, email });
+                      if (emailInvalid && isEmailAddress(email))
+                        setEmailInvalid(false);
+                    }}
+                    aria-invalid={emailInvalid || undefined}
+                    aria-describedby={
+                      emailInvalid ? "gdpr-request-email-error" : undefined
                     }
                     className="w-full px-4 py-3 rounded-lg bg-input/50 border border-border/50 text-foreground placeholder:text-muted-foreground/60 focus:outline-none focus:ring-2 focus:ring-primary/40 focus:border-primary/40 transition-all"
                   />
+                  {emailInvalid && (
+                    <p
+                      id="gdpr-request-email-error"
+                      role="alert"
+                      className="mt-2 text-sm text-destructive"
+                    >
+                      {copy.invalidEmail}
+                    </p>
+                  )}
                 </div>
               </div>
 
@@ -376,13 +415,26 @@ export default function GDPRRequestForm({ backHref }: GDPRRequestFormProps) {
                 <textarea
                   rows={6}
                   id={gdprFieldIds.description}
+                  maxLength={PUBLIC_FORM_MESSAGE_MAX_LENGTH}
                   placeholder={content.gdpr.form.descriptionPlaceholder}
+                  aria-describedby="gdpr-request-description-count"
                   value={formData.description}
                   onChange={e =>
                     setFormData({ ...formData, description: e.target.value })
                   }
                   className="w-full px-4 py-3 rounded-lg bg-input/50 border border-border/50 text-foreground placeholder:text-muted-foreground/60 focus:outline-none focus:ring-2 focus:ring-primary/40 focus:border-primary/40 transition-all resize-none"
                 />
+                {/* La limite du serveur, affichée pendant la saisie (PUB-2). */}
+                <p
+                  id="gdpr-request-description-count"
+                  className="mt-1 text-right text-xs text-muted-foreground tabular-nums"
+                >
+                  {characterCountLabel(
+                    formData.description.length,
+                    PUBLIC_FORM_MESSAGE_MAX_LENGTH,
+                    language
+                  )}
+                </p>
               </div>
 
               {submitMutation.error && (
@@ -391,7 +443,11 @@ export default function GDPRRequestForm({ backHref }: GDPRRequestFormProps) {
                 </p>
               )}
 
-              <TurnstileWidget onToken={setTurnstileToken} />
+              {/* Après un refus, un nouveau défi, sans recharger la page qui effacerait la saisie (PUB-3). */}
+              <TurnstileWidget
+                key={turnstileAttempt}
+                onToken={setTurnstileToken}
+              />
 
               <button
                 type="submit"

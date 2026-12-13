@@ -30,14 +30,19 @@ import {
 } from "./medicalQuestionEmails";
 import { adminSearchCondition, adminSearchInput } from "./adminSearch";
 import { adminLink } from "./adminLinks";
-import { emailText, multiLineText, singleLineText } from "../shared/textInput";
+import {
+  multiLineText,
+  publicEmailText,
+  singleLineText,
+} from "../shared/textInput";
 import { PARIS_TIME_ZONE } from "../shared/parisTime";
 
 const privateQuestionInput = z.object({
   // INTL-05: no control character nor reversal of the text's direction.
   firstName: singleLineText(z.string().min(1).max(120)),
   lastName: singleLineText(z.string().min(1).max(120)),
-  email: emailText(z.string().email().max(320)),
+  // PUB-2: the page's rule, refused with the reason invalid_email that the page reads as its email field.
+  email: publicEmailText(),
   phone: singleLineText(z.string().min(5).max(50)),
   question: multiLineText(z.string().min(30).max(3000)),
   language: z.enum(["fr", "en", "de", "zh"]).default("fr"),

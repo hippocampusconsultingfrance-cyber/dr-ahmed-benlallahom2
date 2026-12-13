@@ -3,13 +3,18 @@ import { z } from "zod";
 import {
   emailText,
   multiLineText,
+  publicEmailText,
   refusesTextInputCharacters,
   singleLineText,
   TEXT_INPUT_INVALID_CHARACTERS,
   TEXT_INPUT_INVALID_CHARACTERS_MESSAGE,
+  TEXT_INPUT_INVALID_EMAIL,
+  TEXT_INPUT_TOO_LONG,
+  textInputRefusalReason,
 } from "../shared/textInput";
 import { bookingCustomerEmail } from "./routers/appointments";
 import { PUBLIC_FORM_REFUSAL_REASONS } from "../shared/publicFormRefusalReasons";
+import { isEmailAddress } from "../shared/publicFormFields";
 import { BOOKING_REFUSAL_REASONS } from "../shared/bookingPolicy";
 import { publicFormCopy } from "../client/src/lib/publicFormCopy";
 
@@ -194,5 +199,99 @@ describe("motif invalid_characters — traduit par les pages", () => {
     expect(TEXT_INPUT_INVALID_CHARACTERS_MESSAGE).toBe(
       publicFormCopy.invalidCharacters.fr
     );
+  });
+});
+
+describe("adresse email et longueur des formulaires publics (PUB-2, RUN-3)", () => {
+  const publicEmail = publicEmailText();
+  /** Addresses a browser's type="email" lets through, or a visitor types by mistake, with valid ones. */
+  const addresses = [
+    "jean@gmail.com",
+    "jean.dupont+contact@exemple.co.uk",
+    "o'brien@example.ie",
+    "jeanne@example.test",
+    "jean.dupont@gmail",
+    "jean@localhost",
+    "jean@gmailcom",
+    "jean@gmail.c",
+    "jean..dupont@gmail.com",
+    ".jean@gmail.com",
+    "jean.@gmail.com",
+    "jean@@gmail.com",
+    "müller@gmx.de",
+    "jean@gmail.com.",
+  ];
+
+  it("lit l’adresse par la règle de z.string().email(), la même sur les pages et au serveur", () => {
+    for (const address of addresses)
+      expect(isEmailAddress(address), address).toBe(
+        z.string().email().safeParse(address).success
+      );
+    expect(addresses.filter(isEmailAddress)).toEqual([
+      "jean@gmail.com",
+      "jean.dupont+contact@exemple.co.uk",
+      "o'brien@example.ie",
+      "jeanne@example.test",
+    ]);
+    // The database column holds 320 characters.
+    const longest = `${"a".repeat(64)}@${"b".repeat(250)}.fr`;
+    expect(longest).toHaveLength(318);
+    expect(isEmailAddress(longest)).toBe(true);
+    expect(isEmailAddress(`${"a".repeat(64)}@${"b".repeat(253)}.fr`)).toBe(
+      false
+    );
+  });
+
+  it("refuse une adresse que la page refuserait avec le motif invalid_email, après les caractères invisibles", () => {
+    for (const address of addresses) {
+      const refused = refusal(publicEmail, address);
+      expect(textInputRefusalReason(refused), address).toBe(
+        isEmailAddress(address) ? null : TEXT_INPUT_INVALID_EMAIL
+      );
+    }
+    // Cleaned as before: a pasted address keeps no mark at either end.
+    expect(publicEmail.parse(`${LRM}jeanne@example.test `)).toBe(
+      "jeanne@example.test"
+    );
+    // An invisible character inside is still to type again, whatever the format.
+    expect(
+      textInputRefusalReason(refusal(publicEmail, `jean${ZWSP}@gmail`))
+    ).toBe(TEXT_INPUT_INVALID_CHARACTERS);
+    expect(
+      refusesTextInputCharacters(refusal(publicEmail, "jean.dupont@gmail"))
+    ).toBe(false);
+  });
+
+  it("refuse un texte trop long avec le motif too_long, et garde les autres refus sans motif", () => {
+    const limited = multiLineText(
+      z.string().min(1).max(10, TEXT_INPUT_TOO_LONG)
+    );
+    expect(textInputRefusalReason(refusal(limited, "a".repeat(11)))).toBe(
+      TEXT_INPUT_TOO_LONG
+    );
+    expect(limited.parse("a".repeat(10))).toBe("a".repeat(10));
+    expect(textInputRefusalReason(refusal(limited, " "))).toBeNull();
+    expect(
+      textInputRefusalReason(refusal(limited, `${"a".repeat(11)}${NUL}`))
+    ).toBe(TEXT_INPUT_INVALID_CHARACTERS);
+  });
+
+  it("sont des motifs connus du contact et du RGPD, traduits dans les quatre langues", () => {
+    expect(PUBLIC_FORM_REFUSAL_REASONS).toEqual(
+      expect.arrayContaining([TEXT_INPUT_INVALID_EMAIL, TEXT_INPUT_TOO_LONG])
+    );
+    for (const form of [publicFormCopy.contact, publicFormCopy.gdpr])
+      for (const language of ["fr", "en", "de", "zh"] as const) {
+        const copy = form[language];
+        const generic = "sendError" in copy ? copy.sendError : copy.error;
+        for (const reason of [
+          TEXT_INPUT_INVALID_EMAIL,
+          TEXT_INPUT_TOO_LONG,
+        ] as const) {
+          expect(copy.refusals[reason].length, language).toBeGreaterThan(0);
+          expect(copy.refusals[reason], language).not.toBe(generic);
+        }
+        expect(copy.refusals.too_long, language).toMatch(/5[ ,.]?000/);
+      }
   });
 });

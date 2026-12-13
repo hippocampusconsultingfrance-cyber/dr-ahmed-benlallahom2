@@ -17,10 +17,12 @@ import {
   createPublicTrackingId,
 } from "./publicForms";
 import {
-  emailText,
   multiLineText,
+  publicEmailText,
   singleLineText,
+  TEXT_INPUT_TOO_LONG,
 } from "../../shared/textInput";
+import { PUBLIC_FORM_MESSAGE_MAX_LENGTH } from "../../shared/publicFormFields";
 import { logError } from "../_core/logError";
 import { requestIpHash, securityEventInsert } from "../candidateSecurity";
 import {
@@ -134,12 +136,19 @@ export const gdprRouter = router({
     .input(
       z.object({
         // INTL-05 : sans caractère de contrôle ni inversion du sens du texte.
-        name: singleLineText(z.string().min(1, "Le nom est requis").max(255)),
-        email: emailText(z.string().email("Email invalide").max(320)),
-        phone: singleLineText(z.string().max(50)).optional(),
+        // PUB-2 : une adresse refusée ou un champ trop long l’est avec un motif que la page traduit.
+        name: singleLineText(
+          z.string().min(1, "Le nom est requis").max(255, TEXT_INPUT_TOO_LONG)
+        ),
+        email: publicEmailText(),
+        phone: singleLineText(
+          z.string().max(50, TEXT_INPUT_TOO_LONG)
+        ).optional(),
         requestType: z.enum(GDPR_REQUEST_TYPES),
         // Facultative : une description faite d’espaces seuls est gardée vide, la demande n’est pas refusée.
-        description: multiLineText(z.string().max(5000)).optional(),
+        description: multiLineText(
+          z.string().max(PUBLIC_FORM_MESSAGE_MAX_LENGTH, TEXT_INPUT_TOO_LONG)
+        ).optional(),
         turnstileToken: z.string().min(20).max(4096).optional(),
         // Language of the page: that of the acknowledgement (RGPD-13).
         language: z.enum(SITE_LANGUAGES).optional(),

@@ -1,4 +1,4 @@
-import { FormEvent, useReducer, useState } from "react";
+import { FormEvent, useReducer, useRef, useState } from "react";
 import {
   AlertTriangle,
   ArrowUpRight,
@@ -23,7 +23,11 @@ import {
 } from "@/lib/publicFormCopy";
 import { trpc } from "@/lib/trpc";
 import { useLanguage } from "@/contexts/LanguageContext";
-import { INVALID_CHARACTERS_REASON } from "@shared/publicFormRefusalReasons";
+import { isEmailAddress } from "@shared/publicFormFields";
+import {
+  INVALID_CHARACTERS_REASON,
+  INVALID_EMAIL_REASON,
+} from "@shared/publicFormRefusalReasons";
 import { cleanTextInput } from "@shared/textInputCleaning";
 
 const copy = {
@@ -286,13 +290,15 @@ type SubmitFeedbackEvent =
 
 /**
  * What a refused submission points at: the per-connection cap (MAIL-01) is neither a field nor the security check,
- * nor a field refused for its characters (INTL-05), which is to be typed again.
+ * nor a field refused for its characters (INTL-05), which is to be typed again; an address the server refuses is
+ * the email field (PUB-2), not the security check.
  */
 export function medicalQuestionSubmitError(
   code: string | undefined,
   reason?: string
-): "tooManyRequests" | "invalidCharacters" | "turnstile" {
+): "tooManyRequests" | "invalidCharacters" | "email" | "turnstile" {
   if (reason === INVALID_CHARACTERS_REASON) return "invalidCharacters";
+  if (reason === INVALID_EMAIL_REASON) return "email";
   return code === "TOO_MANY_REQUESTS" ? "tooManyRequests" : "turnstile";
 }
 
@@ -304,7 +310,8 @@ export function medicalQuestionInvalidFields(
   const invalid = new Set<InvalidField>();
   if (!form.firstName.trim()) invalid.add("firstName");
   if (!form.lastName.trim()) invalid.add("lastName");
-  if (!/^\S+@\S+\.\S+$/.test(form.email)) invalid.add("email");
+  // The server's rule (PUB-2): "jean@gmail.c" or "jean..dupont@gmail.com" are refused here, under the field.
+  if (!isEmailAddress(form.email)) invalid.add("email");
   if (form.phone.trim().length < 5) invalid.add("phone");
   if (form.question.trim().length < 30) invalid.add("question");
   if (!form.privacy) invalid.add("privacy");
@@ -371,7 +378,7 @@ export function medicalQuestionFeedback(
   if (refusal === "tooManyRequests") return { ...state, rateLimited: true };
   if (refusal === "invalidCharacters")
     return { ...state, invalidCharacters: true };
-  return { ...state, invalid: new Set(state.invalid).add("turnstile") };
+  return { ...state, invalid: new Set(state.invalid).add(refusal) };
 }
 
 /** Text above the reference: the acknowledgement email is promised only when it really left (skipped beyond the day's volume, ABUS-01, or failed). */
@@ -411,8 +418,10 @@ export default function MedicalQuestionsPage() {
   });
   const [trackingId, setTrackingId] = useState<string | null>(null);
   const [acknowledgementSent, setAcknowledgementSent] = useState(true);
-  // Fields named by the last refused submit; a refusal of the server keeps the generic message.
+  // Fields named by the last refused submit; a refusal of the server keeps the generic message, but for the address.
   const [fieldsMessage, setFieldsMessage] = useState("");
+  // One question per click, a double click included: isPending only disables the button at the next render (RUN-2).
+  const sending = useRef(false);
   const questions = trpc.medicalQuestions.published.useQuery({ limit: 12 });
   const submit = trpc.medicalQuestions.submit.useMutation({
     onSuccess: data => {
@@ -429,6 +438,16 @@ export default function MedicalQuestionsPage() {
         code: error.data?.code,
         reason: error.data?.reason,
       });
+      if (error.data?.reason === INVALID_EMAIL_REASON)
+        setFieldsMessage(
+          reportFieldsToCorrect(
+            medicalQuestionFieldsToCorrect(["email"], lang),
+            lang
+          )
+        );
+    },
+    onSettled: () => {
+      sending.current = false;
     },
   });
   const update = <K extends keyof FormState>(key: K, value: FormState[K]) => {
@@ -439,6 +458,7 @@ export default function MedicalQuestionsPage() {
   const feedbackAlert = medicalQuestionAlert(feedback);
   const handleSubmit = (event: FormEvent) => {
     event.preventDefault();
+    if (sending.current) return;
     const invalid = medicalQuestionInvalidFields(form, turnstileToken);
     dispatchFeedback({ type: "submit", invalid });
     setFieldsMessage(
@@ -450,6 +470,7 @@ export default function MedicalQuestionsPage() {
         : ""
     );
     if (invalid.size || !turnstileToken) return;
+    sending.current = true;
     submit.mutate({
       firstName: form.firstName,
       lastName: form.lastName,

@@ -156,6 +156,29 @@ describe("ContactSection — refus traduits (ABUS-01)", () => {
     expect(toastError).toHaveBeenLastCalledWith(INVALID_CHARACTERS.zh);
   });
 
+  it("dit que l'adresse email n'est pas valide, ou qu'un champ est trop long, au lieu de « réessayez » (PUB-2, RUN-3)", () => {
+    expect(renderAlert("fr", refusal("BAD_REQUEST", "invalid_email"))).toBe(
+      "L’adresse email n’est pas valide. Corrigez-la, par exemple nom@exemple.fr, puis renvoyez votre message."
+    );
+    expect(renderAlert("en", refusal("BAD_REQUEST", "too_long"))).toBe(
+      "A field is too long. Shorten it (5,000 characters at most for the message), then send your message again."
+    );
+    for (const language of ["fr", "en", "de", "zh"] as const)
+      for (const reason of ["invalid_email", "too_long"] as const) {
+        const alert = renderAlert(language, refusal("BAD_REQUEST", reason));
+        expect(alert, `${language} ${reason}`).toBe(
+          contactCopy[language].refusals[reason]
+        );
+        expect(alert, `${language} ${reason}`).not.toBe(
+          contactCopy[language].sendError
+        );
+      }
+    view.onError?.(refusal("BAD_REQUEST", "invalid_email"));
+    expect(toastError).toHaveBeenLastCalledWith(
+      contactCopy.zh.refusals.invalid_email
+    );
+  });
+
   it("garde l'échec générique sans motif connu, et n'affiche jamais le texte français du serveur", () => {
     expect(renderAlert("en", refusal("INTERNAL_SERVER_ERROR"))).toBe(
       contactCopy.en.sendError
