@@ -279,7 +279,13 @@ describe("question santé : trois envois en 24 h depuis une connexion avec une a
 
 describe("question santé trop courte (RUN-4)", () => {
   // 26 characters, a complete question: "I am having knee surgery next week, should I stop aspirin before general anaesthesia?"
-  const question = "我下周要做膝关节手术，全身麻醉前需要停用阿司匹林吗？";
+  // Short of the 30 asked in French, English and German; in Chinese, 8 characters fall short of its 10.
+  const questions = {
+    fr: "我下周要做膝关节手术，全身麻醉前需要停用阿司匹林吗？",
+    en: "我下周要做膝关节手术，全身麻醉前需要停用阿司匹林吗？",
+    de: "我下周要做膝关节手术，全身麻醉前需要停用阿司匹林吗？",
+    zh: "阿司匹林要停吗？",
+  };
 
   it.each([
     [
@@ -299,13 +305,14 @@ describe("question santé trop courte (RUN-4)", () => {
     ],
     [
       "zh",
-      "您的问题至少需要 30 个字符（当前 26 个）。",
-      "26 / 3,000 个字符 · 至少 30 个",
+      "您的问题至少需要 10 个字符（当前 8 个）。",
+      "8 / 3,000 个字符 · 至少 10 个",
     ],
   ] as const)(
     "refuse avant l’envoi en disant le minimum et la longueur, que compte le compteur sous le champ (%s)",
     (language, alert, count) => {
       state.language = language;
+      const question = questions[language];
       sendQuestion("jeanne@test.local", question);
       expect(state.mutate).not.toHaveBeenCalled();
       const field = byId("medical-question-text");

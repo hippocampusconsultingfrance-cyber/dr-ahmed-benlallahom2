@@ -22,11 +22,11 @@ export const MEDICAL_QUESTION_MAX_LENGTH = 3000;
 
 /**
  * Shortest medical question, by the language of the page it is asked from
- * (RUN-4), which the page and the server both follow: 30 characters in every
- * language until the owner decides; a shorter minimum for Chinese, whose
- * characters each carry more meaning, is a change of its line.
+ * (RUN-4), which the page and the server both follow: 30 characters in
+ * French, English and German, 10 in Chinese, whose characters each carry
+ * about three times as much meaning (the owner's choice of 13 December 2026).
  */
-const MEDICAL_QUESTION_MIN_LENGTHS = { fr: 30, en: 30, de: 30, zh: 30 };
+const MEDICAL_QUESTION_MIN_LENGTHS = { fr: 30, en: 30, de: 30, zh: 10 };
 
 export function medicalQuestionMinLength(
   language: keyof typeof MEDICAL_QUESTION_MIN_LENGTHS
