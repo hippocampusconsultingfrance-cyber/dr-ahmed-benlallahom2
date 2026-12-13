@@ -16,8 +16,11 @@ import { hasDeliveriesLeftInQueue } from "./appointmentFulfillment";
  *   for now, or the session is complete without funds yet);
  * - "attention": paid, but it could not be attached to the slot (hold
  *   released, other session): to be refunded or rescheduled ("à régulariser");
- * - "refunded": this payment was refunded, the appointment cancelled (or kept
- *   after the consultation) (RES-2);
+ * - "refunded": this payment was refunded and the booking cancelled, or
+ *   never confirmed (RES-2);
+ * - "refunded_after_appointment": this payment was refunded after the
+ *   appointment, whose status (completed, no-show) was kept: nothing was
+ *   cancelled (RES-2);
  * - "not_paid": this session was not paid;
  * - "unknown": no appointment for this reference and session.
  */
@@ -26,6 +29,7 @@ export type PublicPaymentState =
   | "processing"
   | "attention"
   | "refunded"
+  | "refunded_after_appointment"
   | "not_paid"
   | "unknown";
 
@@ -171,9 +175,15 @@ export async function getPublicPaymentState(
     return confirmed;
   }
   // RES-2: once refunded, a payment Stripe still calls "paid" is no longer
-  // "to be settled": the page says so, as the refund email does.
+  // "to be settled": the page says so, as the refund email does, and calls
+  // the booking cancelled only when it was not kept after the appointment.
   const refunded = appointment.paymentStatus === "refunded";
-  if (refunded && ownSession) return { state: "refunded" };
+  const refundedState =
+    appointment.appointmentStatus === "completed" ||
+    appointment.appointmentStatus === "no_show"
+      ? ("refunded_after_appointment" as const)
+      : ("refunded" as const);
+  if (refunded && ownSession) return { state: refundedState };
 
   let session: Stripe.Checkout.Session;
   try {
@@ -195,7 +205,7 @@ export async function getPublicPaymentState(
       paymentIntentId &&
       paymentIntentId === appointment.stripePaymentIntentId
     )
-      return { state: "refunded" };
+      return { state: refundedState };
     const stillHeld =
       appointment.paymentStatus === "pending" &&
       appointment.appointmentStatus === "held" &&

@@ -86,6 +86,16 @@ export const confirmationContent = {
         "Vous n’avez rien à faire. Le délai d’apparition du remboursement sur votre compte dépend de votre banque ; pour toute question, contactez-nous avec votre référence de suivi.",
       status: "Référence de suivi",
     },
+    // Remboursé après le rendez-vous, son statut conservé : rien n’a été annulé (RES-2).
+    refundedAfterAppointment: {
+      eyebrow: "Paiement remboursé",
+      title: "Paiement remboursé",
+      description:
+        "Le montant payé pour ce rendez-vous vous a été intégralement remboursé.",
+      nextSteps:
+        "Vous n’avez rien à faire. Le délai d’apparition du remboursement sur votre compte dépend de votre banque ; pour toute question, contactez-nous avec votre référence de suivi.",
+      status: "Référence de suivi",
+    },
     // Rendez-vous confirmé, rappelé sur la page et dans le fichier agenda (RES-05).
     appointment: {
       title: "Votre rendez-vous",
@@ -174,6 +184,15 @@ export const confirmationContent = {
       title: "Booking cancelled and refunded",
       description:
         "The amount paid for this booking has been refunded to you in full.",
+      nextSteps:
+        "There is nothing you need to do. The time it takes for the refund to appear on your account depends on your bank; for any question, contact us with your tracking reference.",
+      status: "Tracking reference",
+    },
+    refundedAfterAppointment: {
+      eyebrow: "Payment refunded",
+      title: "Payment refunded",
+      description:
+        "The amount paid for this appointment has been refunded to you in full.",
       nextSteps:
         "There is nothing you need to do. The time it takes for the refund to appear on your account depends on your bank; for any question, contact us with your tracking reference.",
       status: "Tracking reference",
@@ -268,6 +287,15 @@ export const confirmationContent = {
         "Sie müssen nichts weiter tun. Wann die Erstattung auf Ihrem Konto erscheint, hängt von Ihrer Bank ab; bei Fragen kontaktieren Sie uns bitte mit Ihrer Verfolgungsnummer.",
       status: "Verfolgungsnummer",
     },
+    refundedAfterAppointment: {
+      eyebrow: "Zahlung erstattet",
+      title: "Zahlung erstattet",
+      description:
+        "Der für diesen Termin gezahlte Betrag wurde Ihnen vollständig erstattet.",
+      nextSteps:
+        "Sie müssen nichts weiter tun. Wann die Erstattung auf Ihrem Konto erscheint, hängt von Ihrer Bank ab; bei Fragen kontaktieren Sie uns bitte mit Ihrer Verfolgungsnummer.",
+      status: "Verfolgungsnummer",
+    },
     appointment: {
       title: "Ihr Termin",
       date: "Datum und Uhrzeit",
@@ -350,6 +378,14 @@ export const confirmationContent = {
         "您无需进行任何操作。退款到账时间取决于您的银行；如有任何疑问，请携带您的跟踪编号联系我们。",
       status: "跟踪编号",
     },
+    refundedAfterAppointment: {
+      eyebrow: "付款已退还",
+      title: "付款已退还",
+      description: "您为此预约支付的金额已全额退还给您。",
+      nextSteps:
+        "您无需进行任何操作。退款到账时间取决于您的银行；如有任何疑问，请携带您的跟踪编号联系我们。",
+      status: "跟踪编号",
+    },
     appointment: {
       title: "您的预约",
       date: "日期和时间",
@@ -385,6 +421,7 @@ export type VerifiedPaymentState =
   | "processing"
   | "attention"
   | "refunded"
+  | "refunded_after_appointment"
   | "not_paid"
   | "unknown";
 
@@ -407,6 +444,7 @@ export function getDisplayedConfirmationState(
   | "processing"
   | "attention"
   | "refunded"
+  | "refunded_after_appointment"
   | "canceled"
   | "unknown" {
   if (paymentState === "canceled") return "canceled";
@@ -570,9 +608,11 @@ export default function BookingConfirmationPage() {
           ? copy.attention
           : displayed === "refunded"
             ? copy.refunded
-            : displayed === "canceled"
-              ? copy.canceled
-              : copy.unknown;
+            : displayed === "refunded_after_appointment"
+              ? copy.refundedAfterAppointment
+              : displayed === "canceled"
+                ? copy.canceled
+                : copy.unknown;
 
   const seoTitle = `${state.title} | Dr. Ahmed Ben Lallahom`;
   const seoDescription = state.description;

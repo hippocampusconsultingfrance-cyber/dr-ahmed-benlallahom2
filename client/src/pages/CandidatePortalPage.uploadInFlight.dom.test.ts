@@ -186,4 +186,43 @@ describe("REC-6 — envoi d’un document au coffre", () => {
       );
     }
   );
+
+  // A new challenge would not lift the hour's limit, nor a check Cloudflare
+  // could not judge: the page says when to try again instead.
+  it.each(
+    languages.flatMap(language => [
+      {
+        language,
+        status: 429,
+        body: {
+          error: "Trop d’envois en peu de temps. Réessayez dans une heure.",
+          code: "candidate_document_rate_limited",
+        },
+        copyKey: "uploadRateLimited" as const,
+      },
+      {
+        language,
+        status: 503,
+        body: {
+          error:
+            "La vérification de sécurité est momentanément indisponible. Votre document n’a pas été envoyé : réessayez dans quelques minutes.",
+          code: "candidate_document_security_check_unavailable",
+        },
+        copyKey: "securityCheckUnavailable" as const,
+      },
+    ])
+  )(
+    "dit la limite d’envois ou la vérification indisponible sans demander de renouveler l’anti-robot ($language, $body.code)",
+    async ({ language, status, body, copyKey }) => {
+      const { copy, send, message } = mount(language);
+
+      fireEvent.click(send());
+      await act(async () => requests[0]!.resolve(json(status, body)));
+
+      expect(message()).toBe(copy[copyKey]);
+      expect(copy[copyKey]).not.toBe(copy.securityCheckRefused);
+      expect(copy[copyKey]).not.toBe(copy.uploadError);
+      expect(send().disabled).toBe(false);
+    }
+  );
 });

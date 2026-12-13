@@ -788,3 +788,55 @@ describe("REC-6 — jeton anti-robot refusé ou déjà utilisé", () => {
     expect(db().rows(candidateDocuments)).toHaveLength(0);
   });
 });
+
+describe("REC-6 (revue) — limite d’envois et vérification indisponible", () => {
+  it("dit la limite de l’heure, et non de renouveler l’anti-robot, au 13e envoi en une heure, fichiers refusés compris", async () => {
+    // The limit is counted before the file is opened: refused files count too.
+    for (let attempt = 1; attempt <= 12; attempt += 1) {
+      const refused = await uploadDocument(baseUrl, sessionToken, {
+        category: "diploma",
+        buffer: Buffer.from("not a pdf at all"),
+      });
+      expect(refused.status).toBe(400);
+      expect(refused.body.code).not.toBe(
+        "candidate_document_security_check_required"
+      );
+    }
+    const result = await uploadDocument(baseUrl, sessionToken, {
+      category: "diploma",
+      buffer: validPdfBuffer(),
+    });
+    expect(result.status).toBe(429);
+    expect(result.body).toEqual({
+      error: "Trop d’envois en peu de temps. Réessayez dans une heure.",
+      code: "candidate_document_rate_limited",
+    });
+    expect(state.stored).toHaveLength(0);
+    expect(db().rows(candidateDocuments)).toHaveLength(0);
+  });
+
+  it.each([
+    ["Cloudflare n’a pas pu juger le jeton", "candidate_turnstile_unavailable"],
+    ["la clé secrète manque", "candidate_turnstile_required"],
+  ])(
+    "dit la vérification momentanément indisponible quand %s",
+    async (_case, reason) => {
+      const { verifyCandidateTurnstile } = await import("./candidateTurnstile");
+      vi.mocked(verifyCandidateTurnstile).mockRejectedValueOnce(
+        new Error(reason)
+      );
+      const result = await uploadDocument(baseUrl, sessionToken, {
+        category: "diploma",
+        buffer: validPdfBuffer(),
+      });
+      expect(result.status).toBe(503);
+      expect(result.body).toEqual({
+        error:
+          "La vérification de sécurité est momentanément indisponible. Votre document n’a pas été envoyé : réessayez dans quelques minutes.",
+        code: "candidate_document_security_check_unavailable",
+      });
+      expect(state.stored).toHaveLength(0);
+      expect(db().rows(candidateDocuments)).toHaveLength(0);
+    }
+  );
+});

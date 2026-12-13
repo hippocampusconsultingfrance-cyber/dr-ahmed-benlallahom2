@@ -141,7 +141,7 @@ export function registerCandidateDocumentRoutes(app: Express) {
             token: parsed.data.turnstileToken,
             remoteIp: candidateRequestIp(req.headers),
           });
-        } catch {
+        } catch (protectionError) {
           await logSecurityEvent({
             actorKind: "candidate",
             actorReference: String(candidate.id),
@@ -150,10 +150,31 @@ export function registerCandidateDocumentRoutes(app: Express) {
             severity: "warning",
             ipHash,
           });
+          // REC-6: a stable code per cause, translated by the portal in its
+          // four languages. Only a token Cloudflare refused (or already used)
+          // calls for a new challenge: a new one would not lift the hour's
+          // limit, nor a check Cloudflare could not judge (siteverify down,
+          // secret missing).
+          const reason =
+            protectionError instanceof Error ? protectionError.message : "";
+          if (reason === "candidate_security_rate_limited") {
+            res.status(429).json({
+              error: "Trop d’envois en peu de temps. Réessayez dans une heure.",
+              code: "candidate_document_rate_limited",
+            });
+            return;
+          }
+          if (reason !== "candidate_turnstile_invalid") {
+            res.status(503).json({
+              error:
+                "La vérification de sécurité est momentanément indisponible. Votre document n’a pas été envoyé : réessayez dans quelques minutes.",
+              code: "candidate_document_security_check_unavailable",
+            });
+            return;
+          }
           res.status(400).json({
             error:
               "La vérification de sécurité doit être renouvelée avant l’envoi.",
-            // REC-6: a stable code, translated by the portal in its four languages.
             code: "candidate_document_security_check_required",
           });
           return;

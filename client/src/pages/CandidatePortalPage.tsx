@@ -108,6 +108,10 @@ export const candidatePortalCopy = {
       "Le document n’a pas pu être envoyé. Vérifiez le fichier et réessayez.",
     securityCheckRefused:
       "La vérification anti-bot doit être renouvelée. Validez-la de nouveau, puis renvoyez le document.",
+    uploadRateLimited:
+      "Trop d’envois en peu de temps : votre document n’a pas été envoyé. Réessayez dans une heure.",
+    securityCheckUnavailable:
+      "La vérification anti-bot est momentanément indisponible : votre document n’a pas été envoyé. Réessayez dans quelques minutes.",
     status: {
       pending: "Reçu · en attente de vérification par notre équipe",
       reviewed: "Vérifié par notre équipe",
@@ -181,6 +185,10 @@ export const candidatePortalCopy = {
       "The document could not be uploaded. Check the file and try again.",
     securityCheckRefused:
       "The anti-bot verification must be renewed. Complete it again, then upload the document again.",
+    uploadRateLimited:
+      "Too many uploads in a short time: your document has not been uploaded. Please try again in an hour.",
+    securityCheckUnavailable:
+      "The anti-bot verification is temporarily unavailable: your document has not been uploaded. Please try again in a few minutes.",
     status: {
       pending: "Received · awaiting review by our team",
       reviewed: "Verified by our team",
@@ -255,6 +263,10 @@ export const candidatePortalCopy = {
       "Das Dokument konnte nicht hochgeladen werden. Prüfen Sie die Datei und versuchen Sie es erneut.",
     securityCheckRefused:
       "Die Bot-Prüfung muss erneuert werden. Schließen Sie sie erneut ab und laden Sie das Dokument dann noch einmal hoch.",
+    uploadRateLimited:
+      "Zu viele Uploads in kurzer Zeit: Ihr Dokument wurde nicht hochgeladen. Bitte versuchen Sie es in einer Stunde erneut.",
+    securityCheckUnavailable:
+      "Die Bot-Prüfung ist vorübergehend nicht verfügbar: Ihr Dokument wurde nicht hochgeladen. Bitte versuchen Sie es in einigen Minuten erneut.",
     status: {
       pending: "Erhalten · Prüfung durch unser Team ausstehend",
       reviewed: "Von unserem Team geprüft",
@@ -327,6 +339,10 @@ export const candidatePortalCopy = {
     uploadError: "无法上传文件。请检查文件后重试。",
     securityCheckRefused:
       "反机器人验证需要重新完成。请重新验证后再次上传文件。",
+    uploadRateLimited:
+      "短时间内上传次数过多，您的文件尚未上传。请一小时后再试。",
+    securityCheckUnavailable:
+      "反机器人验证暂时不可用，您的文件尚未上传。请几分钟后重试。",
     status: {
       pending: "已收到 · 等待团队审核",
       reviewed: "已由团队核验",
@@ -562,8 +578,19 @@ export default function CandidatePortalPage() {
           setUploadMessage(copy.fileTooLarge);
           return;
         }
-        if (failure?.code === "candidate_document_security_check_required") {
-          setUploadMessage(copy.securityCheckRefused);
+        // REC-6: a new challenge helps only when the token was refused; the
+        // hour's limit and a check Cloudflare could not judge say when to retry.
+        const securityMessage =
+          failure?.code === "candidate_document_security_check_required"
+            ? copy.securityCheckRefused
+            : failure?.code === "candidate_document_rate_limited"
+              ? copy.uploadRateLimited
+              : failure?.code ===
+                  "candidate_document_security_check_unavailable"
+                ? copy.securityCheckUnavailable
+                : null;
+        if (securityMessage) {
+          setUploadMessage(securityMessage);
           return;
         }
         setUploadMessage(

@@ -170,7 +170,7 @@ describe("appointments.publicStatus — état réel affiché après Stripe", () 
     });
   });
 
-  it("dit « annulé et remboursé », et non « à régulariser », pour un paiement remboursé que Stripe dit toujours « paid » (RES-2)", async () => {
+  it("dit « annulé et remboursé », ou « remboursé » seul après le rendez-vous, et non « à régulariser », pour un paiement remboursé que Stripe dit toujours « paid » (RES-2)", async () => {
     // Stripe garde payment_status "paid" sur la session après un remboursement.
     const paidSession = (id: string, paymentIntent: string) => ({
       id,
@@ -179,9 +179,14 @@ describe("appointments.publicStatus — état réel affiché après Stripe", () 
       payment_intent: paymentIntent,
       metadata: { trackingId: "APTSTATUS0001" },
     });
-    // Annulé et remboursé par le praticien, ou remboursé après la consultation :
-    // la base suffit, Stripe n’est pas interrogé.
-    for (const appointmentStatus of ["cancelled", "completed"]) {
+    // Annulé et remboursé par le praticien, ou remboursé après le rendez-vous
+    // (statut terminé ou absent conservé : rien n’a été annulé) : la base
+    // suffit, Stripe n’est pas interrogé.
+    for (const [appointmentStatus, state] of [
+      ["cancelled", "refunded"],
+      ["completed", "refunded_after_appointment"],
+      ["no_show", "refunded_after_appointment"],
+    ]) {
       dbReturning(
         row({
           paymentStatus: "refunded",
@@ -192,7 +197,7 @@ describe("appointments.publicStatus — état réel affiché après Stripe", () 
       mocks.stripeRetrieve.mockResolvedValue(
         paidSession("cs_test_own", "pi_test_own")
       );
-      await expect(status()).resolves.toEqual({ state: "refunded" });
+      await expect(status()).resolves.toEqual({ state });
     }
     expect(mocks.stripeRetrieve).not.toHaveBeenCalled();
 

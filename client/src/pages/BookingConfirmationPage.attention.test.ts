@@ -8,7 +8,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 const view = vi.hoisted(() => ({
   language: "fr" as "fr" | "en" | "de" | "zh",
-  state: "attention" as "attention" | "refunded",
+  state: "attention" as "attention" | "refunded" | "refunded_after_appointment",
 }));
 
 vi.mock("@/contexts/LanguageContext", () => ({
@@ -135,4 +135,26 @@ describe("paiement remboursé (RES-2)", () => {
     );
     expect(confirmationContent.zh.refunded.title).toBe("预约已取消并退款");
   });
+
+  // Remboursé après le rendez-vous (geste commercial, statut terminé ou absent
+  // conservé) : la page ne dit pas la réservation annulée.
+  it.each(["fr", "en", "de", "zh"] as const)(
+    "dit le paiement remboursé sans parler d’annulation quand le rendez-vous a été conservé (%s)",
+    language => {
+      const html = renderAttention(language, "refunded_after_appointment");
+      const { refundedAfterAppointment, refunded, attention } =
+        confirmationContent[language];
+
+      expect(html).toContain('data-state="refunded_after_appointment"');
+      expect(html).toContain(refundedAfterAppointment.title);
+      expect(html).toContain(refundedAfterAppointment.description);
+      expect(html).toContain(refundedAfterAppointment.nextSteps);
+      expect(html).toContain("APTATTN00001");
+      expect(html).not.toContain(refunded.title);
+      expect(html).not.toContain(attention.title);
+      expect(Object.values(refundedAfterAppointment).join(" ")).not.toMatch(
+        /annul|cancel|storn|取消/i
+      );
+    }
+  );
 });
