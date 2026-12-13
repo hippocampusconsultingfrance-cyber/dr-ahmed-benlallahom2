@@ -17,6 +17,14 @@ export const INVALID_EMAIL_REASON = "invalid_email";
 export const TOO_LONG_REASON = "too_long";
 
 /**
+ * Reason of a medical question refused because the same connection already
+ * made three submissions with the same email address in 24 hours (PUB-1):
+ * the page says so, with the delay, instead of pointing at the anti-robot
+ * check.
+ */
+export const DAILY_LIMIT_REASON = "daily_limit";
+
+/**
  * Stable reasons of a refused contact message or GDPR request (ABUS-01), sent
  * by the server as `data.reason` next to its French message: the form shows
  * its own translation instead of the generic failure that invites an

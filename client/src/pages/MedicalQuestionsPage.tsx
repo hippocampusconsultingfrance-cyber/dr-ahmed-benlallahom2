@@ -23,8 +23,14 @@ import {
 } from "@/lib/publicFormCopy";
 import { trpc } from "@/lib/trpc";
 import { useLanguage } from "@/contexts/LanguageContext";
-import { isEmailAddress } from "@shared/publicFormFields";
 import {
+  isEmailAddress,
+  MEDICAL_QUESTION_MAX_LENGTH,
+  medicalQuestionLength,
+  medicalQuestionMinLength,
+} from "@shared/publicFormFields";
+import {
+  DAILY_LIMIT_REASON,
   INVALID_CHARACTERS_REASON,
   INVALID_EMAIL_REASON,
 } from "@shared/publicFormRefusalReasons";
@@ -72,8 +78,12 @@ const copy = {
       "Vérifiez les champs requis et la vérification de sécurité, puis réessayez.",
     tooManyRequests:
       "Trop d’envois depuis cette connexion. Réessayez dans une heure.",
+    dailyLimit:
+      "Trop d’envois avec cette adresse email depuis cette connexion. Réessayez dans 24 heures.",
     required: "Champ requis",
-    characterHint: "30 à 3 000 caractères",
+    characterCount: "{count} / {max} caractères · au moins {min}",
+    questionTooShort:
+      "Votre question doit comporter au moins {min} caractères ({count} actuellement).",
     privacyField: "Consentement au traitement de votre question",
     urgencyField: "Avertissement sur les urgences",
     trustTitle: "Information, clarté, confiance",
@@ -131,8 +141,12 @@ const copy = {
       "Check the required fields and security verification, then try again.",
     tooManyRequests:
       "Too many submissions from this connection. Please try again in an hour.",
+    dailyLimit:
+      "Too many submissions with this email address from this connection. Please try again in 24 hours.",
     required: "Required field",
-    characterHint: "30 to 3,000 characters",
+    characterCount: "{count} / {max} characters · at least {min}",
+    questionTooShort:
+      "Your question must be at least {min} characters long ({count} so far).",
     privacyField: "Consent to processing your question",
     urgencyField: "Emergency notice",
     trustTitle: "Information, clarity, trust",
@@ -190,8 +204,12 @@ const copy = {
       "Prüfen Sie die Pflichtfelder und die Sicherheitsprüfung und versuchen Sie es erneut.",
     tooManyRequests:
       "Zu viele Anfragen über diese Verbindung. Bitte versuchen Sie es in einer Stunde erneut.",
+    dailyLimit:
+      "Zu viele Anfragen mit dieser E-Mail-Adresse über diese Verbindung. Bitte versuchen Sie es in 24 Stunden erneut.",
     required: "Pflichtfeld",
-    characterHint: "30 bis 3.000 Zeichen",
+    characterCount: "{count} / {max} Zeichen · mindestens {min}",
+    questionTooShort:
+      "Ihre Frage muss mindestens {min} Zeichen lang sein (derzeit {count}).",
     privacyField: "Einwilligung in die Verarbeitung Ihrer Frage",
     urgencyField: "Hinweis zu Notfällen",
     trustTitle: "Information, Klarheit, Vertrauen",
@@ -241,8 +259,11 @@ const copy = {
     empty: "尚未发布任何答案，请稍后再来。",
     error: "请检查必填字段和安全验证，然后重试。",
     tooManyRequests: "此网络连接的提交次数过多。请一小时后再试。",
+    dailyLimit:
+      "此网络连接使用该电子邮件地址的提交次数过多。请 24 小时后再试。",
     required: "必填字段",
-    characterHint: "30 至 3,000 个字符",
+    characterCount: "{count} / {max} 个字符 · 至少 {min} 个",
+    questionTooShort: "您的问题至少需要 {min} 个字符（当前 {count} 个）。",
     privacyField: "同意处理您的问题",
     urgencyField: "紧急情况须知",
     trustTitle: "信息、清晰、信任",
@@ -280,7 +301,8 @@ const initialForm: FormState = {
 type InvalidField = keyof FormState | "turnstile";
 type SubmitFeedback = {
   invalid: Set<InvalidField>;
-  rateLimited: boolean;
+  /** The cap reached: per connection (MAIL-01), or per connection and address over 24 hours (PUB-1). */
+  rateLimited: false | "tooManyRequests" | "dailyLimit";
   invalidCharacters: boolean;
 };
 type SubmitFeedbackEvent =
@@ -289,23 +311,31 @@ type SubmitFeedbackEvent =
   | { type: "refused"; code: string | undefined; reason?: string };
 
 /**
- * What a refused submission points at: the per-connection cap (MAIL-01) is neither a field nor the security check,
- * nor a field refused for its characters (INTL-05), which is to be typed again; an address the server refuses is
- * the email field (PUB-2), not the security check.
+ * What a refused submission points at: the per-connection cap (MAIL-01), and the cap of three submissions a day
+ * from a connection with one address (PUB-1), are neither a field nor the security check, nor a field refused
+ * for its characters (INTL-05), which is to be typed again; an address the server refuses is the email field
+ * (PUB-2), not the security check.
  */
 export function medicalQuestionSubmitError(
   code: string | undefined,
   reason?: string
-): "tooManyRequests" | "invalidCharacters" | "email" | "turnstile" {
+):
+  | "tooManyRequests"
+  | "dailyLimit"
+  | "invalidCharacters"
+  | "email"
+  | "turnstile" {
   if (reason === INVALID_CHARACTERS_REASON) return "invalidCharacters";
   if (reason === INVALID_EMAIL_REASON) return "email";
+  if (reason === DAILY_LIMIT_REASON) return "dailyLimit";
   return code === "TOO_MANY_REQUESTS" ? "tooManyRequests" : "turnstile";
 }
 
 /** Fields still to complete, the security check included, before the question can be sent. */
 export function medicalQuestionInvalidFields(
   form: FormState,
-  turnstileToken: string | null
+  turnstileToken: string | null,
+  language: keyof typeof copy
 ): Set<InvalidField> {
   const invalid = new Set<InvalidField>();
   if (!form.firstName.trim()) invalid.add("firstName");
@@ -313,7 +343,9 @@ export function medicalQuestionInvalidFields(
   // The server's rule (PUB-2): "jean@gmail.c" or "jean..dupont@gmail.com" are refused here, under the field.
   if (!isEmailAddress(form.email)) invalid.add("email");
   if (form.phone.trim().length < 5) invalid.add("phone");
-  if (form.question.trim().length < 30) invalid.add("question");
+  // RUN-4: the minimum of the page's language, as the server counts it (shared/publicFormFields.ts).
+  if (medicalQuestionLength(form.question) < medicalQuestionMinLength(language))
+    invalid.add("question");
   if (!form.privacy) invalid.add("privacy");
   if (!form.urgency) invalid.add("urgency");
   if (!turnstileToken) invalid.add("turnstile");
@@ -334,12 +366,34 @@ const medicalQuestionFieldIds: Record<
   urgency: "medical-question-urgency",
 };
 
-/** What the alert names for each field refused before sending, in the order of the form, and where focus goes (A11Y-03). */
+/** The counter under the question, with the minimum of the page's language (RUN-4), its numbers written in that language. */
+export function medicalQuestionCharacterCount(
+  question: string,
+  language: keyof typeof copy
+): string {
+  return copy[language].characterCount
+    .replace(
+      "{count}",
+      medicalQuestionLength(question).toLocaleString(language)
+    )
+    .replace("{max}", MEDICAL_QUESTION_MAX_LENGTH.toLocaleString(language))
+    .replace(
+      "{min}",
+      medicalQuestionMinLength(language).toLocaleString(language)
+    );
+}
+
+/**
+ * What the alert names for each field refused before sending, in the order of the form, and where focus goes
+ * (A11Y-03); a question begun but too short says the minimum and its length (RUN-4).
+ */
 export function medicalQuestionFieldsToCorrect(
   invalid: Iterable<InvalidField>,
-  language: keyof typeof copy
+  language: keyof typeof copy,
+  question = ""
 ): FieldToCorrect[] {
   const t = copy[language];
+  const questionLength = medicalQuestionLength(question);
   const names: Record<keyof typeof medicalQuestionFieldIds, string> = {
     firstName: t.firstName,
     lastName: t.lastName,
@@ -354,7 +408,19 @@ export function medicalQuestionFieldsToCorrect(
       ? [{ label: getTurnstileWidgetCopy(language).label }]
       : field === "publication"
         ? []
-        : [{ label: names[field], focusId: medicalQuestionFieldIds[field] }]
+        : field === "question" && questionLength > 0
+          ? [
+              {
+                detail: t.questionTooShort
+                  .replace(
+                    "{min}",
+                    medicalQuestionMinLength(language).toLocaleString(language)
+                  )
+                  .replace("{count}", questionLength.toLocaleString(language)),
+                focusId: medicalQuestionFieldIds.question,
+              },
+            ]
+          : [{ label: names[field], focusId: medicalQuestionFieldIds[field] }]
   );
 }
 
@@ -375,7 +441,8 @@ export function medicalQuestionFeedback(
     return { ...state, invalid };
   }
   const refusal = medicalQuestionSubmitError(event.code, event.reason);
-  if (refusal === "tooManyRequests") return { ...state, rateLimited: true };
+  if (refusal === "tooManyRequests" || refusal === "dailyLimit")
+    return { ...state, rateLimited: refusal };
   if (refusal === "invalidCharacters")
     return { ...state, invalidCharacters: true };
   return { ...state, invalid: new Set(state.invalid).add(refusal) };
@@ -391,14 +458,14 @@ export function medicalQuestionSuccessBody(
     : copy[language].successBodyNoAcknowledgement;
 }
 
-/** The alert under the form: fields to fix first, then the per-connection cap, then a field refused for its characters. */
+/** The alert under the form: fields to fix first, then the cap reached, then a field refused for its characters. */
 export function medicalQuestionAlert(
   feedback: SubmitFeedback
-): "error" | "tooManyRequests" | "invalidCharacters" | null {
+): "error" | "tooManyRequests" | "dailyLimit" | "invalidCharacters" | null {
   return feedback.invalid.size > 0
     ? "error"
     : feedback.rateLimited
-      ? "tooManyRequests"
+      ? feedback.rateLimited
       : feedback.invalidCharacters
         ? "invalidCharacters"
         : null;
@@ -459,12 +526,12 @@ export default function MedicalQuestionsPage() {
   const handleSubmit = (event: FormEvent) => {
     event.preventDefault();
     if (sending.current) return;
-    const invalid = medicalQuestionInvalidFields(form, turnstileToken);
+    const invalid = medicalQuestionInvalidFields(form, turnstileToken, lang);
     dispatchFeedback({ type: "submit", invalid });
     setFieldsMessage(
       invalid.size
         ? reportFieldsToCorrect(
-            medicalQuestionFieldsToCorrect(invalid, lang),
+            medicalQuestionFieldsToCorrect(invalid, lang, form.question),
             lang
           )
         : ""
@@ -595,21 +662,35 @@ export default function MedicalQuestionsPage() {
                       onChange={value => update("phone", value)}
                     />
                   </div>
-                  <label className="block space-y-1.5">
-                    <span className="text-sm font-medium">{t.question} *</span>
-                    <textarea
-                      id={medicalQuestionFieldIds.question}
-                      value={form.question}
-                      onChange={event => update("question", event.target.value)}
-                      aria-invalid={bad("question")}
-                      maxLength={3000}
-                      rows={7}
-                      className={`form-control block w-full resize-y rounded-none border border-border bg-background/80 px-3 py-2 shadow-inner ${bad("question") ? "form-field-invalid" : ""}`}
-                    />
-                    <span className="text-xs text-muted-foreground">
-                      {t.questionHint} · {t.characterHint}
-                    </span>
-                  </label>
+                  <div className="space-y-1.5">
+                    <label className="block space-y-1.5">
+                      <span className="text-sm font-medium">
+                        {t.question} *
+                      </span>
+                      <textarea
+                        id={medicalQuestionFieldIds.question}
+                        value={form.question}
+                        onChange={event =>
+                          update("question", event.target.value)
+                        }
+                        aria-invalid={bad("question")}
+                        aria-describedby="medical-question-count"
+                        maxLength={MEDICAL_QUESTION_MAX_LENGTH}
+                        rows={7}
+                        className={`form-control block w-full resize-y rounded-none border border-border bg-background/80 px-3 py-2 shadow-inner ${bad("question") ? "form-field-invalid" : ""}`}
+                      />
+                      <span className="text-xs text-muted-foreground">
+                        {t.questionHint}
+                      </span>
+                    </label>
+                    {/* RUN-4: the length typed and the minimum of the page's language, as the server counts them. */}
+                    <p
+                      id="medical-question-count"
+                      className="text-right text-xs text-muted-foreground tabular-nums"
+                    >
+                      {medicalQuestionCharacterCount(form.question, lang)}
+                    </p>
+                  </div>
                   <div className="space-y-3 text-sm">
                     <Consent
                       id={medicalQuestionFieldIds.privacy}

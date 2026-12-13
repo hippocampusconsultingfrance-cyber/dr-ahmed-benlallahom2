@@ -356,7 +356,9 @@ export default function MedicalQuestionsAdminTab({
     sendValidated.isPending ||
     missingPublicContent;
   // ADM-23: a draft is kept at any length; only the sending asks for the minimum.
-  const draftDisabled = responseLength === 0 || saveDraft.isPending;
+  // SEC-2: none once the answer is sent, so that the text kept is the one the patient received.
+  const draftDisabled =
+    alreadySent || responseLength === 0 || saveDraft.isPending;
 
   const validationHint = !responseReady
     ? `Ajoutez encore ${remainingCharacters} caractère${remainingCharacters > 1 ? "s" : ""} à la réponse privée pour activer la validation.`
@@ -630,6 +632,8 @@ export default function MedicalQuestionsAdminTab({
                 Réponse envoyée le{" "}
                 {formatAdminDateTime(selected.data.responseSentAt)}. Un nouvel
                 envoi n’est possible que par « Renvoyer la réponse par email ».
+                Le brouillon ne s’enregistre plus, pour garder le texte que la
+                personne a reçu.
               </p>
             )}
 

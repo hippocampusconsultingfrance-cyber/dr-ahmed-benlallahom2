@@ -4,7 +4,12 @@ import { and, asc, desc, eq, inArray, isNull, ne, sql } from "drizzle-orm";
 import type { BatchItem } from "drizzle-orm/batch";
 import { z } from "zod";
 import { medicalQuestionAuditLogs, medicalQuestions } from "../drizzle/schema";
-import { adminProcedure, publicProcedure, router } from "./_core/trpc";
+import {
+  adminProcedure,
+  PublicErrorReason,
+  publicProcedure,
+  router,
+} from "./_core/trpc";
 import { getDb } from "./db";
 import { mutationRowCount } from "./dbMutation";
 import {
@@ -36,23 +41,37 @@ import {
   singleLineText,
 } from "../shared/textInput";
 import { PARIS_TIME_ZONE } from "../shared/parisTime";
+import {
+  MEDICAL_QUESTION_MAX_LENGTH,
+  medicalQuestionLength,
+  medicalQuestionMinLength,
+} from "../shared/publicFormFields";
+import { DAILY_LIMIT_REASON } from "../shared/publicFormRefusalReasons";
 
-const privateQuestionInput = z.object({
-  // INTL-05: no control character nor reversal of the text's direction.
-  firstName: singleLineText(z.string().min(1).max(120)),
-  lastName: singleLineText(z.string().min(1).max(120)),
-  // PUB-2: the page's rule, refused with the reason invalid_email that the page reads as its email field.
-  email: publicEmailText(),
-  phone: singleLineText(z.string().min(5).max(50)),
-  question: multiLineText(z.string().min(30).max(3000)),
-  language: z.enum(["fr", "en", "de", "zh"]).default("fr"),
-  privacyConsent: z.literal(true),
-  // Separate and optional: answering never depends on accepting publication.
-  publicationConsent: z.boolean().default(false),
-  urgencyAcknowledged: z.literal(true),
-  turnstileToken: z.string().min(20).max(4096),
-  website: z.string().max(200).optional().default(""),
-});
+const privateQuestionInput = z
+  .object({
+    // INTL-05: no control character nor reversal of the text's direction.
+    firstName: singleLineText(z.string().min(1).max(120)),
+    lastName: singleLineText(z.string().min(1).max(120)),
+    // PUB-2: the page's rule, refused with the reason invalid_email that the page reads as its email field.
+    email: publicEmailText(),
+    phone: singleLineText(z.string().min(5).max(50)),
+    question: multiLineText(z.string().max(MEDICAL_QUESTION_MAX_LENGTH)),
+    language: z.enum(["fr", "en", "de", "zh"]).default("fr"),
+    privacyConsent: z.literal(true),
+    // Separate and optional: answering never depends on accepting publication.
+    publicationConsent: z.boolean().default(false),
+    urgencyAcknowledged: z.literal(true),
+    turnstileToken: z.string().min(20).max(4096),
+    website: z.string().max(200).optional().default(""),
+  })
+  // RUN-4: the minimum of the page's language, the one the page shows under the field (shared/publicFormFields.ts).
+  .refine(
+    input =>
+      medicalQuestionLength(input.question) >=
+      medicalQuestionMinLength(input.language),
+    { message: "La question est trop courte.", path: ["question"] }
+  );
 
 const publicQuestionInput = z
   .object({ limit: z.number().int().min(1).max(50).default(12) })
@@ -260,6 +279,9 @@ export const medicalQuestionsRouter = router({
         });
       const ipHash = requestIpHash(ctx.req.headers);
       const ipSubject = ipHash ?? hashSecurityValue(ctx.req.ip || "unknown");
+      // PUB-1: three submissions a day from a connection with one address, counted before
+      // the anti-bot check so that a blocked sender never reaches Cloudflare; beyond, a
+      // refusal of its own, with the reason the page translates, not a check to renew.
       try {
         await enforcePersistentRateLimit({
           action: "public_medical_question_submit",
@@ -268,6 +290,30 @@ export const medicalQuestionsRouter = router({
           windowMs: 24 * 60 * 60 * 1000,
           blockMs: 24 * 60 * 60 * 1000,
         });
+      } catch (error) {
+        if (
+          !(
+            error instanceof Error &&
+            error.message === "candidate_security_rate_limited"
+          )
+        )
+          throw error;
+        await logSecurityEvent({
+          actorKind: "anonymous",
+          actorReference: hashSecurityValue(input.email),
+          category: "public_medical_question_protection",
+          outcome: "blocked",
+          severity: "warning",
+          ipHash,
+        });
+        throw new TRPCError({
+          code: "TOO_MANY_REQUESTS",
+          message:
+            "Trop d’envois avec cette adresse email depuis cette connexion. Réessayez dans 24 heures.",
+          cause: new PublicErrorReason(DAILY_LIMIT_REASON),
+        });
+      }
+      try {
         await verifyCandidateTurnstile({
           token: input.turnstileToken,
           remoteIp: ctx.req.ip,
@@ -523,6 +569,14 @@ export const medicalQuestionsRouter = router({
           throw new TRPCError({
             code: "NOT_FOUND",
             message: "Question introuvable.",
+          });
+        // SEC-2: once the answer is sent, a draft would put the question back in the queue,
+        // take it off the public library and replace the only copy of the text the patient
+        // received. A deliberate resend replaces it with the text then sent.
+        if (question.responseSentAt)
+          throw new TRPCError({
+            code: "CONFLICT",
+            message: `La réponse a déjà été envoyée le ${question.responseSentAt.toLocaleString("fr-FR", { timeZone: PARIS_TIME_ZONE })} : le brouillon n’est pas enregistré, pour garder le texte que la personne a reçu. Utilisez « Renvoyer la réponse » pour un nouvel envoi volontaire, ou « Mettre à jour la publication ».`,
           });
         await recordWithQuestionAudit(
           db,

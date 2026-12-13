@@ -5,12 +5,35 @@
  * stopped as it is typed, rather than sent to be refused with a failure that
  * invites sending it again.
  */
+import { cleanTextInput } from "./textInputCleaning";
 
 /** Longest email address the server takes (RFC 5321 path, the database column). */
 export const EMAIL_ADDRESS_MAX_LENGTH = 320;
 
 /** Longest message of the contact form and description of a GDPR request, shown with a counter. */
 export const PUBLIC_FORM_MESSAGE_MAX_LENGTH = 5000;
+
+/** Longest medical question, shown with a counter (RUN-4). */
+export const MEDICAL_QUESTION_MAX_LENGTH = 3000;
+
+/**
+ * Shortest medical question, by the language of the page it is asked from
+ * (RUN-4), which the page and the server both follow: 30 characters in every
+ * language until the owner decides; a shorter minimum for Chinese, whose
+ * characters each carry more meaning, is a change of its line.
+ */
+const MEDICAL_QUESTION_MIN_LENGTHS = { fr: 30, en: 30, de: 30, zh: 30 };
+
+export function medicalQuestionMinLength(
+  language: keyof typeof MEDICAL_QUESTION_MIN_LENGTHS
+): number {
+  return MEDICAL_QUESTION_MIN_LENGTHS[language];
+}
+
+/** Length of a medical question as the server counts it, cleaned first (cleanTextInput): spaces at either end do not count. */
+export function medicalQuestionLength(question: string): number {
+  return cleanTextInput(question).length;
+}
 
 // La règle de z.string().email() (zod 4), que le serveur appliquait jusque-là.
 const EMAIL_ADDRESS =

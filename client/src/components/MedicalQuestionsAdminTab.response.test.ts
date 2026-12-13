@@ -11,7 +11,7 @@ import {
 // et renvoi seulement après une confirmation qui rappelle le destinataire, le
 // début de la réponse et la publication (ADM-11), brouillon de toute longueur
 // et motif facultatif de classement sans suite, montré ensuite sur la
-// question (ADM-23), liste en erreur avec « Réessayer » (ADM-10),
+// question (ADM-23), plus de brouillon une fois la réponse envoyée (SEC-2), liste en erreur avec « Réessayer » (ADM-10),
 // publication seulement avec l’accord du patient et un contenu anonymisé,
 // retrait de la bibliothèque publique après confirmation, fiche privée en
 // erreur avec une reprise, et colonnes qui laissent la place au panneau de
@@ -353,6 +353,35 @@ describe("brouillon et classement sans suite d’une question santé (ADM-23)", 
         },
       ],
     ]);
+  });
+
+  it("n’enregistre plus de brouillon une fois la réponse envoyée, publiée ou non, et laisse la publication et le renvoi (SEC-2)", () => {
+    for (const status of ["answered", "published"]) {
+      resetStatefulHooks();
+      state.selected.data = question({
+        status,
+        publicationConsent: 1,
+        responseSentAt: new Date(),
+        adminResponse: "Oui, de l’eau claire jusqu’à 2 h avant.",
+      });
+      elements(); // the answer sent is loaded in the field
+      write(
+        "medical-question-private-response",
+        "Correction privée jamais envoyée au patient."
+      );
+
+      expect(button("Enregistrer le brouillon")!.props.disabled).toBe(true);
+      expect(
+        button(
+          status === "published"
+            ? "Mettre à jour la publication"
+            : "Publier la version anonymisée"
+        )!.props.disabled
+      ).toBe(false);
+      expect(button("Renvoyer la réponse par email")!.props.disabled).toBe(
+        false
+      );
+    }
   });
 
   it("classe sans suite avec le motif choisi, rappelé dans la confirmation, et rien sans confirmation", () => {

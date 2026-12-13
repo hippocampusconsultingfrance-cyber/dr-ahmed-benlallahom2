@@ -68,7 +68,7 @@ describe("A11Y-03 — question santé refusée avant l’envoi", () => {
     expect(
       reportFieldsToCorrect(
         medicalQuestionFieldsToCorrect(
-          medicalQuestionInvalidFields(emptyForm, null),
+          medicalQuestionInvalidFields(emptyForm, null, "fr"),
           "fr"
         ),
         "fr"
@@ -76,26 +76,26 @@ describe("A11Y-03 — question santé refusée avant l’envoi", () => {
     ).toBe(
       "À compléter ou corriger : Prénom, Nom, Email, Téléphone, Votre question, Consentement au traitement de votre question, Avertissement sur les urgences, Vérification anti-bot."
     );
+    const shortQuestion = {
+      ...emptyForm,
+      firstName: "Jeanne",
+      lastName: "Martin",
+      email: "jeanne@test.local",
+      phone: "+33 6 12 34 56 78",
+      question: "Trop court ?",
+    };
+    // A question begun but too short says the minimum and its length (RUN-4).
     expect(
       reportFieldsToCorrect(
         medicalQuestionFieldsToCorrect(
-          medicalQuestionInvalidFields(
-            {
-              ...emptyForm,
-              firstName: "Jeanne",
-              lastName: "Martin",
-              email: "jeanne@test.local",
-              phone: "+33 6 12 34 56 78",
-              question: "Trop court ?",
-            },
-            "token"
-          ),
-          "en"
+          medicalQuestionInvalidFields(shortQuestion, "token", "en"),
+          "en",
+          shortQuestion.question
         ),
         "en"
       )
     ).toBe(
-      "Please complete or correct: Your question, Consent to processing your question, Emergency notice."
+      "Please complete or correct: Consent to processing your question, Emergency notice. Your question must be at least 30 characters long (12 so far)."
     );
     flush();
     expect(focused).toEqual([
@@ -120,7 +120,7 @@ describe("A11Y-03 — question santé refusée avant l’envoi", () => {
       view.language = language;
       const html = renderToStaticMarkup(createElement(MedicalQuestionsPage));
       const fields = medicalQuestionFieldsToCorrect(
-        medicalQuestionInvalidFields(emptyForm, null),
+        medicalQuestionInvalidFields(emptyForm, null, language),
         language
       );
 

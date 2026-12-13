@@ -65,7 +65,7 @@ describe("page de questions médicales — refus de l’envoi", () => {
       { invalid: new Set(), rateLimited: false, invalidCharacters: false },
       {
         type: "submit",
-        invalid: medicalQuestionInvalidFields(form, "first-token"),
+        invalid: medicalQuestionInvalidFields(form, "first-token", "fr"),
       }
     );
     feedback = medicalQuestionFeedback(feedback, {
@@ -78,7 +78,7 @@ describe("page de questions médicales — refus de l’envoi", () => {
     // The renewed challenge is solved and the question sent again: this time the server reports the cap.
     feedback = medicalQuestionFeedback(feedback, {
       type: "submit",
-      invalid: medicalQuestionInvalidFields(form, "second-token"),
+      invalid: medicalQuestionInvalidFields(form, "second-token", "fr"),
     });
     feedback = medicalQuestionFeedback(feedback, {
       type: "refused",
@@ -90,7 +90,7 @@ describe("page de questions médicales — refus de l’envoi", () => {
     // A later submit with a field to fix shows the fields again, not the cap.
     feedback = medicalQuestionFeedback(feedback, {
       type: "submit",
-      invalid: medicalQuestionInvalidFields({ ...form, phone: "" }, null),
+      invalid: medicalQuestionInvalidFields({ ...form, phone: "" }, null, "fr"),
     });
     expect(feedback).toEqual({
       invalid: new Set(["phone", "turnstile"]),
@@ -124,7 +124,10 @@ describe("page de questions médicales — refus de l’envoi", () => {
 
     let feedback = medicalQuestionFeedback(
       { invalid: new Set(), rateLimited: false, invalidCharacters: false },
-      { type: "submit", invalid: medicalQuestionInvalidFields(form, "token") }
+      {
+        type: "submit",
+        invalid: medicalQuestionInvalidFields(form, "token", "fr"),
+      }
     );
     feedback = medicalQuestionFeedback(feedback, {
       type: "refused",
@@ -136,7 +139,7 @@ describe("page de questions médicales — refus de l’envoi", () => {
 
     feedback = medicalQuestionFeedback(feedback, {
       type: "submit",
-      invalid: medicalQuestionInvalidFields(form, "token"),
+      invalid: medicalQuestionInvalidFields(form, "token", "fr"),
     });
     expect(medicalQuestionAlert(feedback)).toBeNull();
   });

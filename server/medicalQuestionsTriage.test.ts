@@ -7,7 +7,9 @@ import type { TrpcContext } from "./_core/context";
 // quelle que soit sa longueur (jamais vide), les 20 caractères restant exigés
 // pour l’envoi ; « Classer sans suite » garde un motif facultatif dans le
 // journal de la question, sans email au patient, et la question classée le
-// montre.
+// montre. Une fois la réponse envoyée, plus aucun brouillon (SEC-2) : il
+// remettrait la question à traiter, la retirerait de la bibliothèque publique
+// et remplacerait le texte que le patient a reçu.
 
 const state = vi.hoisted(() => ({
   memory: null as null | { db: unknown },
@@ -36,19 +38,29 @@ import { appRouter } from "./routers";
 
 let memory: MemoryPg;
 
-function admin() {
+function caller(user: TrpcContext["user"]) {
   return appRouter.createCaller({
-    user: { openId: "user_owner", role: "admin" } as TrpcContext["user"],
-    mfaVerified: true,
+    user,
+    mfaVerified: user !== null,
     req: { protocol: "https", headers: {} } as TrpcContext["req"],
     res: {
       clearCookie: vi.fn(),
       cookie: vi.fn(),
     } as unknown as TrpcContext["res"],
-  }).medicalQuestions.admin;
+  }).medicalQuestions;
 }
 
-function seedQuestion(status = "submitted") {
+function admin() {
+  return caller({
+    openId: "user_owner",
+    role: "admin",
+  } as TrpcContext["user"]).admin;
+}
+
+function seedQuestion(
+  status = "submitted",
+  extra: Record<string, unknown> = {}
+) {
   return memory.seed(medicalQuestions, [
     {
       tracking_id: "QMED-TRIAGE01-00000",
@@ -60,6 +72,7 @@ function seedQuestion(status = "submitted") {
         "Peut-on boire de l’eau avant une anesthésie générale programmée ?",
       status,
       created_at: new Date(Date.UTC(2026, 9, 1, 9)),
+      ...extra,
     },
   ])[0]!.id as number;
 }
@@ -184,4 +197,49 @@ describe("ADM-23 — classement sans suite avec un motif", () => {
       "rejected",
     ]);
   });
+});
+
+describe("SEC-2 — brouillon d’une réponse déjà envoyée", () => {
+  it.each([
+    ["envoyée et publiée", true, "published"],
+    ["envoyée sans publication", false, "answered"],
+  ] as const)(
+    "refuse le brouillon d’une réponse %s, sans rien changer à la réponse reçue, à la publication ni à la file",
+    async (_label, publish, status) => {
+      const id = seedQuestion("drafting", { publication_consent: 1 });
+      const sent = "Oui, de l’eau claire jusqu’à 2 h avant l’anesthésie.";
+      await admin().sendValidatedResponse({
+        id,
+        adminResponse: sent,
+        publicQuestion: "Peut-on boire de l’eau avant une anesthésie ?",
+        publicResponse: "Oui, de l’eau claire jusqu’à 2 h avant.",
+        publish,
+      });
+      const before = { ...memory.rows(medicalQuestions)[0]! };
+      expect(before).toMatchObject({ status, admin_response: sent });
+      const entries = journal();
+
+      await expect(
+        admin().saveDraft({
+          id,
+          adminResponse: "Correction privée jamais envoyée au patient",
+          publicQuestion: "Question publique corrigée",
+          publicResponse: "Réponse publique corrigée",
+        })
+      ).rejects.toMatchObject({
+        code: "CONFLICT",
+        message: expect.stringMatching(
+          /^La réponse a déjà été envoyée le .+ « Renvoyer la réponse » .+ « Mettre à jour la publication »\.$/
+        ),
+      });
+
+      expect(memory.rows(medicalQuestions)[0]).toEqual(before);
+      expect(journal()).toEqual(entries);
+      expect(await caller(null).published()).toHaveLength(publish ? 1 : 0);
+      expect(
+        (await admin().list({ statuses: ["submitted", "drafting"] })).total
+      ).toBe(0);
+      expect(state.responseEmails).toBe(1);
+    }
+  );
 });

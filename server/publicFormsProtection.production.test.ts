@@ -415,7 +415,7 @@ describe("hors de Vitest, au-delà du seuil, la demande est refusée (CODE-10)",
     }
   );
 
-  it("medicalQuestions.submit : au-delà de trois questions par jour pour la même adresse et la même connexion, refus", async () => {
+  it("medicalQuestions.submit : au-delà de trois envois par jour pour la même adresse et la même connexion, refus 429 avec le motif daily_limit (PUB-1)", async () => {
     const ip = "198.51.100.23";
     for (let attempt = 1; attempt <= 3; attempt += 1) {
       await expect(
@@ -435,8 +435,8 @@ describe("hors de Vitest, au-delà du seuil, la demande est refusée (CODE-10)",
     );
 
     expect(refused).toMatchObject({
-      status: 400,
-      error: { data: { code: "BAD_REQUEST" } },
+      status: 429,
+      error: { data: { code: "TOO_MANY_REQUESTS", reason: "daily_limit" } },
     });
     // The limit stands before the anti-robot check: the fourth question is refused without reaching Cloudflare.
     expect(services.siteverify).toHaveBeenCalledTimes(3);

@@ -5,7 +5,10 @@ import {
   type InMemoryDrizzle,
 } from "./testSupport/inMemoryDrizzle";
 import { TEST_PEPPER } from "./testSupport/candidatePortal";
-import { medicalQuestionSubmitError } from "../client/src/pages/MedicalQuestionsPage";
+import {
+  medicalQuestionInvalidFields,
+  medicalQuestionSubmitError,
+} from "../client/src/pages/MedicalQuestionsPage";
 
 process.env.CANDIDATE_AUTH_PEPPER ||= TEST_PEPPER;
 
@@ -13,9 +16,24 @@ type SentEmail = { to: string[]; subject: string; html: string; text: string };
 const state = vi.hoisted(() => ({
   db: null as unknown,
   sent: [] as SentEmail[],
+  // The Chinese minimum of a question, as the owner may set it (RUN-4).
+  chineseMinimum: null as number | null,
 }));
 
 vi.mock("./db", () => ({ getDb: async () => state.db }));
+vi.mock("../shared/publicFormFields", async importOriginal => {
+  const original =
+    await importOriginal<typeof import("../shared/publicFormFields")>();
+  return {
+    ...original,
+    medicalQuestionMinLength: (
+      language: Parameters<typeof original.medicalQuestionMinLength>[0]
+    ) =>
+      language === "zh" && state.chineseMinimum !== null
+        ? state.chineseMinimum
+        : original.medicalQuestionMinLength(language),
+  };
+});
 vi.mock("./_core/notification", () => ({
   notifyOwner: vi.fn(async () => true),
 }));
@@ -64,6 +82,7 @@ function question(email: string, firstName = "Jeanne") {
 beforeEach(() => {
   state.db = createInMemoryDrizzle();
   state.sent.length = 0;
+  state.chineseMinimum = null;
   vi.stubEnv("RESEND_API_KEY", "re_test_medical_submit");
 });
 afterEach(() => {
@@ -75,7 +94,7 @@ async function failure(promise: Promise<unknown>) {
   try {
     await promise;
   } catch (error) {
-    return error as { code: string; message: string };
+    return error as { code: string; message: string; cause?: unknown };
   }
   throw new Error("the call was expected to fail");
 }
@@ -214,6 +233,111 @@ describe("medicalQuestions.submit — emails vers une adresse non vérifiée (MA
       ).resolves.toMatchObject({ acknowledgementSent: true });
     }
     expect(state.sent).toHaveLength(7);
+  });
+});
+
+describe("medicalQuestions.submit — trois envois en 24 h depuis une connexion avec une adresse (PUB-1)", () => {
+  it.each([
+    ["trois questions envoyées", 0, "198.51.100.77"],
+    [
+      "deux anti-robots à renouveler et une question envoyée",
+      2,
+      "198.51.100.78",
+    ],
+  ] as const)(
+    "refuse l’envoi suivant par « trop de demandes », avec son motif, après %s",
+    async (_label, turnstileRefusals, ip) => {
+      for (let index = 1; index <= 3; index += 1) {
+        if (index <= turnstileRefusals) {
+          vi.mocked(verifyCandidateTurnstile).mockRejectedValueOnce(
+            new Error("candidate_turnstile_invalid")
+          );
+          expect(
+            await failure(caller(ip).submit(question("patient@test.local")))
+          ).toMatchObject({ code: "BAD_REQUEST" });
+        } else
+          await expect(
+            caller(ip).submit(question("patient@test.local"))
+          ).resolves.toMatchObject({ acknowledgementSent: true });
+      }
+
+      const refusal = await failure(
+        caller(ip).submit(question("patient@test.local"))
+      );
+      expect(refusal).toMatchObject({
+        code: "TOO_MANY_REQUESTS",
+        message:
+          "Trop d’envois avec cette adresse email depuis cette connexion. Réessayez dans 24 heures.",
+        cause: { reason: "daily_limit" },
+      });
+      // The page says to wait 24 hours, and does not point at the anti-bot box.
+      expect(
+        medicalQuestionSubmitError(
+          refusal.code,
+          (refusal.cause as { reason: string }).reason
+        )
+      ).toBe("dailyLimit");
+      expect((state.db as InMemoryDrizzle).rows(medicalQuestions)).toHaveLength(
+        3 - turnstileRefusals
+      );
+
+      // Another address from the same connection is still taken.
+      await expect(
+        caller(ip).submit(question("proche@test.local"))
+      ).resolves.toMatchObject({ acknowledgementSent: true });
+    }
+  );
+});
+
+describe("medicalQuestions.submit — longueur minimale de la question (RUN-4)", () => {
+  // 26 characters, a complete question: "I am having knee surgery next week, should I stop aspirin before general anaesthesia?"
+  const chinese = "我下周要做膝关节手术，全身麻醉前需要停用阿司匹林吗？";
+  const form = {
+    firstName: "Li",
+    lastName: "Wei",
+    email: "patient.zh@test.local",
+    phone: "+33 6 12 34 56 78",
+    question: chinese,
+    privacy: true,
+    publication: false,
+    urgency: true,
+  };
+  const zh = {
+    ...question("patient.zh@test.local"),
+    question: chinese,
+    language: "zh" as const,
+  };
+
+  it("applique, comme la page, le minimum de la langue de la question, défini en un seul endroit", async () => {
+    const actual = await vi.importActual<
+      typeof import("../shared/publicFormFields")
+    >("../shared/publicFormFields");
+    expect(
+      (["fr", "en", "de", "zh"] as const).map(actual.medicalQuestionMinLength)
+    ).toEqual([30, 30, 30, 30]);
+    expect(await failure(caller("198.51.100.90").submit(zh))).toMatchObject({
+      code: "BAD_REQUEST",
+    });
+    expect(medicalQuestionInvalidFields(form, "token", "zh")).toEqual(
+      new Set(["question"])
+    );
+    expect((state.db as InMemoryDrizzle).rows(medicalQuestions)).toEqual([]);
+
+    // The owner lowers the Chinese minimum: the server and the page both follow it, other languages keep theirs.
+    state.chineseMinimum = 10;
+    await expect(caller("198.51.100.90").submit(zh)).resolves.toMatchObject({
+      acknowledgementSent: true,
+    });
+    expect(medicalQuestionInvalidFields(form, "token", "zh").size).toBe(0);
+    expect(
+      await failure(caller("198.51.100.91").submit({ ...zh, language: "fr" }))
+    ).toMatchObject({ code: "BAD_REQUEST" });
+    expect(medicalQuestionInvalidFields(form, "token", "fr")).toEqual(
+      new Set(["question"])
+    );
+    expect((state.db as InMemoryDrizzle).rows(medicalQuestions)).toMatchObject([
+      { question: chinese, language: "zh" },
+    ]);
   });
 });
 
