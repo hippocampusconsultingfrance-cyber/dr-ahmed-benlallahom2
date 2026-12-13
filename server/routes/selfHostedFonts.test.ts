@@ -53,6 +53,8 @@ describe("polices auto-hébergées (PUB-COOKIE-02 / PERF-05)", () => {
       "STRIPE_SECRET_KEY",
       "sk_test_51N9oXjDummyKeyForSelfHostedFontsTests000000"
     );
+    // Without it, the Stripe webhook answers 503 before any signature (SEC-1).
+    vi.stubEnv("STRIPE_WEBHOOK_SECRET", "whsec_self_hosted_fonts_test_secret");
     vi.stubEnv(
       "RESEND_WEBHOOK_SECRET",
       `whsec_${Buffer.from("self-hosted-fonts-test-secret").toString("base64")}`

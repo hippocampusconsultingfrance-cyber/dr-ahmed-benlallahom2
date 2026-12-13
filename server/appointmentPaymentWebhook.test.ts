@@ -14,7 +14,10 @@ const fulfillment = vi.hoisted(() => ({
 }));
 const owner = vi.hoisted(() => ({
   notifyOwner: vi.fn(
-    async (_payload: { title: string; content: string }) => true
+    async (
+      _payload: { title: string; content: string },
+      _options?: { idempotencyKey?: string }
+    ) => true
   ),
 }));
 vi.mock("./db", () => ({ getDb: database.getDb }));
@@ -62,6 +65,7 @@ function heldAppointment(overrides: Record<string, unknown> = {}) {
     customerName: "Jeanne Martin",
     customerEmail: "jeanne@test.local",
     customerPhone: "+33 6 12 34 56 78",
+    appointmentDate: new Date("2026-11-02T09:00:00.000Z"),
     finalPrice: "100.00",
     paymentStatus: "pending",
     appointmentStatus: "held",
@@ -309,6 +313,69 @@ describe("webhook Stripe checkout.session.completed", () => {
     expect(owner.notifyOwner).not.toHaveBeenCalled();
   });
 
+  it("prévient le praticien qu’un paiement commencé avant le blocage confirme un créneau sur une date bloquée, une fois, et redemande l’évènement tant que l’alerte n’est pas partie (RES-3)", async () => {
+    // Read the held slot, then the blocked day found for its Paris date.
+    const { db } = fakeDatabase([[heldAppointment()], [{ id: 7 }]], [1]);
+    await expect(
+      handleCheckoutSessionCompleted(paidSession(), {
+        fulfillmentTimeoutMs: 1_000,
+      })
+    ).resolves.toEqual({
+      httpStatus: 200,
+      body: { received: true },
+      outcome: "confirmed",
+    });
+    expect(db.select).toHaveBeenCalledTimes(2);
+    expect(owner.notifyOwner).toHaveBeenCalledTimes(1);
+    const [alert, options] = owner.notifyOwner.mock.calls[0]!;
+    expect(alert.title).toBe("Rendez-vous payé sur une date bloquée (APT-42)");
+    expect(alert.content.split("\n")).toEqual([
+      "Le rendez-vous APT-42 du 2 novembre 2026 à 10:00 (heure de Paris) est payé et confirmé alors que cette date est bloquée : le patient avait retenu le créneau et commencé à payer avant le blocage, qui n’annule aucun rendez-vous.",
+      "Si la consultation ne peut pas avoir lieu, contactez le patient, puis cliquez sur « Annuler (praticien) et rembourser » sur le rendez-vous (onglet « Réservations ») : il est remboursé intégralement et prévenu par email.",
+      "Patient : Jeanne Martin — jeanne@test.local — +33 6 12 34 56 78.",
+      "Ouvrir le rendez-vous : https://drahmedbenlallahom.com/admin?tab=appointments&ref=APT-42",
+      "Référence : APT-42",
+    ]);
+    expect(options).toEqual({
+      idempotencyKey: "appointment-confirmed-on-blocked-date-APT-42",
+    });
+    // Confirmation and invoice go out as for any payment.
+    expect(fulfillment.enqueueAppointmentFulfillment).toHaveBeenCalledWith(42);
+
+    // The alert does not leave: confirmed all the same, Stripe asked to redeliver…
+    vi.clearAllMocks();
+    owner.notifyOwner.mockResolvedValueOnce(false);
+    fakeDatabase([[heldAppointment()], [{ id: 7 }]], [1]);
+    await expect(
+      handleCheckoutSessionCompleted(paidSession(), {
+        fulfillmentTimeoutMs: 1_000,
+      })
+    ).resolves.toEqual({
+      httpStatus: 500,
+      body: { received: false },
+      outcome: "confirmed",
+    });
+    expect(fulfillment.enqueueAppointmentFulfillment).toHaveBeenCalledWith(42);
+    // … whose duplicate tries the alert again, with the same key.
+    fakeDatabase([
+      [
+        heldAppointment({
+          paymentStatus: "completed",
+          appointmentStatus: "confirmed",
+          stripePaymentIntentId: "pi_test_1",
+        }),
+      ],
+      [{ id: 7 }],
+    ]);
+    await expect(
+      handleCheckoutSessionCompleted(paidSession())
+    ).resolves.toMatchObject({ httpStatus: 200, outcome: "duplicate" });
+    expect(owner.notifyOwner).toHaveBeenCalledTimes(2);
+    expect(owner.notifyOwner.mock.calls[1]![1]).toEqual({
+      idempotencyKey: "appointment-confirmed-on-blocked-date-APT-42",
+    });
+  });
+
   it("conserve le contrôle du montant", async () => {
     const { writes } = fakeDatabase([[heldAppointment()]]);
 
@@ -394,6 +461,66 @@ describe("webhook Stripe charge.refunded (RES-06)", () => {
     await expect(handleChargeRefunded(fullRefund)).rejects.toThrow(
       "Database connection failed"
     );
+  });
+
+  it("corrige au total de la charge le montant d’un remboursement déjà enregistré pour le seul solde, sans rien renvoyer ni jamais le baisser (RES-1)", async () => {
+    // Payé 150 €, geste de 50 € dans Stripe, puis « Annuler et rembourser » enregistré pour les 100 € restants.
+    const dashboardRefunded = () => ({
+      ...paidRow(),
+      finalPrice: "150.00",
+      paymentStatus: "refunded",
+      appointmentStatus: "cancelled",
+      slotKey: null,
+      refundAmount: "100.00",
+      cancellationReason:
+        "Annulation / remboursement par le praticien : Indisponibilité du médecin",
+    });
+    const fullyRefunded = {
+      ...fullRefund,
+      amount: 15000,
+      amount_refunded: 15000,
+    };
+
+    const { writes } = fakeDatabase([[dashboardRefunded()]], [1]);
+    await expect(handleChargeRefunded(fullyRefunded)).resolves.toEqual({
+      httpStatus: 200,
+      body: { received: true, duplicate: true },
+      outcome: "duplicate",
+    });
+    expect(writes).toHaveLength(1);
+    expect(writes[0].values).toEqual({
+      refundAmount: "150.00",
+      updatedAt: expect.any(Date),
+    });
+    const { sql, params } = dialect.sqlToQuery(writes[0].where);
+    expect(sql).toContain('"refund_amount" =');
+    expect(params).toEqual(
+      expect.arrayContaining([42, "pi_test_1", "refunded", "100.00"])
+    );
+    // A dashboard refund sends its own patient email: nothing is queued here.
+    expect(fulfillment.enqueueStripeRefundNotices).not.toHaveBeenCalled();
+    expect(owner.notifyOwner).not.toHaveBeenCalled();
+
+    // The same notification again, or an older one (the partial refund) coming last: no write.
+    for (const amountRefunded of [15000, 5000]) {
+      const replay = fakeDatabase([
+        [{ ...dashboardRefunded(), refundAmount: "150.00" }],
+      ]);
+      await handleChargeRefunded({
+        ...fullyRefunded,
+        amount_refunded: amountRefunded,
+        refunded: amountRefunded === 15000,
+      });
+      expect(replay.writes).toEqual([]);
+    }
+
+    // Changed meanwhile by a concurrent delivery: Stripe redelivers, which reads it again.
+    fakeDatabase([[dashboardRefunded()]], [0]);
+    await expect(handleChargeRefunded(fullyRefunded)).resolves.toEqual({
+      httpStatus: 500,
+      body: { received: false },
+      outcome: "changed_concurrently",
+    });
   });
 
   it("demande à Stripe de relivrer quand le rendez-vous a changé entre-temps sans être remboursé", async () => {

@@ -298,6 +298,69 @@ describe("ADM-21 — bloquer une période", () => {
   });
 });
 
+describe("RES-3 — bloquer un jour où un patient est en train de payer", () => {
+  /** Hold of a patient gone to Stripe: a payment that goes through confirms it. */
+  const heldForPayment = (trackingId: string, date: string, time: string) =>
+    paidAppointment(trackingId, date, time, {
+      paymentStatus: "pending",
+      appointmentStatus: "held",
+      holdExpiresAt: new Date(Date.now() + 20 * 60 * 1000),
+    });
+
+  it("nomme les paiements en cours du jour après ses rendez-vous payés, puis bloque après confirmation", async () => {
+    const paid = paidAppointment("APTPAIDDAY01", day(15), "13:30");
+    const held = heldForPayment("APTHOLDDAY01", day(15), "09:00");
+    // A released hold and a hold of the next day are not named.
+    paidAppointment("APTRELEASED1", day(15), "15:00", {
+      paymentStatus: "pending",
+      appointmentStatus: "cancelled",
+    });
+    heldForPayment("APTHOLDNEXT1", day(16), "09:00");
+
+    const warning = admin().addBlockedDate({ date: day(15) });
+    await expect(warning).rejects.toMatchObject({
+      code: "PRECONDITION_FAILED",
+    });
+    expect(await warning.catch((error: Error) => error.message)).toBe(
+      `1 rendez-vous payé(s) ce jour-là (APTPAIDDAY01 à ${parisTime(paid.appointmentDate as Date)}). Bloquer la date ne les annule pas et ne prévient pas les patients : annulez-les et remboursez-les depuis l’onglet Réservations. 1 réservation(s) en cours de paiement ce jour-là (APTHOLDDAY01 à ${parisTime(held.appointmentDate as Date)}) : un paiement qui aboutit confirmera le rendez-vous malgré le blocage, et une alerte vous préviendra pour l’annuler et le rembourser depuis l’onglet Réservations.`
+    );
+    expect(db().rows(blockedDates)).toEqual([]);
+
+    await expect(
+      admin().addBlockedDate({
+        date: day(15),
+        acknowledgePaidAppointments: true,
+      })
+    ).resolves.toEqual({ success: true, paidAppointments: ["APTPAIDDAY01"] });
+    expect(
+      db()
+        .rows(blockedDates)
+        .map(row => row.date)
+    ).toEqual([day(15)]);
+  });
+
+  it("avertit d’un paiement en cours sur la période même sans rendez-vous payé", async () => {
+    const held = heldForPayment("APTHOLDPER01", day(41), "10:00");
+
+    const warning = admin().addBlockedPeriod({ from: day(40), to: day(42) });
+    await expect(warning).rejects.toMatchObject({
+      code: "PRECONDITION_FAILED",
+    });
+    expect(await warning.catch((error: Error) => error.message)).toBe(
+      `1 réservation(s) en cours de paiement sur cette période (APTHOLDPER01 le ${parisDay(held.appointmentDate as Date)} à ${parisTime(held.appointmentDate as Date)}) : un paiement qui aboutit confirmera le rendez-vous malgré le blocage, et une alerte vous préviendra pour l’annuler et le rembourser depuis l’onglet Réservations.`
+    );
+    expect(db().rows(blockedDates)).toEqual([]);
+
+    await expect(
+      admin().addBlockedPeriod({
+        from: day(40),
+        to: day(42),
+        acknowledgePaidAppointments: true,
+      })
+    ).resolves.toMatchObject({ success: true, blocked: 3 });
+  });
+});
+
 describe("ADM-21 — suspendre et reprendre les réservations", () => {
   beforeEach(() => {
     db().seed(availabilitySlots, {

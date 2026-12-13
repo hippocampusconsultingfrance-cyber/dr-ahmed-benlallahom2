@@ -8,8 +8,14 @@ export function registerStripeWebhookRoute(app: Express) {
     "/api/stripe/webhook",
     express.raw({ type: "application/json" }),
     async (req, res) => {
+      const webhookSecret = process.env.STRIPE_WEBHOOK_SECRET;
+      // Without its secret, a signature computed with an empty key, which
+      // anyone can compute, would pass for Stripe's (SEC-1): no event is read,
+      // as for Resend's webhook, and Stripe retries the 503 once it is set.
+      if (!webhookSecret?.trim()) {
+        return res.status(503).json({ error: "Webhook not configured" });
+      }
       const sig = req.headers["stripe-signature"] as string;
-      const webhookSecret = process.env.STRIPE_WEBHOOK_SECRET || "";
 
       // A Stripe SDK that cannot be loaded or configured is our failure, not an
       // invalid signature: 500, which Stripe retries and the smoke test of the

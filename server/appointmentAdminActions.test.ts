@@ -84,21 +84,34 @@ function fakeDb(
 }
 
 function fakeStripe(session?: Partial<Stripe.Checkout.Session>) {
-  const refundsCreate = vi.fn(async (params: { payment_intent: string }) => ({
-    id: "re_test_1",
-    amount: 10000,
-    payment_intent: params.payment_intent,
-  }));
+  const refundsCreate = vi.fn(
+    async (params: {
+      payment_intent: string;
+    }): Promise<{
+      id: string;
+      amount: number;
+      payment_intent: string;
+      charge?: string;
+    }> => ({
+      id: "re_test_1",
+      amount: 10000,
+      payment_intent: params.payment_intent,
+    })
+  );
   const refundsList = vi.fn(
     async (_params: { payment_intent: string; limit?: number }) => ({
       data: [] as Array<{ id: string; amount: number; status: string }>,
     })
   );
+  const chargesRetrieve = vi.fn(async (_chargeId: string) => ({
+    amount_refunded: 10000,
+  }));
   const stripe = {
     refunds: { create: refundsCreate, list: refundsList },
+    charges: { retrieve: chargesRetrieve },
     checkout: { sessions: { retrieve: vi.fn(async () => session) } },
   } as unknown as Stripe;
-  return { stripe, refundsCreate, refundsList };
+  return { stripe, refundsCreate, refundsList, chargesRetrieve };
 }
 
 /** What Stripe answers once the payment is fully refunded, whatever the idempotency key. */
@@ -359,6 +372,56 @@ describe("annulation par le praticien et remboursements depuis le tableau de bor
       context: "practitioner_cancellation",
       reason: "Indisponibilité du médecin",
     });
+  });
+
+  it("enregistre tout ce que la charge a remboursé quand un geste partiel a déjà été fait dans Stripe, pas seulement le solde (RES-1)", async () => {
+    // Payé 150 €, geste de 50 € fait dans Stripe : le remboursement du site ne rend que les 100 € restants.
+    const { updates } = fakeDb(row({ finalPrice: "150.00" }));
+    const { stripe, refundsCreate, chargesRetrieve } = fakeStripe();
+    refundsCreate.mockResolvedValueOnce({
+      id: "re_test_balance",
+      amount: 10000,
+      payment_intent: "pi_test_paid",
+      charge: "ch_test_paid",
+    });
+    chargesRetrieve.mockResolvedValueOnce({ amount_refunded: 15000 });
+    const practitionerCancellation = {
+      trackingId: "APTADMIN0001",
+      reason: "Indisponibilité du médecin",
+      initiator: "practitioner" as const,
+    };
+
+    await expect(
+      refundAppointmentPayment(stripe, practitionerCancellation, NOW)
+    ).resolves.toMatchObject({ refundAmount: "150.00", cancelled: true });
+    expect(chargesRetrieve).toHaveBeenCalledWith("ch_test_paid");
+    // L’email au patient et le chiffre d’affaires lisent ce montant sur la ligne.
+    expect(updates[0]).toMatchObject({
+      paymentStatus: "refunded",
+      refundAmount: "150.00",
+    });
+
+    // Stripe ne répond pas sur la charge : le montant de ce remboursement, que
+    // la notification charge.refunded corrigera ensuite.
+    const unanswered = fakeDb(row({ finalPrice: "150.00" }));
+    const lookupFailed = fakeStripe();
+    lookupFailed.refundsCreate.mockResolvedValueOnce({
+      id: "re_test_balance",
+      amount: 10000,
+      payment_intent: "pi_test_paid",
+      charge: "ch_test_paid",
+    });
+    lookupFailed.chargesRetrieve.mockRejectedValueOnce(
+      new Error("Stripe unreachable")
+    );
+    await expect(
+      refundAppointmentPayment(
+        lookupFailed.stripe,
+        practitionerCancellation,
+        NOW
+      )
+    ).resolves.toMatchObject({ refundAmount: "100.00" });
+    expect(unanswered.updates[0]).toMatchObject({ refundAmount: "100.00" });
   });
 
   it("échoue toujours sans rien écrire quand Stripe refuse le remboursement ou qu’aucun remboursement existant n’est retrouvé (DATA-03)", async () => {

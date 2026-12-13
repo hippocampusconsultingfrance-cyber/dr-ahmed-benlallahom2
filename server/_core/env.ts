@@ -14,6 +14,8 @@ export const PRODUCTION_REQUIRED_ENVIRONMENT_VARIABLES = [
   "JWT_SECRET",
   "DATABASE_URL",
   "STRIPE_SECRET_KEY",
+  // Sans elle, /api/stripe/webhook répond 503 (SEC-1) : les remboursements et
+  // contestations faits dans Stripe ne sont plus vus par le site.
   "STRIPE_WEBHOOK_SECRET",
   "CLERK_SECRET_KEY",
   // Clé publique Clerk : intégrée au navigateur au build, et lue par clerkMiddleware

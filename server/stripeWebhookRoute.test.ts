@@ -147,6 +147,27 @@ describe("POST /api/stripe/webhook — corps brut et signature Stripe", () => {
     expect(state.completedSessions).toEqual([]);
   });
 
+  it("répond 503 sans lire l’évènement quand le secret des notifications manque, même signé avec une clé vide (SEC-1)", async () => {
+    // Anyone can compute this signature: without a secret, it is the expected one.
+    const signature = stripe.webhooks.generateTestHeaderString({
+      payload,
+      secret: "",
+    });
+    try {
+      for (const secret of [undefined, "", "  "]) {
+        if (secret === undefined) delete process.env.STRIPE_WEBHOOK_SECRET;
+        else process.env.STRIPE_WEBHOOK_SECRET = secret;
+        expect(await postWebhook(payload, signature)).toEqual({
+          status: 503,
+          body: { error: "Webhook not configured" },
+        });
+      }
+    } finally {
+      process.env.STRIPE_WEBHOOK_SECRET = WEBHOOK_SECRET;
+    }
+    expect(state.completedSessions).toEqual([]);
+  });
+
   it("répond 500, que Stripe réessaie, et non « signature invalide », quand le SDK Stripe ne peut pas être configuré", async () => {
     const signature = stripe.webhooks.generateTestHeaderString({
       payload,

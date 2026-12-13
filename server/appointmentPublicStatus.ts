@@ -16,6 +16,8 @@ import { hasDeliveriesLeftInQueue } from "./appointmentFulfillment";
  *   for now, or the session is complete without funds yet);
  * - "attention": paid, but it could not be attached to the slot (hold
  *   released, other session): to be refunded or rescheduled ("à régulariser");
+ * - "refunded": this payment was refunded, the appointment cancelled (or kept
+ *   after the consultation) (RES-2);
  * - "not_paid": this session was not paid;
  * - "unknown": no appointment for this reference and session.
  */
@@ -23,6 +25,7 @@ export type PublicPaymentState =
   | "confirmed"
   | "processing"
   | "attention"
+  | "refunded"
   | "not_paid"
   | "unknown";
 
@@ -114,6 +117,7 @@ async function readAppointment(db: Database, trackingId: string) {
       paymentStatus: appointments.paymentStatus,
       appointmentStatus: appointments.appointmentStatus,
       stripeSessionId: appointments.stripeSessionId,
+      stripePaymentIntentId: appointments.stripePaymentIntentId,
       appointmentDate: appointments.appointmentDate,
       duration: appointments.duration,
       finalPrice: appointments.finalPrice,
@@ -166,6 +170,10 @@ export async function getPublicPaymentState(
     await relaunchQueuedEmails(appointment.id);
     return confirmed;
   }
+  // RES-2: once refunded, a payment Stripe still calls "paid" is no longer
+  // "to be settled": the page says so, as the refund email does.
+  const refunded = appointment.paymentStatus === "refunded";
+  if (refunded && ownSession) return { state: "refunded" };
 
   let session: Stripe.Checkout.Session;
   try {
@@ -177,6 +185,17 @@ export async function getPublicPaymentState(
     return { state: "unknown" };
 
   if (session.payment_status === "paid") {
+    // The refunded payment of another session, traced on the appointment.
+    const paymentIntentId =
+      typeof session.payment_intent === "string"
+        ? session.payment_intent
+        : session.payment_intent?.id;
+    if (
+      refunded &&
+      paymentIntentId &&
+      paymentIntentId === appointment.stripePaymentIntentId
+    )
+      return { state: "refunded" };
     const stillHeld =
       appointment.paymentStatus === "pending" &&
       appointment.appointmentStatus === "held" &&

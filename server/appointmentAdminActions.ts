@@ -141,6 +141,30 @@ async function existingRefund(
 }
 
 /**
+ * What the charge of a refund made from the dashboard has refunded in all
+ * (RES-1): Stripe only refunds what is left of the payment, so a partial
+ * refund made earlier in Stripe counts too, as in Stripe's own charge.refunded.
+ * Null when Stripe does not say it: the refund's own amount is recorded, and
+ * that notification corrects it.
+ */
+async function chargeAmountRefunded(
+  stripe: Stripe,
+  refund: { charge?: unknown }
+): Promise<number | null> {
+  if (typeof refund.charge !== "string") return null;
+  try {
+    const { amount_refunded } = await stripe.charges.retrieve(refund.charge);
+    return Number.isFinite(amount_refunded) ? amount_refunded : null;
+  } catch (error) {
+    console.error(
+      "Stripe charge lookup after refund failed:",
+      error instanceof Error ? error.name : "UnknownError"
+    );
+    return null;
+  }
+}
+
+/**
  * Full refund of an appointment's payment, then a patient email. A practitioner
  * refund of a confirmed appointment cancels it and frees the slot; a refund
  * after the consultation (commercial gesture) keeps its status.
@@ -188,7 +212,7 @@ export async function refundAppointmentPayment(
     }
   }
 
-  let refund: { id: string; amount?: number | null };
+  let refund: { id: string; amount?: number | null; charge?: unknown };
   try {
     // Only stable parameters: a retry after a failure reuses the idempotency
     // key and must send exactly the same request.
@@ -226,8 +250,11 @@ export async function refundAppointmentPayment(
     refund = alreadyRefunded;
   }
 
+  // The whole amount given back, which the patient email and the revenue read (RES-1).
   const refundAmount = (
-    (refund.amount ?? Math.round(Number(appointment.finalPrice) * 100)) / 100
+    ((await chargeAmountRefunded(stripe, refund)) ??
+      refund.amount ??
+      Math.round(Number(appointment.finalPrice) * 100)) / 100
   ).toFixed(2);
   const cancelsAppointment = appointment.appointmentStatus === "confirmed";
   // Also tells the refund email job which email to send (dashboardRefundEmailOf).

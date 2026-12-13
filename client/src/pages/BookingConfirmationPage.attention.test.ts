@@ -4,9 +4,11 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 // EXPL-01 (3) : « paiement reçu, créneau non confirmé » ne promet plus que
 // l’équipe a été prévenue ni qu’un email est parti ; la page dit quoi faire.
+// RES-2 : un paiement remboursé se lit « annulé et remboursé », pas « à régulariser ».
 
 const view = vi.hoisted(() => ({
   language: "fr" as "fr" | "en" | "de" | "zh",
+  state: "attention" as "attention" | "refunded",
 }));
 
 vi.mock("@/contexts/LanguageContext", () => ({
@@ -32,7 +34,7 @@ vi.mock("@/lib/trpc", () => ({
     appointments: {
       cancelPending: { useMutation: () => ({ mutate: vi.fn() }) },
       publicStatus: {
-        useQuery: () => ({ data: { state: "attention" }, isError: false }),
+        useQuery: () => ({ data: { state: view.state }, isError: false }),
       },
     },
   },
@@ -47,8 +49,12 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function renderAttention(language: (typeof view)["language"]) {
+function renderAttention(
+  language: (typeof view)["language"],
+  state: (typeof view)["state"] = "attention"
+) {
   view.language = language;
+  view.state = state;
   vi.stubGlobal("window", {
     location: {
       search:
@@ -97,5 +103,36 @@ describe("paiement reçu mais créneau non confirmé", () => {
       /wurde informiert|E-Mail erhalten/
     );
     expect(renderAttention("zh")).not.toMatch(/已收到通知|已向您发送/);
+  });
+});
+
+describe("paiement remboursé (RES-2)", () => {
+  it.each(["fr", "en", "de", "zh"] as const)(
+    "dit la réservation annulée et remboursée, sans demander de régulariser ni de contacter le cabinet pour un remboursement (%s)",
+    language => {
+      const html = renderAttention(language, "refunded");
+      const { refunded, attention } = confirmationContent[language];
+
+      expect(html).toContain('data-state="refunded"');
+      expect(html).toContain(refunded.title);
+      expect(html).toContain(refunded.description);
+      expect(html).toContain(refunded.nextSteps);
+      expect(html).toContain("APTATTN00001");
+      expect(html).not.toContain(attention.title);
+      expect(html).not.toContain(attention.nextSteps);
+    }
+  );
+
+  it("annonce « annulée et remboursée » dans les quatre langues", () => {
+    expect(confirmationContent.fr.refunded.title).toBe(
+      "Réservation annulée et remboursée"
+    );
+    expect(confirmationContent.en.refunded.title).toBe(
+      "Booking cancelled and refunded"
+    );
+    expect(confirmationContent.de.refunded.title).toBe(
+      "Buchung storniert und erstattet"
+    );
+    expect(confirmationContent.zh.refunded.title).toBe("预约已取消并退款");
   });
 });

@@ -40,6 +40,12 @@ describe("booking confirmation state", () => {
     expect(
       getDisplayedConfirmationState("success", {
         hasSession: true,
+        state: "refunded",
+      })
+    ).toBe("refunded");
+    expect(
+      getDisplayedConfirmationState("success", {
+        hasSession: true,
         state: "not_paid",
       })
     ).toBe("unknown");

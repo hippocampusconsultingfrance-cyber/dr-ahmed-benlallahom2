@@ -76,6 +76,16 @@ export const confirmationContent = {
         "Contactez-nous avec votre référence de suivi (coordonnées ci-dessous) : vous serez intégralement remboursé ou nous vous proposerons un autre créneau.",
       status: "Référence de suivi",
     },
+    // Paiement remboursé, depuis le tableau de bord ou dans Stripe (RES-2).
+    refunded: {
+      eyebrow: "Paiement remboursé",
+      title: "Réservation annulée et remboursée",
+      description:
+        "Le montant payé pour cette réservation vous a été intégralement remboursé.",
+      nextSteps:
+        "Vous n’avez rien à faire. Le délai d’apparition du remboursement sur votre compte dépend de votre banque ; pour toute question, contactez-nous avec votre référence de suivi.",
+      status: "Référence de suivi",
+    },
     // Rendez-vous confirmé, rappelé sur la page et dans le fichier agenda (RES-05).
     appointment: {
       title: "Votre rendez-vous",
@@ -159,6 +169,15 @@ export const confirmationContent = {
         "Contact us with your tracking reference (details below): you will be refunded in full or offered another time slot.",
       status: "Tracking reference",
     },
+    refunded: {
+      eyebrow: "Payment refunded",
+      title: "Booking cancelled and refunded",
+      description:
+        "The amount paid for this booking has been refunded to you in full.",
+      nextSteps:
+        "There is nothing you need to do. The time it takes for the refund to appear on your account depends on your bank; for any question, contact us with your tracking reference.",
+      status: "Tracking reference",
+    },
     appointment: {
       title: "Your appointment",
       date: "Date and time",
@@ -240,6 +259,15 @@ export const confirmationContent = {
         "Kontaktieren Sie uns mit Ihrer Verfolgungsnummer (Kontaktdaten unten): Sie erhalten den vollen Betrag zurück oder einen anderen Termin.",
       status: "Verfolgungsnummer",
     },
+    refunded: {
+      eyebrow: "Zahlung erstattet",
+      title: "Buchung storniert und erstattet",
+      description:
+        "Der für diese Buchung gezahlte Betrag wurde Ihnen vollständig erstattet.",
+      nextSteps:
+        "Sie müssen nichts weiter tun. Wann die Erstattung auf Ihrem Konto erscheint, hängt von Ihrer Bank ab; bei Fragen kontaktieren Sie uns bitte mit Ihrer Verfolgungsnummer.",
+      status: "Verfolgungsnummer",
+    },
     appointment: {
       title: "Ihr Termin",
       date: "Datum und Uhrzeit",
@@ -314,6 +342,14 @@ export const confirmationContent = {
         "请携带您的跟踪编号联系我们（联系方式见下方）：我们将为您全额退款或为您安排其他时段。",
       status: "跟踪编号",
     },
+    refunded: {
+      eyebrow: "付款已退还",
+      title: "预约已取消并退款",
+      description: "您为此预约支付的金额已全额退还给您。",
+      nextSteps:
+        "您无需进行任何操作。退款到账时间取决于您的银行；如有任何疑问，请携带您的跟踪编号联系我们。",
+      status: "跟踪编号",
+    },
     appointment: {
       title: "您的预约",
       date: "日期和时间",
@@ -348,6 +384,7 @@ export type VerifiedPaymentState =
   | "confirmed"
   | "processing"
   | "attention"
+  | "refunded"
   | "not_paid"
   | "unknown";
 
@@ -360,12 +397,18 @@ export const STATUS_STALLED_AFTER_MS =
 /**
  * What the page may claim after Stripe's redirect: "?status=success" alone is
  * never trusted; the server says whether the appointment is confirmed, still
- * being validated, or to be settled.
+ * being validated, to be settled, or refunded (RES-2).
  */
 export function getDisplayedConfirmationState(
   paymentState: BookingConfirmationState,
   verified: { hasSession: boolean; state?: VerifiedPaymentState }
-): "confirmed" | "processing" | "attention" | "canceled" | "unknown" {
+):
+  | "confirmed"
+  | "processing"
+  | "attention"
+  | "refunded"
+  | "canceled"
+  | "unknown" {
   if (paymentState === "canceled") return "canceled";
   if (paymentState !== "success") return "unknown";
   if (!verified.hasSession || !verified.state) return "processing";
@@ -525,9 +568,11 @@ export default function BookingConfirmationPage() {
         ? copy.processing
         : displayed === "attention"
           ? copy.attention
-          : displayed === "canceled"
-            ? copy.canceled
-            : copy.unknown;
+          : displayed === "refunded"
+            ? copy.refunded
+            : displayed === "canceled"
+              ? copy.canceled
+              : copy.unknown;
 
   const seoTitle = `${state.title} | Dr. Ahmed Ben Lallahom`;
   const seoDescription = state.description;

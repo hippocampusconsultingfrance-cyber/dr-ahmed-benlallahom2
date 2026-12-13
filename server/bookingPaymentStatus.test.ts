@@ -170,6 +170,56 @@ describe("appointments.publicStatus — état réel affiché après Stripe", () 
     });
   });
 
+  it("dit « annulé et remboursé », et non « à régulariser », pour un paiement remboursé que Stripe dit toujours « paid » (RES-2)", async () => {
+    // Stripe garde payment_status "paid" sur la session après un remboursement.
+    const paidSession = (id: string, paymentIntent: string) => ({
+      id,
+      payment_status: "paid",
+      status: "complete",
+      payment_intent: paymentIntent,
+      metadata: { trackingId: "APTSTATUS0001" },
+    });
+    // Annulé et remboursé par le praticien, ou remboursé après la consultation :
+    // la base suffit, Stripe n’est pas interrogé.
+    for (const appointmentStatus of ["cancelled", "completed"]) {
+      dbReturning(
+        row({
+          paymentStatus: "refunded",
+          appointmentStatus,
+          stripePaymentIntentId: "pi_test_own",
+        })
+      );
+      mocks.stripeRetrieve.mockResolvedValue(
+        paidSession("cs_test_own", "pi_test_own")
+      );
+      await expect(status()).resolves.toEqual({ state: "refunded" });
+    }
+    expect(mocks.stripeRetrieve).not.toHaveBeenCalled();
+
+    // Paiement reçu par une autre session après la libération du créneau, tracé
+    // sur le rendez-vous puis remboursé depuis le tableau de bord.
+    dbReturning(
+      row({
+        paymentStatus: "refunded",
+        appointmentStatus: "cancelled",
+        stripePaymentIntentId: "pi_test_late",
+      })
+    );
+    mocks.stripeRetrieve.mockResolvedValue(
+      paidSession("cs_test_late", "pi_test_late")
+    );
+    await expect(status("cs_test_late")).resolves.toEqual({
+      state: "refunded",
+    });
+    // Un autre paiement, que rien n’a remboursé : toujours à régulariser.
+    mocks.stripeRetrieve.mockResolvedValue(
+      paidSession("cs_test_second", "pi_test_second")
+    );
+    await expect(status("cs_test_second")).resolves.toEqual({
+      state: "attention",
+    });
+  });
+
   it("ne révèle rien pour une session qui n’appartient pas au rendez-vous ou un paiement non effectué", async () => {
     dbReturning(row({ paymentStatus: "pending", appointmentStatus: "held" }));
     mocks.stripeRetrieve.mockResolvedValue({

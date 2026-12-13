@@ -51,6 +51,7 @@ function fakeDb(results: Map<unknown, unknown[][]>) {
             entry.where = where;
             return chain;
           },
+          orderBy: () => chain,
           limit: async () => next(),
           then: (
             resolve: (value: unknown) => unknown,

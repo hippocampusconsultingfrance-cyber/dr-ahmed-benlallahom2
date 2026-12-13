@@ -1,5 +1,5 @@
 import { and, eq, isNull, ne, or } from "drizzle-orm";
-import { appointments } from "../drizzle/schema";
+import { appointments, blockedDates } from "../drizzle/schema";
 import { getDb } from "./db";
 import { mutationRowCount } from "./dbMutation";
 import {
@@ -16,7 +16,7 @@ import {
 } from "./_core/notifications";
 import { emailLanguageFor } from "./emailLanguage";
 import { isUnconfirmedPaidAppointment } from "./appointmentAdminActions";
-import { PARIS_TIME_ZONE } from "../shared/parisTime";
+import { PARIS_TIME_ZONE, parisDateKey } from "../shared/parisTime";
 import { adminLink } from "./adminLinks";
 import {
   APPOINTMENT_STATUS_LABELS,
@@ -27,6 +27,7 @@ import {
 export const IMMEDIATE_FULFILLMENT_TIMEOUT_MS = 15_000;
 
 type Appointment = typeof appointments.$inferSelect;
+type Database = NonNullable<Awaited<ReturnType<typeof getDb>>>;
 
 export type CheckoutSessionPayload = {
   id?: unknown;
@@ -191,6 +192,80 @@ export async function processFulfillmentBestEffort(
   }
 }
 
+/**
+ * RES-3: a payment begun before its day was blocked confirms the slot all the
+ * same (its hold was taken while the day was open, and blocking a day cancels
+ * nothing): the owner is told, with what to do.
+ */
+export function buildBlockedDateConfirmationAlert(input: {
+  trackingId: string;
+  appointmentDate: Date;
+  patient: { name: string; email: string; phone: string };
+}) {
+  return {
+    title: `Rendez-vous payé sur une date bloquée (${input.trackingId})`,
+    content: [
+      `Le rendez-vous ${input.trackingId} du ${formatAlertDate(input.appointmentDate)} (heure de Paris) est payé et confirmé alors que cette date est bloquée : le patient avait retenu le créneau et commencé à payer avant le blocage, qui n’annule aucun rendez-vous.`,
+      "Si la consultation ne peut pas avoir lieu, contactez le patient, puis cliquez sur « Annuler (praticien) et rembourser » sur le rendez-vous (onglet « Réservations ») : il est remboursé intégralement et prévenu par email.",
+      `Patient : ${input.patient.name} — ${input.patient.email} — ${input.patient.phone}.`,
+      `Ouvrir le rendez-vous : ${adminLink("appointments", input.trackingId)}`,
+      `Référence : ${input.trackingId}`,
+    ].join("\n"),
+  };
+}
+
+/**
+ * The alert of a payment confirmed on a blocked day (RES-3), through the
+ * owner's alert channel, once per appointment (its idempotency key). False
+ * while it is due and cannot be delivered: the webhook then answers 5xx, as
+ * for a partial refund, and Stripe's redelivery, a duplicate, tries it again.
+ */
+async function alertIfConfirmedOnBlockedDate(
+  db: Database,
+  appointment: Appointment
+): Promise<boolean> {
+  let blocked: boolean;
+  try {
+    const rows = await db
+      .select({ id: blockedDates.id })
+      .from(blockedDates)
+      .where(eq(blockedDates.date, parisDateKey(appointment.appointmentDate)))
+      .limit(1);
+    blocked = rows.length > 0;
+  } catch (error) {
+    // Not known yet: Stripe redelivers, and the duplicate checks again.
+    logError(
+      "[Stripe] Blocked date check of a confirmed payment failed; asking Stripe to retry",
+      error
+    );
+    return false;
+  }
+  if (!blocked) return true;
+  console.warn("Payment confirmed an appointment on a blocked date", {
+    trackingId: appointment.trackingId,
+  });
+  const delivered = await notifyOwner(
+    buildBlockedDateConfirmationAlert({
+      trackingId: appointment.trackingId,
+      appointmentDate: appointment.appointmentDate,
+      patient: {
+        name: appointment.customerName,
+        email: appointment.customerEmail,
+        phone: appointment.customerPhone,
+      },
+    }),
+    {
+      idempotencyKey: `appointment-confirmed-on-blocked-date-${appointment.trackingId}`,
+    }
+  ).catch(() => false);
+  if (!delivered)
+    console.error(
+      "Owner alert for a payment confirmed on a blocked date was not delivered; asking Stripe to retry",
+      { trackingId: appointment.trackingId }
+    );
+  return delivered;
+}
+
 async function acknowledgeUnconfirmablePayment(input: {
   appointment: Appointment;
   reason: UnconfirmablePaymentReason;
@@ -274,11 +349,25 @@ async function acknowledgeUnconfirmablePayment(input: {
   };
 }
 
-async function fulfill(appointmentId: number, timeoutMs: number) {
+/**
+ * A payment confirmed, now or by an earlier delivery: its confirmation and
+ * invoice queued, the owner alerted when its day is blocked (RES-3), then the
+ * emails sent. An alert not delivered answers 5xx so that Stripe redelivers.
+ */
+async function settleConfirmedPayment(
+  db: Database,
+  appointment: Appointment,
+  timeoutMs: number,
+  result: CheckoutCompletionResult
+): Promise<CheckoutCompletionResult> {
   // Persisted fulfillment is idempotent. Re-enqueueing on a Stripe retry
   // protects a payment whose previous acknowledgement failed after the DB update.
-  await enqueueAppointmentFulfillment(appointmentId);
-  await processFulfillmentBestEffort(appointmentId, timeoutMs);
+  await enqueueAppointmentFulfillment(appointment.id);
+  const alerted = await alertIfConfirmedOnBlockedDate(db, appointment);
+  await processFulfillmentBestEffort(appointment.id, timeoutMs);
+  return alerted
+    ? result
+    : { ...result, httpStatus: 500, body: { received: false } };
 }
 
 /**
@@ -343,12 +432,11 @@ export async function handleCheckoutSessionCompleted(
         paymentIntentId,
       });
     }
-    await fulfill(appointment.id, timeoutMs);
-    return {
+    return settleConfirmedPayment(db, appointment, timeoutMs, {
       httpStatus: 200,
       body: { received: true, duplicate: true },
       outcome: "duplicate",
-    };
+    });
   }
 
   // This exact payment was already handled (refunded, or flagged for manual review).
@@ -409,8 +497,11 @@ export async function handleCheckoutSessionCompleted(
 
   if (mutationRowCount(confirmation) === 1) {
     console.log("Payment confirmed for appointment");
-    await fulfill(appointment.id, timeoutMs);
-    return { httpStatus: 200, body: { received: true }, outcome: "confirmed" };
+    return settleConfirmedPayment(db, appointment, timeoutMs, {
+      httpStatus: 200,
+      body: { received: true },
+      outcome: "confirmed",
+    });
   }
 
   // The row changed since it was read: either a concurrent delivery of this
@@ -424,12 +515,11 @@ export async function handleCheckoutSessionCompleted(
     current?.paymentStatus === "completed" &&
     current.stripeSessionId === sessionId
   ) {
-    await fulfill(current.id, timeoutMs);
-    return {
+    return settleConfirmedPayment(db, current, timeoutMs, {
       httpStatus: 200,
       body: { received: true, duplicate: true },
       outcome: "duplicate",
-    };
+    });
   }
   const latest = current ?? appointment;
   const reason: UnconfirmablePaymentReason =
@@ -636,7 +726,8 @@ async function sendStripeRefundNotices(appointmentId: number) {
  * one the dashboard could not finish recording) is applied to the appointment
  * found by its PaymentIntent, with the same effect as a dashboard refund. The
  * conditional UPDATE makes it idempotent: a replay, or the event of a refund
- * the dashboard already recorded, changes nothing and sends nothing.
+ * the dashboard already recorded, sends nothing and changes nothing but a
+ * refunded amount recorded too low (RES-1).
  */
 export async function handleChargeRefunded(
   charge: ChargePayload,
@@ -660,6 +751,39 @@ export async function handleChargeRefunded(
       outcome: "not_attached",
     };
   if (appointment.paymentStatus === "refunded") {
+    // RES-1: a refund recorded for less than the charge has refunded in all
+    // (the balance refunded from the dashboard after a partial refund made in
+    // Stripe) takes the charge's total, which the revenue and the emails still
+    // to send read. Never lowered: an older notification may come last. A
+    // concurrent change answers 500: the redelivery reads it again.
+    const refundedCents = finiteNumber(charge.amount_refunded);
+    if (
+      refundedCents !== null &&
+      !(Math.round(Number(appointment.refundAmount) * 100) >= refundedCents)
+    ) {
+      const corrected = await db
+        .update(appointments)
+        .set({ refundAmount: (refundedCents / 100).toFixed(2), updatedAt: now })
+        .where(
+          and(
+            eq(appointments.id, appointment.id),
+            eq(appointments.stripePaymentIntentId, paymentIntentId),
+            eq(appointments.paymentStatus, "refunded"),
+            appointment.refundAmount === null
+              ? isNull(appointments.refundAmount)
+              : eq(appointments.refundAmount, appointment.refundAmount)
+          )
+        );
+      if (mutationRowCount(corrected) !== 1)
+        return {
+          httpStatus: 500,
+          body: { received: false },
+          outcome: "changed_concurrently",
+        };
+      console.log("Stripe refund total corrected for appointment", {
+        trackingId: appointment.trackingId,
+      });
+    }
     // Recorded by an earlier delivery of this notification, which may have
     // failed right after the update: its notices are queued again (no new job
     // when they exist, nothing sent twice). A dashboard refund sends its own.
