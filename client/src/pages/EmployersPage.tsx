@@ -19,6 +19,7 @@ import {
 } from "@/lib/formFieldsToCorrect";
 import { getInvalidCharactersCopy } from "@/lib/publicFormCopy";
 import { INVALID_CHARACTERS_REASON } from "@shared/publicFormRefusalReasons";
+import { isEmailAddress } from "@shared/publicFormFields";
 import { cleanTextInput } from "@shared/textInputCleaning";
 
 export const employerCopy = {
@@ -318,7 +319,8 @@ export function employerInvalidFields(
   const invalid: EmployerField[] = [];
   if (!form.organizationName.trim()) invalid.push("organizationName");
   if (!form.contactName.trim()) invalid.push("contactName");
-  if (!/^\S+@\S+\.\S+$/.test(form.email.trim())) invalid.push("email");
+  // The server's rule: "rh@clinique.c" passed the page, then the server refused it.
+  if (!isEmailAddress(cleanTextInput(form.email))) invalid.push("email");
   if (!form.specialtyNeeded.trim()) invalid.push("specialtyNeeded");
   if (!submittedCountry) invalid.push("country");
   return invalid;

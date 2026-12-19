@@ -2,6 +2,15 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+// Addresses the old check let through and the server refuses (z.string().email()).
+const SERVER_REFUSED_EMAILS = [
+  "jean.dupont@gmail.c",
+  "jean..dupont@exemple.fr",
+  "jean@exemple..fr",
+  "jean@exemple.fr.",
+  "jean@@exemple.fr",
+];
+
 const view = vi.hoisted(() => ({
   language: "fr" as "fr" | "en" | "de" | "zh",
 }));
@@ -86,6 +95,27 @@ describe("A11Y-03 — formulaire VVIP refusé avant l’envoi", () => {
     expect([...vvipInvalidFields(complete, acceptedCv, "token", "MA")]).toEqual(
       []
     );
+    for (const email of SERVER_REFUSED_EMAILS)
+      expect(
+        [
+          ...vvipInvalidFields(
+            { ...complete, email },
+            acceptedCv,
+            "token",
+            "MA"
+          ),
+        ],
+        email
+      ).toEqual(["email"]);
+    // Spaces at either end are dropped before the check, as the server does.
+    expect([
+      ...vvipInvalidFields(
+        { ...complete, email: " amina@example.org " },
+        acceptedCv,
+        "token",
+        "MA"
+      ),
+    ]).toEqual([]);
     // The last specialty asks for the typed one.
     expect([
       ...vvipInvalidFields(

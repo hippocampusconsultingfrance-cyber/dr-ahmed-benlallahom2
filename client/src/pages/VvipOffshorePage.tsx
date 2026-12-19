@@ -4,6 +4,7 @@ import {
   RECRUITMENT_CV_ACCEPT_ATTRIBUTE,
 } from "@shared/recruitmentCvLimits";
 import { VVIP_SPECIALTY_PREFIX } from "@shared/recruitmentPathway";
+import { isEmailAddress } from "@shared/publicFormFields";
 import { cleanTextInput } from "@shared/textInputCleaning";
 import {
   CheckCircle2,
@@ -569,8 +570,8 @@ export function vvipInvalidFields(
   const invalid = new Set<VvipField>();
   if (!form.firstName.trim()) invalid.add("firstName");
   if (!form.lastName.trim()) invalid.add("lastName");
-  if (!form.email.trim() || !/^\S+@\S+\.\S+$/.test(form.email))
-    invalid.add("email");
+  // The server's rule: "amina@example.c" passed the page, then the server refused it.
+  if (!isEmailAddress(cleanTextInput(form.email))) invalid.add("email");
   if (!(isCustomSpecialty ? form.specialtyCustom.trim() : form.specialty))
     invalid.add(isCustomSpecialty ? "specialtyCustom" : "specialty");
   if (!form.environments.length) invalid.add("environments");
