@@ -737,6 +737,18 @@ describe("mission ouverte dans chaque langue de l’administration (ADM-BRIEF-01
 // modifiée (« Modifier ») passe par le formulaire de mission : ses quatre
 // critères de correspondance compris, la liste et les candidats relus après.
 describe("missions saisies et modifiées depuis l’onglet Missions (D1, D2)", () => {
+  const MISSION_CHANGED = {
+    fr: "Cette mission a été modifiée entre-temps, par exemple anonymisée après une demande d’effacement : rien n’a été enregistré. Rouvrez-la pour voir son état actuel, puis refaites vos modifications.",
+    en: "This mission was changed in the meantime, for instance anonymised after an erasure request: nothing was saved. Open it again to see its current state, then make your changes again.",
+    de: "Diese Mission wurde inzwischen geändert, zum Beispiel nach einem Löschantrag anonymisiert: Es wurde nichts gespeichert. Öffnen Sie sie erneut, um ihren aktuellen Stand zu sehen, und nehmen Sie Ihre Änderungen dann noch einmal vor.",
+    zh: "该任务已在此期间被修改，例如在删除请求后被匿名化：未保存任何内容。请重新打开以查看其当前状态，然后重新进行修改。",
+  } as const;
+  const CHECK_FIELDS = {
+    fr: "Un champ obligatoire est vide ou une valeur n’est pas acceptée : vérifiez les champs du formulaire.",
+    en: "A required field is empty or a value is not accepted: check the fields of the form.",
+    de: "Ein Pflichtfeld ist leer oder ein Wert wird nicht akzeptiert: Überprüfen Sie die Felder des Formulars.",
+    zh: "某个必填字段为空或某个值不被接受：请检查表单字段。",
+  } as const;
   const CONSENT_WARNING =
     "Des candidats ont donné leur accord pour cette mission telle qu’elle était décrite : si le pays ou la spécialité change, vérifiez que leur accord vaut toujours avant d’exporter la shortlist.";
   const fieldOf = (dialog: HTMLElement) => (label: string) =>
@@ -846,23 +858,30 @@ describe("missions saisies et modifiées depuis l’onglet Missions (D1, D2)", (
       within(dialog).getByRole("button", { name: "Enregistrer" })
     );
 
+    // Only the fields changed (not the country, typed back as it was), with
+    // the mission as the form read it when it opened (D5: a contact erased
+    // meanwhile is never written back).
     await waitFor(() =>
       expect(server.update).toHaveBeenCalledWith({
         id: 7,
-        organizationName: "Hôpital du Golfe",
-        contactName: "RH",
-        email: "rh@test.local",
-        phone: "+971 4 000 0000",
-        targetEnvironment: "Hôpital",
-        specialtyNeeded: "Anesthésie-réanimation",
-        country: "Émirats arabes unis",
-        requiredCertifications: "Licence DHA",
         requiredLanguages: "Anglais",
         minimumYearsExperience: 5,
-        availabilityNeeded: "",
-        jobDescription: "",
-        timeline: "",
-        notes: "Bloc opératoire",
+        expected: {
+          organizationName: "Hôpital du Golfe",
+          contactName: "RH",
+          email: "rh@test.local",
+          phone: "+971 4 000 0000",
+          targetEnvironment: "Hôpital",
+          specialtyNeeded: "Anesthésie-réanimation",
+          country: "Émirats arabes unis",
+          requiredCertifications: "Licence DHA",
+          requiredLanguages: "",
+          minimumYearsExperience: null,
+          availabilityNeeded: "",
+          jobDescription: "",
+          timeline: "",
+          notes: "Bloc opératoire",
+        },
       })
     );
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
@@ -918,12 +937,109 @@ describe("missions saisies et modifiées depuis l’onglet Missions (D1, D2)", (
     await waitFor(() =>
       expect(server.toasts).toEqual([["error", MISSION_GONE]])
     );
+    // Nothing changed: no field sent, only the mission as the form read it.
+    expect(server.update).toHaveBeenCalledWith({
+      id: 7,
+      expected: expect.objectContaining({
+        organizationName: "Hôpital du Golfe",
+      }),
+    });
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(await screen.findByText(EMPTY_STATE)).toBeTruthy();
     await waitFor(() =>
       expect(screen.queryByText("Hôpital du Golfe")).toBeNull()
     );
   });
+
+  it("ferme le formulaire d’une mission modifiée entre-temps (mission_changed), relit la liste et le rouvre tel qu’elle est maintenant (D5)", async () => {
+    server.update = vi.fn(async () => {
+      throw refusal("CONFLICT", "mission_changed");
+    });
+    mount();
+    await openMission("Hôpital du Golfe");
+    await screen.findByText("Amal Haddad");
+
+    fireEvent.click(screen.getByRole("button", { name: "Modifier" }));
+    let dialog = await screen.findByRole("dialog", {
+      name: "Modifier la mission",
+    });
+    expect(fieldOf(dialog)("Contact").value).toBe("RH");
+    // Its contact anonymised meanwhile, after an erasure request.
+    server.briefs = server.briefs.map(entry =>
+      entry.id === 7 ? { ...entry, contactName: "Anonymisé", email: "" } : entry
+    );
+    type(fieldOf(dialog)("Langues requises"), "Anglais");
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: "Enregistrer" })
+    );
+
+    await waitFor(() =>
+      expect(server.toasts).toEqual([["error", MISSION_CHANGED.fr]])
+    );
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    // Still selected, read again: reopened, the form shows it as it is now.
+    await waitFor(() =>
+      expect(
+        within(
+          screen.getByRole("region", { name: "Détails du brief BRIEF-7" })
+        ).getByText("Anonymisé")
+      ).toBeTruthy()
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Modifier" }));
+    dialog = await screen.findByRole("dialog", {
+      name: "Modifier la mission",
+    });
+    expect(fieldOf(dialog)("Contact").value).toBe("Anonymisé");
+    expect(fieldOf(dialog)("Email").value).toBe("");
+  });
+
+  it.each([
+    [
+      "fr",
+      "Voir les profils",
+      "Modifier",
+      "Modifier la mission",
+      "Enregistrer",
+    ],
+    ["en", "View profiles", "Edit", "Edit mission", "Save"],
+    ["de", "Profile anzeigen", "Bearbeiten", "Mission bearbeiten", "Speichern"],
+    ["zh", "查看候选人", "编辑", "编辑任务", "保存"],
+  ] as const)(
+    "traduit le refus d’une mission modifiée entre-temps et celui d’un champ refusé sans motif, plutôt que le JSON de la validation (%s)",
+    async (language, viewProfiles, edit, editTitle, save) => {
+      server.language = language;
+      mount();
+      const card = (await screen.findByText("Hôpital du Golfe")).closest(
+        "article"
+      )!;
+      fireEvent.click(within(card).getByRole("button", { name: viewProfiles }));
+      await screen.findByText("Amal Haddad");
+      fireEvent.click(screen.getByRole("button", { name: edit }));
+      const dialog = await screen.findByRole("dialog", { name: editTitle });
+
+      // A required field typed as spaces only, which the browser lets
+      // through: the server refuses it without a reason of its own.
+      server.update = vi.fn(async () => {
+        throw refusal("BAD_REQUEST");
+      });
+      fireEvent.click(within(dialog).getByRole("button", { name: save }));
+      await waitFor(() =>
+        expect(server.toasts).toEqual([["error", CHECK_FIELDS[language]]])
+      );
+      // The form stays open, to correct the field.
+      expect(screen.getByRole("dialog", { name: editTitle })).toBeTruthy();
+
+      server.toasts = [];
+      server.update = vi.fn(async () => {
+        throw refusal("CONFLICT", "mission_changed");
+      });
+      fireEvent.click(within(dialog).getByRole("button", { name: save }));
+      await waitFor(() =>
+        expect(server.toasts).toEqual([["error", MISSION_CHANGED[language]]])
+      );
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    }
+  );
 
   it.each([
     [

@@ -3198,7 +3198,7 @@ describe("missions saisies et modifiées par l’administration, avec leur trace
     timeline: "Janvier 2027",
     notes: "Saisie après l’appel du partenaire.",
   };
-  /** The fields of a brief from seedBrief, as the form sends them back unchanged. */
+  /** The fields of a brief from seedBrief as the form reads them when it opens: the `expected` of an update. */
   const seededFields = {
     organizationName: "Hôpital du Golfe",
     contactName: "RH",
@@ -3311,6 +3311,46 @@ describe("missions saisies et modifiées par l’administration, avec leur trace
     expect(sendPublicFormAcknowledgement).not.toHaveBeenCalled();
   });
 
+  it("enregistre NULL pour une expérience minimale de 0 an, que la correspondance lit comme aucune exigence (D1)", async () => {
+    const created = await admin().admin.clientBriefs.create({
+      ...partnerMission,
+      minimumYearsExperience: 0,
+    });
+    expect(
+      memory.rows(clientBriefs).find(row => row.id === created.id)
+    ).toMatchObject({ minimum_years_experience: null });
+
+    // 5 years asked, then 0: no requirement any more, stored as NULL.
+    const brief = seedBrief({ minimum_years_experience: 5 });
+    await expect(
+      admin().admin.clientBriefs.update({
+        id: brief.id as number,
+        expected: { ...seededFields, minimumYearsExperience: 5 },
+        minimumYearsExperience: 0,
+      })
+    ).resolves.toEqual({ success: true, changed: true });
+    expect(
+      memory.rows(clientBriefs).find(row => row.id === brief.id)
+    ).toMatchObject({ minimum_years_experience: null });
+    expect(auditMetadata()).toEqual([
+      { event: "mission_created", briefReference: created.briefId },
+      {
+        event: "mission_updated",
+        briefId: brief.id,
+        changedFields: ["minimumYearsExperience"],
+      },
+    ]);
+
+    // None asked, then 0: nothing to write.
+    await expect(
+      admin().admin.clientBriefs.update({
+        id: brief.id as number,
+        expected: seededFields,
+        minimumYearsExperience: 0,
+      })
+    ).resolves.toEqual({ success: true, changed: false });
+  });
+
   it("refuse une adresse invalide, un caractère de contrôle ou d’inversion, un champ trop long ou une expérience hors bornes, et n’écrit rien (D2, INTL-05)", async () => {
     const create = (fields: Record<string, unknown>) =>
       admin().admin.clientBriefs.create({
@@ -3361,10 +3401,12 @@ describe("missions saisies et modifiées par l’administration, avec leur trace
     const before = { ...brief };
     const id = brief.id as number;
 
+    // The form sends only the fields the admin changed, with the mission as
+    // it read it when it opened.
     await expect(
       admin().admin.clientBriefs.update({
         id,
-        ...seededFields,
+        expected: seededFields,
         requiredLanguages: "Anglais",
         minimumYearsExperience: 5,
         availabilityNeeded: "Immédiate",
@@ -3402,14 +3444,19 @@ describe("missions saisies et modifiées par l’administration, avec leur trace
     ]);
 
     // Emptied, a field is stored as NULL; a contact changed is named in the
-    // trace, never written there, nor its former value.
+    // trace, never written there, nor its former value. A field sent that the
+    // cleaning leaves as stored is not written.
     await admin().admin.clientBriefs.update({
       id,
-      ...seededFields,
+      expected: {
+        ...seededFields,
+        requiredLanguages: "Anglais",
+        minimumYearsExperience: 5,
+        availabilityNeeded: "Immédiate",
+        jobDescription: "Anesthésiste au bloc.",
+      },
       contactName: "Rania Haddad",
-      requiredLanguages: "Anglais",
-      minimumYearsExperience: 5,
-      availabilityNeeded: "Immédiate",
+      requiredLanguages: "Anglais ",
       jobDescription: "",
     });
     expect(memory.rows(clientBriefs)[0]).toMatchObject({
@@ -3438,11 +3485,20 @@ describe("missions saisies et modifiées par l’administration, avec leur trace
     const before = { ...brief };
     const statementsBefore = memory.statements.length;
 
+    const expected = {
+      ...seededFields,
+      requiredLanguages: "Anglais",
+      minimumYearsExperience: 5,
+    };
+    // Nothing sent, or values the mission already holds.
+    await expect(
+      admin().admin.clientBriefs.update({ id: brief.id as number, expected })
+    ).resolves.toEqual({ success: true, changed: false });
     await expect(
       admin().admin.clientBriefs.update({
         id: brief.id as number,
-        ...seededFields,
-        requiredLanguages: "Anglais",
+        expected,
+        requiredLanguages: " Anglais",
         minimumYearsExperience: 5,
       })
     ).resolves.toEqual({ success: true, changed: false });
@@ -3460,7 +3516,11 @@ describe("missions saisies et modifiées par l’administration, avec leur trace
   it("refuse de modifier une mission qui n’existe plus, avec le motif mission_not_found, et n’écrit rien (D2)", async () => {
     await expect(
       refusalData(
-        admin().admin.clientBriefs.update({ id: 404, ...seededFields })
+        admin().admin.clientBriefs.update({
+          id: 404,
+          expected: seededFields,
+          requiredLanguages: "Anglais",
+        })
       )
     ).resolves.toEqual({
       code: "NOT_FOUND",
@@ -3478,7 +3538,7 @@ describe("missions saisies et modifiées par l’administration, avec leur trace
     const update = (fields: Record<string, unknown>) =>
       admin().admin.clientBriefs.update({
         id: brief.id as number,
-        ...seededFields,
+        expected: seededFields,
         ...fields,
       } as MissionUpdate);
 
@@ -3506,6 +3566,13 @@ describe("missions saisies et modifiées par l’administration, avec leur trace
       code: "BAD_REQUEST",
       reason: "invalid_email",
     });
+    // Nor a field written without the mission as the form read it.
+    await expect(
+      admin().admin.clientBriefs.update({
+        id: brief.id as number,
+        requiredLanguages: "Anglais",
+      } as MissionUpdate)
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
     expect(memory.rows(clientBriefs)).toEqual([before]);
     expect(memory.rows(recruitmentAuditLogs)).toEqual([]);
 
@@ -3519,9 +3586,7 @@ describe("missions saisies et modifiées par l’administration, avec leur trace
     await expect(
       admin().admin.clientBriefs.update({
         id: anonymised.id as number,
-        ...seededFields,
-        contactName: "Anonymisé",
-        email: "",
+        expected: { ...seededFields, contactName: "Anonymisé", email: "" },
         requiredLanguages: "Anglais",
       })
     ).resolves.toEqual({ success: true, changed: true });
@@ -3534,6 +3599,118 @@ describe("missions saisies et modifiées par l’administration, avec leur trace
         briefId: anonymised.id,
         changedFields: ["requiredLanguages"],
       },
+    ]);
+  });
+
+  const MISSION_CHANGED =
+    "Cette mission a été modifiée entre-temps, par exemple anonymisée après une demande d’effacement : rien n’a été enregistré. Rouvrez-la pour voir son état actuel, puis refaites vos modifications.";
+
+  it("garde anonymisé le contact d’une mission effacée pendant que son formulaire était ouvert, et refuse d’y réécrire un champ effacé (D2, D5)", async () => {
+    const brief = seedBrief({
+      phone: "+33 6 00 00 00 00",
+      notes: "Appeler Mme X",
+    });
+    const id = brief.id as number;
+    // What the form read when it opened, before the erasure request.
+    const formAtOpen = {
+      ...seededFields,
+      phone: "+33 6 00 00 00 00",
+      notes: "Appeler Mme X",
+    };
+    // The erasure request answered meanwhile (D5): the contact anonymised.
+    Object.assign(brief, {
+      contact_name: "Anonymisé",
+      email: "",
+      phone: null,
+      notes: null,
+    });
+    const anonymised = { ...brief };
+
+    // Every field as the form read it, and one changed: refused, with the
+    // reason the form translates, and nothing written.
+    await expect(
+      refusalData(
+        admin().admin.clientBriefs.update({
+          id,
+          expected: formAtOpen,
+          ...formAtOpen,
+          requiredLanguages: "Anglais",
+        })
+      )
+    ).resolves.toEqual({
+      code: "CONFLICT",
+      message: MISSION_CHANGED,
+      reason: "mission_changed",
+    });
+    // A contact field typed again in that form: refused too.
+    await expect(
+      refusalData(
+        admin().admin.clientBriefs.update({
+          id,
+          expected: formAtOpen,
+          phone: "+33 6 00 00 00 01",
+        })
+      )
+    ).resolves.toMatchObject({ code: "CONFLICT", reason: "mission_changed" });
+    expect(memory.rows(clientBriefs)).toEqual([anonymised]);
+    expect(memory.rows(recruitmentAuditLogs)).toEqual([]);
+
+    // Only the field the admin changed, as the form sends it: written, the
+    // contact left anonymised.
+    await expect(
+      admin().admin.clientBriefs.update({
+        id,
+        expected: formAtOpen,
+        requiredLanguages: "Anglais",
+      })
+    ).resolves.toEqual({ success: true, changed: true });
+    expect(memory.rows(clientBriefs)).toEqual([
+      { ...anonymised, required_languages: "Anglais" },
+    ]);
+    expect(auditMetadata()).toEqual([
+      {
+        event: "mission_updated",
+        briefId: id,
+        changedFields: ["requiredLanguages"],
+      },
+    ]);
+  });
+
+  it("garde le champ qu’un autre administrateur a modifié entre-temps, et refuse de l’écraser depuis un formulaire ouvert avant (D2)", async () => {
+    const id = seedBrief().id as number;
+    const update = (fields: Partial<MissionUpdate>) =>
+      admin().admin.clientBriefs.update({
+        id,
+        expected: seededFields,
+        ...fields,
+      });
+
+    // Two forms opened on the same mission: the first saves a timeline.
+    await update({ timeline: "Mars 2027" });
+    // The second saves another field: the timeline stays.
+    await expect(update({ requiredLanguages: "Anglais" })).resolves.toEqual({
+      success: true,
+      changed: true,
+    });
+    expect(memory.rows(clientBriefs)[0]).toMatchObject({
+      timeline: "Mars 2027",
+      required_languages: "Anglais",
+    });
+    // The same field from the second form: refused, the first value kept.
+    await expect(
+      refusalData(update({ timeline: "Avril 2027" }))
+    ).resolves.toMatchObject({ code: "CONFLICT", reason: "mission_changed" });
+    // The value already saved: nothing to write.
+    await expect(update({ timeline: "Mars 2027" })).resolves.toEqual({
+      success: true,
+      changed: false,
+    });
+    expect(memory.rows(clientBriefs)[0]).toMatchObject({
+      timeline: "Mars 2027",
+    });
+    expect(auditMetadata().map(line => line.changedFields)).toEqual([
+      ["timeline"],
+      ["requiredLanguages"],
     ]);
   });
 
@@ -3558,7 +3735,7 @@ describe("missions saisies et modifiées par l’administration, avec leur trace
     await expect(
       admin().admin.clientBriefs.update({
         id: brief.id as number,
-        ...seededFields,
+        expected: seededFields,
         requiredLanguages: "Anglais",
       })
     ).rejects.toMatchObject(refusedAsUnchanged);
@@ -3613,8 +3790,7 @@ describe("missions saisies et modifiées par l’administration, avec leur trace
 
     await admin().admin.clientBriefs.update({
       id,
-      ...seededFields,
-      requiredCertifications: "Licence DHA",
+      expected: { ...seededFields, requiredCertifications: "Licence DHA" },
       requiredLanguages: "Anglais",
       minimumYearsExperience: 5,
       availabilityNeeded: "Immédiate",

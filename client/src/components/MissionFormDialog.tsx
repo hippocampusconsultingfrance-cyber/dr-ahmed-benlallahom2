@@ -60,8 +60,14 @@ export type MissionFormCopy = {
   unchanged: string;
 };
 
-type MissionRefusal = { message: string; data?: { reason?: string } | null };
+type MissionRefusal = {
+  message: string;
+  data?: { reason?: string; code?: string } | null;
+};
 type FormState = Record<Exclude<keyof MissionFormBrief, "id">, string>;
+type MissionValues = Omit<MissionFormBrief, "id" | "minimumYearsExperience"> & {
+  minimumYearsExperience: number | null;
+};
 
 const formOf = (brief: MissionFormBrief | null): FormState => ({
   organizationName: brief?.organizationName ?? "",
@@ -84,6 +90,15 @@ const formOf = (brief: MissionFormBrief | null): FormState => ({
   notes: brief?.notes ?? "",
 });
 
+/** The form's fields as create and update take them: the experience as a number, or null. */
+const valuesOf = ({ minimumYearsExperience, ...text }: FormState) => ({
+  ...text,
+  minimumYearsExperience:
+    minimumYearsExperience.trim() === ""
+      ? null
+      : Number(minimumYearsExperience),
+});
+
 const inputClass =
   "h-10 w-full rounded-md border border-border bg-background px-3 text-sm text-foreground";
 const textareaClass =
@@ -93,8 +108,9 @@ const textareaClass =
  * « Nouvelle mission » (brief null) or « Modifier » (the selected mission,
  * prefilled) in the Missions tab (D1, D2): every field of a mission, the four
  * criteria of the matching no public form asks for included, saved by the
- * admin's create or update, which the server traces. A mission entered here
- * sends no email to its contact. The lengths are those of the server.
+ * admin's create or update, which the server traces; an edit sends only the
+ * fields changed. A mission entered here sends no email to its contact. The
+ * lengths are those of the server.
  */
 export default function MissionFormDialog({
   brief,
@@ -142,6 +158,14 @@ export default function MissionFormDialog({
         onMissionGone(variables.id);
         onClose();
       }
+      // Changed since the form opened (D5: its contact anonymised, or another
+      // admin's edit): nothing was saved; read again, the form reopens with
+      // the mission as it is now.
+      if (error.data?.reason === "mission_changed") {
+        void utils.admin.clientBriefs.list.invalidate();
+        void utils.admin.clientBriefs.candidates.invalidate();
+        onClose();
+      }
     },
   });
   const pending = create.isPending || update.isPending;
@@ -156,16 +180,20 @@ export default function MissionFormDialog({
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (pending) return;
-    const { minimumYearsExperience, ...text } = form;
-    const fields = {
-      ...text,
-      minimumYearsExperience:
-        minimumYearsExperience.trim() === ""
-          ? null
-          : Number(minimumYearsExperience),
-    };
-    if (brief) update.mutate({ id: brief.id, ...fields });
-    else create.mutate(fields);
+    const fields: MissionValues = valuesOf(form);
+    if (!brief) {
+      create.mutate(fields);
+      return;
+    }
+    // An edit sends only the fields the admin changed, with the mission as
+    // the form read it: the server refuses a field changed since (D5), and
+    // never writes back the others, a contact erased meanwhile included.
+    const changed = Object.fromEntries(
+      (Object.keys(form) as Array<keyof FormState>)
+        .filter(name => form[name] !== initial[name])
+        .map(name => [name, fields[name]])
+    ) as Partial<MissionValues>;
+    update.mutate({ id: brief.id, ...changed, expected: valuesOf(initial) });
   };
   const field = (
     name: keyof FormState,

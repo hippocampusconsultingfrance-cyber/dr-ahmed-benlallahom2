@@ -24,6 +24,7 @@ import {
   isMissionAssociationRefusalReason,
   isMissionConsentRefusalReason,
   isMissionEditRefusalReason,
+  type MissionEditRefusalReason,
 } from "@shared/recruitmentMissionRefusalReasons";
 import { isDatabaseRefusalReason } from "@shared/databaseRefusalReasons";
 import { PARIS_TIME_ZONE } from "@shared/parisTime";
@@ -179,6 +180,10 @@ const briefCopy = {
       created: "Mission créée",
       updated: "Mission mise à jour",
       unchanged: "Aucune modification à enregistrer",
+      missionChanged:
+        "Cette mission a été modifiée entre-temps, par exemple anonymisée après une demande d’effacement : rien n’a été enregistré. Rouvrez-la pour voir son état actuel, puis refaites vos modifications.",
+      checkFields:
+        "Un champ obligatoire est vide ou une valeur n’est pas acceptée : vérifiez les champs du formulaire.",
       refusals: {
         invalid_characters:
           "Un champ contient un saut de ligne ou un caractère invisible qui n’y est pas accepté, souvent laissé par un copier-coller : retapez ce texte au clavier.",
@@ -365,6 +370,10 @@ const briefCopy = {
       created: "Mission created",
       updated: "Mission updated",
       unchanged: "No change to save",
+      missionChanged:
+        "This mission was changed in the meantime, for instance anonymised after an erasure request: nothing was saved. Open it again to see its current state, then make your changes again.",
+      checkFields:
+        "A required field is empty or a value is not accepted: check the fields of the form.",
       refusals: {
         invalid_characters:
           "A field contains a line break or an invisible character that is not accepted there, often left by a copy-paste: type this text again on the keyboard.",
@@ -552,6 +561,10 @@ const briefCopy = {
       created: "Mission erstellt",
       updated: "Mission aktualisiert",
       unchanged: "Keine Änderung zu speichern",
+      missionChanged:
+        "Diese Mission wurde inzwischen geändert, zum Beispiel nach einem Löschantrag anonymisiert: Es wurde nichts gespeichert. Öffnen Sie sie erneut, um ihren aktuellen Stand zu sehen, und nehmen Sie Ihre Änderungen dann noch einmal vor.",
+      checkFields:
+        "Ein Pflichtfeld ist leer oder ein Wert wird nicht akzeptiert: Überprüfen Sie die Felder des Formulars.",
       refusals: {
         invalid_characters:
           "Ein Feld enthält einen Zeilenumbruch oder ein unsichtbares Zeichen, das dort nicht zulässig ist, oft durch Kopieren und Einfügen: Geben Sie diesen Text erneut über die Tastatur ein.",
@@ -729,6 +742,9 @@ const briefCopy = {
       created: "任务已创建",
       updated: "任务已更新",
       unchanged: "没有需要保存的修改",
+      missionChanged:
+        "该任务已在此期间被修改，例如在删除请求后被匿名化：未保存任何内容。请重新打开以查看其当前状态，然后重新进行修改。",
+      checkFields: "某个必填字段为空或某个值不被接受：请检查表单字段。",
       refusals: {
         invalid_characters:
           "某个字段包含不被接受的换行符或不可见字符，通常由复制粘贴留下：请用键盘重新输入该文本。",
@@ -901,18 +917,26 @@ export default function EmployerBriefsTab({
     description: copy.description,
     notes: copy.employerNotes,
   };
-  // A mission the form saves refused: gone meanwhile (D2), or a field refused
-  // for its characters, its address or its length (INTL-05), in the admin's
-  // language; otherwise as the other writes.
+  // A mission the form saves refused: gone or changed meanwhile (D2, D5), a
+  // field refused for its characters, its address or its length (INTL-05),
+  // or refused without a reason of its own (a required field typed as spaces
+  // only, which the browser lets through: never the validation's JSON), in
+  // the admin's language; otherwise as the other writes.
   const missionFormRefusal = (refusal: {
     message: string;
-    data?: { reason?: string } | null;
+    data?: { reason?: string; code?: string } | null;
   }) => {
     const reason = refusal.data?.reason;
     const fieldRefusals = copy.missionForm.refusals;
-    if (isMissionEditRefusalReason(reason)) return copy.missionGone;
+    const editRefusals: Record<MissionEditRefusalReason, string> = {
+      mission_not_found: copy.missionGone,
+      mission_changed: copy.missionForm.missionChanged,
+    };
+    if (isMissionEditRefusalReason(reason)) return editRefusals[reason];
     if (reason && Object.hasOwn(fieldRefusals, reason))
       return fieldRefusals[reason as keyof typeof fieldRefusals];
+    if (!reason && refusal.data?.code === "BAD_REQUEST")
+      return copy.missionForm.checkFields;
     return refusalMessage(refusal);
   };
   const utils = trpc.useUtils();

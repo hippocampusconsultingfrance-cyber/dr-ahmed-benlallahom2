@@ -26,8 +26,15 @@ export const MISSION_ASSOCIATION_REFUSAL_REASONS = [
 export type MissionAssociationRefusalReason =
   (typeof MISSION_ASSOCIATION_REFUSAL_REASONS)[number];
 
-/** A mission the admin edits that no longer exists (D2). */
-export const MISSION_EDIT_REFUSAL_REASONS = ["mission_not_found"] as const;
+/**
+ * A mission the admin edits that no longer exists, or one of whose fields to
+ * write changed since the form read it (D2): a contact anonymised after an
+ * erasure request (D5), another admin's edit.
+ */
+export const MISSION_EDIT_REFUSAL_REASONS = [
+  "mission_not_found",
+  "mission_changed",
+] as const;
 
 export type MissionEditRefusalReason =
   (typeof MISSION_EDIT_REFUSAL_REASONS)[number];

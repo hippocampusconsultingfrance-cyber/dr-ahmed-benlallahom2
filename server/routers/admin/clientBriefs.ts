@@ -59,12 +59,13 @@ const optionalText = (max: number) =>
     .transform(emptyAsNull);
 
 /**
- * A mission's fields as the admin enters or edits them (D1, D2), every one
- * sent: cleaned and refused like the public employer form's (INTL-05), the
- * address by the rule of the public forms, within the lengths of their
- * columns. The four criteria of the matching no public form asks for
- * (languages, experience, availability, job description) are written here
- * only. Experience within the bounds of the candidate's (0 to 70 years).
+ * A mission's fields as the admin enters or edits them (D1, D2): cleaned and
+ * refused like the public employer form's (INTL-05), the address by the rule
+ * of the public forms, within the lengths of their columns. The four criteria
+ * of the matching no public form asks for (languages, experience,
+ * availability, job description) are written here only. Experience within the
+ * bounds of the candidate's (0 to 70 years); 0, which the matching reads as
+ * no requirement, is stored as NULL, as an empty field.
  */
 const missionFields = {
   organizationName: requiredLine(180),
@@ -77,7 +78,13 @@ const missionFields = {
   requiredCertifications: optionalText(1000),
   // Free text, comma-separated, as the matching reads it.
   requiredLanguages: optionalLine(1000),
-  minimumYearsExperience: z.number().int().min(0).max(70).nullable(),
+  minimumYearsExperience: z
+    .number()
+    .int()
+    .min(0)
+    .max(70)
+    .nullable()
+    .transform(years => years || null),
   availabilityNeeded: optionalLine(100),
   jobDescription: optionalText(10_000),
   timeline: optionalLine(100),
@@ -87,6 +94,19 @@ const missionFieldsSchema = z.object(missionFields);
 const MISSION_FIELDS = Object.keys(missionFields) as Array<
   keyof typeof missionFields
 >;
+
+/**
+ * A mission's fields as the edit form read them when it opened, as the list
+ * gave them (an empty field read as ""): compared, never written, so neither
+ * cleaned nor refused, within the length of the longest column written here.
+ */
+const missionFieldRead = z.string().max(10_000).nullable();
+const missionFieldsRead = z.object({
+  ...(Object.fromEntries(
+    MISSION_FIELDS.map(field => [field, missionFieldRead])
+  ) as Record<keyof typeof missionFields, typeof missionFieldRead>),
+  minimumYearsExperience: z.number().int().nullable(),
+});
 
 /** A value as the comparison of an edit reads it: empty and NULL alike (the public form stores its empty fields as ""). */
 const comparedMissionValue = (value: string | number | null) =>
@@ -129,16 +149,22 @@ export const adminClientBriefsRouter = router({
       return { id: created?.id ?? null, briefId };
     }),
   // A mission's fields edited by the admin (D1, D2), the only writer of its
-  // four matching criteria once created: only the fields changed are
-  // written, with an audit line that names them, never their values (the
-  // contact's name, address and phone, the free text: personal data, in a
-  // table no retention purge reaches). Its reference, status and dates are
-  // never touched. Nothing changed, nothing is written.
+  // four matching criteria once created. The form sends only the fields the
+  // admin changed, with `expected`, the mission as it read it when it opened;
+  // of those, only the ones that differ from the row are written, with an
+  // audit line that names them, never their values (the contact's name,
+  // address and phone, the free text: personal data, in a table no retention
+  // purge reaches). A field to write that changed since the form read it, a
+  // contact anonymised after an erasure request (D5) or another admin's
+  // edit, refuses the whole edit with the reason mission_changed: a form
+  // opened before never writes back an erased contact nor reverts another
+  // edit. Its reference, status and dates are never touched. Nothing
+  // changed, nothing is written.
   update: adminProcedure
     .input(
       z.object({
         id: z.number().int().positive(),
-        ...missionFields,
+        ...missionFieldsSchema.partial().shape,
         // Left empty only when it already is, a contact anonymised after an
         // erasure request (D5): an address is never emptied here.
         email: emailText(
@@ -148,7 +174,8 @@ export const adminClientBriefsRouter = router({
               email => email === "" || isEmailAddress(email),
               TEXT_INPUT_INVALID_EMAIL
             )
-        ),
+        ).optional(),
+        expected: missionFieldsRead,
       })
     )
     .mutation(async ({ input, ctx }) => {
@@ -165,21 +192,34 @@ export const adminClientBriefsRouter = router({
           "mission_not_found",
           "Cette mission n’existe plus : elle a été supprimée entre-temps."
         );
-      if (!input.email && brief.email)
+      if (input.email === "" && brief.email)
         throw new TRPCError({
           code: "BAD_REQUEST",
           message: TEXT_INPUT_REFUSAL_MESSAGES[TEXT_INPUT_INVALID_EMAIL],
           cause: new PublicErrorReason(TEXT_INPUT_INVALID_EMAIL),
         });
-      const changes: Partial<InsertClientBrief> = Object.fromEntries(
-        MISSION_FIELDS.filter(
+      const changedFields = MISSION_FIELDS.filter(
+        field =>
+          input[field] !== undefined &&
+          comparedMissionValue(brief[field]) !==
+            comparedMissionValue(input[field])
+      );
+      if (
+        changedFields.some(
           field =>
             comparedMissionValue(brief[field]) !==
-            comparedMissionValue(input[field])
-        ).map(field => [field, input[field]])
-      );
-      const changedFields = Object.keys(changes);
+            comparedMissionValue(input.expected[field])
+        )
+      )
+        throw missionRefusal(
+          "CONFLICT",
+          "mission_changed",
+          "Cette mission a été modifiée entre-temps, par exemple anonymisée après une demande d’effacement : rien n’a été enregistré. Rouvrez-la pour voir son état actuel, puis refaites vos modifications."
+        );
       if (!changedFields.length) return { success: true, changed: false };
+      const changes: Partial<InsertClientBrief> = Object.fromEntries(
+        changedFields.map(field => [field, input[field]])
+      );
       await recordWithRecruitmentAudit(
         db,
         db
