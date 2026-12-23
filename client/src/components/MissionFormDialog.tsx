@@ -299,10 +299,15 @@ export default function MissionFormDialog({
               maxLength: 120,
               required: true,
             })}
-            {/* Left empty only for a contact already anonymised (D5): the server keeps it so. */}
+            {/* Left empty only for a contact already anonymised (D5) and left as it is: a name, a phone or a note given back to it needs an address, as the server asks. */}
             {field("email", copy.email, {
               maxLength: 320,
-              required: !brief || initial.email !== "",
+              required:
+                !brief ||
+                initial.email !== "" ||
+                (["contactName", "phone", "notes"] as const).some(
+                  key => form[key].trim() !== initial[key].trim()
+                ),
               type: "email",
             })}
             {field("phone", copy.phone, { maxLength: 50, type: "tel" })}

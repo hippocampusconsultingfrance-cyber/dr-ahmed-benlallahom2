@@ -237,6 +237,20 @@ export const adminClientBriefsRouter = router({
           "mission_changed",
           "Cette mission a été modifiée entre-temps, par exemple anonymisée après une demande d’effacement : rien n’a été enregistré. Rouvrez-la pour voir son état actuel, puis refaites vos modifications."
         );
+      // A contact anonymised (D5) gets a name, a phone or a note back only
+      // with an address: without one, no GDPR search could find them again.
+      if (
+        changedFields.some(
+          field =>
+            field === "contactName" || field === "phone" || field === "notes"
+        ) &&
+        !(input.email ?? brief.email)
+      )
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: TEXT_INPUT_REFUSAL_MESSAGES[TEXT_INPUT_INVALID_EMAIL],
+          cause: new PublicErrorReason(TEXT_INPUT_INVALID_EMAIL),
+        });
       if (!changedFields.length) return { success: true, changed: false };
       const changes: Partial<InsertClientBrief> = Object.fromEntries(
         changedFields.map(field => [field, input[field]])

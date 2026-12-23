@@ -1322,6 +1322,36 @@ describe("missions saisies et modifiées depuis l’onglet Missions (D1, D2)", (
     }
   );
 
+  it("rend l’adresse obligatoire quand un nom, un téléphone ou une note est saisi sur un contact anonymisé (D2, D5)", async () => {
+    server.briefs = [
+      { ...brief(7, "Hôpital du Golfe"), contactName: "Anonymisé", email: "" },
+    ];
+    mount();
+    await openMission("Hôpital du Golfe");
+    await screen.findByText("Amal Haddad");
+    fireEvent.click(screen.getByRole("button", { name: "Modifier" }));
+    const dialog = await screen.findByRole("dialog", {
+      name: "Modifier la mission",
+    });
+    const email = fieldOf(dialog)("Email");
+    const emailLabel = () =>
+      dialog.querySelector(`label[for="${email.id}"]`)!.textContent;
+
+    // The anonymised contact left as it is: its empty address is accepted.
+    expect(email.required).toBe(false);
+    expect(emailLabel()).toBe("Email");
+    for (const [label, value] of [
+      ["Téléphone", "+33 6 00 00 00 01"],
+      ["Contact", "Rania Haddad"],
+    ] as const) {
+      type(fieldOf(dialog)(label), value);
+      expect(email.required).toBe(true);
+      expect(emailLabel()).toBe("Email *");
+      type(fieldOf(dialog)(label), label === "Contact" ? "Anonymisé" : "");
+      expect(email.required).toBe(false);
+    }
+  });
+
   it("affiche « — » et aucun lien mailto: quand l’adresse du contact est vide (contact anonymisé)", async () => {
     server.briefs = [
       brief(1, "Clinique du Nord"),
