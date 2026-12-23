@@ -1,6 +1,7 @@
 import { useId, useState, type ChangeEvent, type FormEvent } from "react";
 import { Loader2 } from "lucide-react";
 import { toast } from "sonner";
+import { cleanTextInput } from "@shared/textInputCleaning";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -306,7 +307,8 @@ export default function MissionFormDialog({
                 !brief ||
                 initial.email !== "" ||
                 (["contactName", "phone", "notes"] as const).some(
-                  key => form[key].trim() !== initial[key].trim()
+                  key =>
+                    cleanTextInput(form[key]) !== cleanTextInput(initial[key])
                 ),
               type: "email",
             })}

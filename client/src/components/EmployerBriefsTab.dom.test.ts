@@ -1350,6 +1350,9 @@ describe("missions saisies et modifiées depuis l’onglet Missions (D1, D2)", (
       type(fieldOf(dialog)(label), label === "Contact" ? "Anonymisé" : "");
       expect(email.required).toBe(false);
     }
+    // Only an invisible character, which the server cleans away: no change.
+    type(fieldOf(dialog)("Téléphone"), "\u200B");
+    expect(email.required).toBe(false);
   });
 
   it("affiche « — » et aucun lien mailto: quand l’adresse du contact est vide (contact anonymisé)", async () => {
