@@ -6,6 +6,8 @@ import {
   ClipboardList,
   Download,
   Loader2,
+  Pencil,
+  Plus,
   UsersRound,
 } from "lucide-react";
 import { toast } from "sonner";
@@ -21,10 +23,15 @@ import {
 import {
   isMissionAssociationRefusalReason,
   isMissionConsentRefusalReason,
+  isMissionEditRefusalReason,
 } from "@shared/recruitmentMissionRefusalReasons";
 import { isDatabaseRefusalReason } from "@shared/databaseRefusalReasons";
 import { PARIS_TIME_ZONE } from "@shared/parisTime";
 import Candidate360Dialog from "./Candidate360Dialog";
+import MissionFormDialog, {
+  type MissionFormBrief,
+  type MissionFormCopy,
+} from "./MissionFormDialog";
 import { getPositiveMatchBreakdown } from "./matchBreakdown";
 import PublicContentSkeleton from "./PublicContentSkeleton";
 import { AdminErrorState } from "./AdminStatePanel";
@@ -151,6 +158,35 @@ const briefCopy = {
     },
     missionGone:
       "Cette mission n’existe plus : elle a été supprimée entre-temps.",
+    missionForm: {
+      newMission: "Nouvelle mission",
+      edit: "Modifier",
+      createTitle: "Nouvelle mission",
+      editTitle: "Modifier la mission",
+      createHelp:
+        "Mission saisie par l’administration, par exemple pour un partenaire : aucun email n’est envoyé au contact. Sa création est journalisée.",
+      editHelp:
+        "Seuls les noms des champs modifiés sont journalisés, jamais leurs valeurs.",
+      organization: "Établissement",
+      specialty: "Spécialité recherchée",
+      country: "Pays de la mission",
+      timeline: "Calendrier souhaité",
+      languagesHelp: "Séparées par des virgules, par exemple : Anglais, Arabe",
+      consentWarning:
+        "Des candidats ont donné leur accord pour cette mission telle qu’elle était décrite : si le pays ou la spécialité change, vérifiez que leur accord vaut toujours avant d’exporter la shortlist.",
+      cancel: "Annuler",
+      save: "Enregistrer",
+      created: "Mission créée",
+      updated: "Mission mise à jour",
+      unchanged: "Aucune modification à enregistrer",
+      refusals: {
+        invalid_characters:
+          "Un champ contient un saut de ligne ou un caractère invisible qui n’y est pas accepté, souvent laissé par un copier-coller : retapez ce texte au clavier.",
+        invalid_email:
+          "L’adresse email du contact n’est pas valide : vérifiez-la.",
+        too_long: "Un champ est trop long : raccourcissez-le.",
+      },
+    },
     associationRefusals: {
       association_brief_not_found: "Cette mission n’existe plus.",
       association_application_not_found:
@@ -308,6 +344,34 @@ const briefCopy = {
     },
     missionGone:
       "This mission no longer exists: it was deleted in the meantime.",
+    missionForm: {
+      newMission: "New mission",
+      edit: "Edit",
+      createTitle: "New mission",
+      editTitle: "Edit mission",
+      createHelp:
+        "Mission entered by the administration, for instance for a partner: no email is sent to the contact. Its creation is logged.",
+      editHelp:
+        "Only the names of the fields changed are logged, never their values.",
+      organization: "Institution",
+      specialty: "Specialty needed",
+      country: "Mission country",
+      timeline: "Desired timeline",
+      languagesHelp: "Separated by commas, for example: English, Arabic",
+      consentWarning:
+        "Candidates agreed to be presented for this mission as it was described: if the country or the specialty changes, check that their agreement still holds before exporting the shortlist.",
+      cancel: "Cancel",
+      save: "Save",
+      created: "Mission created",
+      updated: "Mission updated",
+      unchanged: "No change to save",
+      refusals: {
+        invalid_characters:
+          "A field contains a line break or an invisible character that is not accepted there, often left by a copy-paste: type this text again on the keyboard.",
+        invalid_email: "The contact’s email address is not valid: check it.",
+        too_long: "A field is too long: shorten it.",
+      },
+    },
     associationRefusals: {
       association_brief_not_found: "This mission no longer exists.",
       association_application_not_found:
@@ -467,6 +531,35 @@ const briefCopy = {
     },
     missionGone:
       "Diese Mission existiert nicht mehr: Sie wurde inzwischen gelöscht.",
+    missionForm: {
+      newMission: "Neue Mission",
+      edit: "Bearbeiten",
+      createTitle: "Neue Mission",
+      editTitle: "Mission bearbeiten",
+      createHelp:
+        "Von der Verwaltung erfasste Mission, zum Beispiel für einen Partner: Es wird keine E-Mail an den Kontakt gesendet. Ihre Erstellung wird protokolliert.",
+      editHelp:
+        "Protokolliert werden nur die Namen der geänderten Felder, nie ihre Werte.",
+      organization: "Einrichtung",
+      specialty: "Gesuchtes Fachgebiet",
+      country: "Land der Mission",
+      timeline: "Gewünschter Zeitplan",
+      languagesHelp: "Durch Kommas getrennt, zum Beispiel: Englisch, Arabisch",
+      consentWarning:
+        "Kandidaten haben der Vorstellung für diese Mission in ihrer bisherigen Beschreibung zugestimmt: Wenn sich das Land oder das Fachgebiet ändert, prüfen Sie vor dem Export der Shortlist, ob ihre Zustimmung weiterhin gilt.",
+      cancel: "Abbrechen",
+      save: "Speichern",
+      created: "Mission erstellt",
+      updated: "Mission aktualisiert",
+      unchanged: "Keine Änderung zu speichern",
+      refusals: {
+        invalid_characters:
+          "Ein Feld enthält einen Zeilenumbruch oder ein unsichtbares Zeichen, das dort nicht zulässig ist, oft durch Kopieren und Einfügen: Geben Sie diesen Text erneut über die Tastatur ein.",
+        invalid_email:
+          "Die E-Mail-Adresse des Kontakts ist ungültig: Bitte prüfen Sie sie.",
+        too_long: "Ein Feld ist zu lang: Bitte kürzen Sie es.",
+      },
+    },
     associationRefusals: {
       association_brief_not_found: "Diese Mission existiert nicht mehr.",
       association_application_not_found:
@@ -616,6 +709,33 @@ const briefCopy = {
         "该候选人未与此任务关联：请先将其加入候选名单。",
     },
     missionGone: "该任务已不存在：已在此期间被删除。",
+    missionForm: {
+      newMission: "新建任务",
+      edit: "编辑",
+      createTitle: "新建任务",
+      editTitle: "编辑任务",
+      createHelp:
+        "由管理员录入的任务，例如来自合作伙伴：不会向联系人发送任何邮件。其创建会记入日志。",
+      editHelp: "日志仅记录被修改字段的名称，从不记录其值。",
+      organization: "机构",
+      specialty: "所需专业",
+      country: "任务所在国家",
+      timeline: "期望时间表",
+      languagesHelp: "用逗号分隔，例如：英语, 阿拉伯语",
+      consentWarning:
+        "已有候选人按此前的描述同意被推荐至此任务：如国家或专业发生变化，请在导出候选名单前确认其同意仍然有效。",
+      cancel: "取消",
+      save: "保存",
+      created: "任务已创建",
+      updated: "任务已更新",
+      unchanged: "没有需要保存的修改",
+      refusals: {
+        invalid_characters:
+          "某个字段包含不被接受的换行符或不可见字符，通常由复制粘贴留下：请用键盘重新输入该文本。",
+        invalid_email: "联系人的邮箱地址无效：请检查。",
+        too_long: "某个字段过长：请缩短。",
+      },
+    },
     associationRefusals: {
       association_brief_not_found: "该任务已不存在。",
       association_application_not_found: "该申请已不存在：可能已被删除。",
@@ -766,8 +886,41 @@ export default function EmployerBriefsTab({
       ? copy.databaseRefusals[reason]
       : refusal.message;
   };
+  // The mission form's words (D2): its own, and the labels of the brief's
+  // details for the fields they share.
+  const missionFormCopy: MissionFormCopy = {
+    ...copy.missionForm,
+    contactName: copy.contact,
+    email: copy.email,
+    phone: copy.phone,
+    environment: copy.environment,
+    certifications: copy.requirements,
+    languages: copy.languagesRequired,
+    minimumExperience: `${copy.minimumExperience} (${copy.years})`,
+    availability: copy.availabilityNeeded,
+    description: copy.description,
+    notes: copy.employerNotes,
+  };
+  // A mission the form saves refused: gone meanwhile (D2), or a field refused
+  // for its characters, its address or its length (INTL-05), in the admin's
+  // language; otherwise as the other writes.
+  const missionFormRefusal = (refusal: {
+    message: string;
+    data?: { reason?: string } | null;
+  }) => {
+    const reason = refusal.data?.reason;
+    const fieldRefusals = copy.missionForm.refusals;
+    if (isMissionEditRefusalReason(reason)) return copy.missionGone;
+    if (reason && Object.hasOwn(fieldRefusals, reason))
+      return fieldRefusals[reason as keyof typeof fieldRefusals];
+    return refusalMessage(refusal);
+  };
   const utils = trpc.useUtils();
   const [selectedBriefId, setSelectedBriefId] = useState<number | null>(null);
+  // « Nouvelle mission » (brief null) or « Modifier » (the mission selected), D2.
+  const [missionForm, setMissionForm] = useState<{
+    brief: MissionFormBrief | null;
+  } | null>(null);
   const [matchPage, setMatchPage] = useState(0);
   const [minimumMatch, setMinimumMatch] = useState(0);
   const [shortlistFilter, setShortlistFilter] = useState<
@@ -929,6 +1082,13 @@ export default function EmployerBriefsTab({
           timeStyle: "short",
         })
       : null;
+  // A mission edited that no longer exists (D2): as when its candidates
+  // answer NOT_FOUND, the screen leaves it, says why, and reads the list again.
+  const missionGoneWhileEdited = (id: number) => {
+    setSelectedBriefId(current => (current === id ? null : current));
+    if (selectedBriefId === id) setMissionGoneNotice(true);
+    void utils.admin.clientBriefs.list.invalidate();
+  };
   const closeBrief = (id: number) => {
     if (window.confirm(copy.closeConfirm))
       updateStatus.mutate({ id, status: "closed" });
@@ -960,10 +1120,16 @@ export default function EmployerBriefsTab({
               {briefs?.length ?? 0} {copy.missionNeeds}
             </p>
           </div>
-          <BriefcaseBusiness
-            className="h-5 w-5 text-primary"
-            aria-hidden="true"
-          />
+          <div className="flex shrink-0 items-center gap-3">
+            <Button size="sm" onClick={() => setMissionForm({ brief: null })}>
+              <Plus className="mr-1 h-3.5 w-3.5" aria-hidden="true" />
+              {copy.missionForm.newMission}
+            </Button>
+            <BriefcaseBusiness
+              className="h-5 w-5 text-primary"
+              aria-hidden="true"
+            />
+          </div>
         </div>
         {briefs?.map(brief => (
           <article
@@ -1101,9 +1267,20 @@ export default function EmployerBriefsTab({
             className="mb-5 rounded-lg border border-border bg-background p-4"
             aria-label={`${copy.details} ${selectedBrief.briefId}`}
           >
-            <h3 className="mb-3 text-sm font-semibold text-foreground">
-              {copy.details} · {selectedBrief.organizationName}
-            </h3>
+            <div className="mb-3 flex items-start justify-between gap-3">
+              <h3 className="text-sm font-semibold text-foreground">
+                {copy.details} · {selectedBrief.organizationName}
+              </h3>
+              <Button
+                size="sm"
+                variant="outline"
+                className="shrink-0"
+                onClick={() => setMissionForm({ brief: selectedBrief })}
+              >
+                <Pencil className="mr-1 h-3.5 w-3.5" aria-hidden="true" />
+                {copy.missionForm.edit}
+              </Button>
+            </div>
             <dl className="grid gap-x-4 gap-y-2 text-sm sm:grid-cols-2">
               <div>
                 <dt className="text-xs text-muted-foreground">
@@ -1114,12 +1291,17 @@ export default function EmployerBriefsTab({
               <div>
                 <dt className="text-xs text-muted-foreground">{copy.email}</dt>
                 <dd>
-                  <a
-                    className="break-all text-primary underline underline-offset-2"
-                    href={`mailto:${selectedBrief.email}`}
-                  >
-                    {selectedBrief.email}
-                  </a>
+                  {/* A contact anonymised after an erasure request has no address (D5): no empty mailto: link. */}
+                  {selectedBrief.email ? (
+                    <a
+                      className="break-all text-primary underline underline-offset-2"
+                      href={`mailto:${selectedBrief.email}`}
+                    >
+                      {selectedBrief.email}
+                    </a>
+                  ) : (
+                    <span className="text-muted-foreground">—</span>
+                  )}
                 </dd>
               </div>
               <div>
@@ -1598,6 +1780,25 @@ export default function EmployerBriefsTab({
         }}
         certificationLanguage={language}
       />
+      {missionForm && (
+        <MissionFormDialog
+          brief={missionForm.brief}
+          consentedCount={
+            missionForm.brief && missionForm.brief.id === activeBrief?.id
+              ? consentedCount
+              : 0
+          }
+          copy={missionFormCopy}
+          refusalMessage={missionFormRefusal}
+          onClose={() => setMissionForm(null)}
+          onCreated={id => {
+            setSelectedBriefId(id);
+            setMatchPage(0);
+            setMissionGoneNotice(false);
+          }}
+          onMissionGone={missionGoneWhileEdited}
+        />
+      )}
     </div>
   );
 }

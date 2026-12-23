@@ -32,11 +32,20 @@ type Brief = {
   id: number;
   briefId: string;
   organizationName: string;
+  contactName: string;
+  email: string;
+  phone: string | null;
   specialtyNeeded: string;
   country: string;
   targetEnvironment: string;
+  requiredCertifications: string | null;
+  requiredLanguages: string | null;
+  minimumYearsExperience: number | null;
+  availabilityNeeded: string | null;
+  jobDescription: string | null;
   status: string;
-  timeline: null;
+  timeline: string | null;
+  notes: string | null;
   createdAt: string;
 };
 const server = vi.hoisted(() => ({
@@ -54,6 +63,9 @@ const server = vi.hoisted(() => ({
   >(),
   associate: vi.fn(),
   updateStatus: vi.fn(),
+  create: vi.fn(),
+  update: vi.fn(),
+  consentedCount: 0,
   candidateReads: [] as number[],
   toasts: [] as Array<[string, string]>,
 }));
@@ -115,8 +127,8 @@ vi.mock("@/lib/trpc", async () => {
     return {
       brief,
       candidates,
-      shortlistedCount: 0,
-      consentedCount: 0,
+      shortlistedCount: server.consentedCount,
+      consentedCount: server.consentedCount,
       ranking: { eligible: candidates.length, ranked: candidates.length },
       pagination: {
         page: 0,
@@ -192,6 +204,20 @@ vi.mock("@/lib/trpc", async () => {
               }),
           },
           setCandidateConsent: { useMutation: idle },
+          create: {
+            useMutation: (options: object) =>
+              useMutation({
+                mutationFn: (input: object) => server.create(input),
+                ...options,
+              }),
+          },
+          update: {
+            useMutation: (options: object) =>
+              useMutation({
+                mutationFn: (input: object) => server.update(input),
+                ...options,
+              }),
+          },
         },
         recruitment: {
           exportCsv: { useMutation: idle },
@@ -208,11 +234,20 @@ const brief = (id: number, organizationName: string): Brief => ({
   id,
   briefId: `BRIEF-${id}`,
   organizationName,
+  contactName: "RH",
+  email: "rh@test.local",
+  phone: null,
   specialtyNeeded: "Anesthésie-réanimation",
   country: "Émirats arabes unis",
   targetEnvironment: "Hôpital",
+  requiredCertifications: null,
+  requiredLanguages: null,
+  minimumYearsExperience: null,
+  availabilityNeeded: null,
+  jobDescription: null,
   status: "reviewing",
   timeline: null,
+  notes: null,
   createdAt: "2026-10-01T10:00:00.000Z",
 });
 const EMPTY_STATE = "Shortlist assistée";
@@ -260,6 +295,9 @@ beforeEach(() => {
   ]);
   server.associate = vi.fn(async () => ({ success: true }));
   server.updateStatus = vi.fn(async () => ({ success: true }));
+  server.create = vi.fn();
+  server.update = vi.fn();
+  server.consentedCount = 0;
   server.candidateReads = [];
   server.toasts = [];
 });
@@ -693,4 +731,268 @@ describe("mission ouverte dans chaque langue de l’administration (ADM-BRIEF-01
       );
     }
   );
+});
+
+// D1, D2 — une mission saisie par l’administration (« Nouvelle mission ») ou
+// modifiée (« Modifier ») passe par le formulaire de mission : ses quatre
+// critères de correspondance compris, la liste et les candidats relus après.
+describe("missions saisies et modifiées depuis l’onglet Missions (D1, D2)", () => {
+  const CONSENT_WARNING =
+    "Des candidats ont donné leur accord pour cette mission telle qu’elle était décrite : si le pays ou la spécialité change, vérifiez que leur accord vaut toujours avant d’exporter la shortlist.";
+  const fieldOf = (dialog: HTMLElement) => (label: string) =>
+    within(dialog).getByLabelText(label) as
+      | HTMLInputElement
+      | HTMLTextAreaElement;
+  const type = (field: HTMLInputElement | HTMLTextAreaElement, value: string) =>
+    fireEvent.change(field, { target: { value } });
+
+  it("« Nouvelle mission » ouvre le formulaire ; l’enregistrer crée la mission avec les champs saisis, relit la liste et sélectionne la mission créée", async () => {
+    server.create = vi.fn(async (input: Omit<Brief, "id" | "briefId">) => {
+      server.briefs = [
+        ...server.briefs,
+        { ...brief(9, input.organizationName), ...input },
+      ];
+      server.candidates.set(9, []);
+      return { id: 9, briefId: "BRIEF-9" };
+    });
+    mount();
+    await screen.findByText("Clinique du Nord");
+
+    fireEvent.click(screen.getByRole("button", { name: "Nouvelle mission" }));
+    const dialog = await screen.findByRole("dialog", {
+      name: "Nouvelle mission",
+    });
+    const field = fieldOf(dialog);
+    type(field("Établissement"), "Clinique partenaire");
+    type(field("Contact"), "Rania Haddad");
+    type(field("Email"), "rania@test.local");
+    type(field("Environnement"), "Hôpital");
+    type(field("Spécialité recherchée"), "Anesthésie-réanimation");
+    type(field("Pays de la mission"), "Émirats arabes unis");
+    type(field("Langues requises"), "Anglais, Arabe");
+    type(field("Expérience minimale (an(s))"), "5");
+    type(field("Disponibilité souhaitée"), "Immédiate");
+    type(field("Description du poste"), "Anesthésiste au bloc.");
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: "Enregistrer" })
+    );
+
+    await waitFor(() =>
+      expect(server.create).toHaveBeenCalledWith({
+        organizationName: "Clinique partenaire",
+        contactName: "Rania Haddad",
+        email: "rania@test.local",
+        phone: "",
+        targetEnvironment: "Hôpital",
+        specialtyNeeded: "Anesthésie-réanimation",
+        country: "Émirats arabes unis",
+        requiredCertifications: "",
+        requiredLanguages: "Anglais, Arabe",
+        minimumYearsExperience: 5,
+        availabilityNeeded: "Immédiate",
+        jobDescription: "Anesthésiste au bloc.",
+        timeline: "",
+        notes: "",
+      })
+    );
+    expect(server.create).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(server.toasts).toEqual([["success", "Mission créée"]]);
+    // The list is read again with it, and it is the mission shown.
+    expect(
+      await screen.findByRole("region", { name: "Détails du brief BRIEF-9" })
+    ).toBeTruthy();
+    expect(
+      screen.getByText("Clinique partenaire").closest("article")!.className
+    ).toContain("border-primary");
+    expect(server.candidateReads).toContain(9);
+  });
+
+  it("« Modifier » ouvre le formulaire prérempli de la mission sélectionnée et enregistre ses changements sous son id, puis relit la liste et ses candidats", async () => {
+    server.briefs = [
+      brief(1, "Clinique du Nord"),
+      {
+        ...brief(7, "Hôpital du Golfe"),
+        phone: "+971 4 000 0000",
+        requiredCertifications: "Licence DHA",
+        notes: "Bloc opératoire",
+      },
+    ];
+    server.update = vi.fn(async () => ({ success: true, changed: true }));
+    mount();
+    await openMission("Hôpital du Golfe");
+    await screen.findByText("Amal Haddad");
+    const readsBefore = server.candidateReads.length;
+
+    fireEvent.click(screen.getByRole("button", { name: "Modifier" }));
+    const dialog = await screen.findByRole("dialog", {
+      name: "Modifier la mission",
+    });
+    const field = fieldOf(dialog);
+    expect(field("Établissement").value).toBe("Hôpital du Golfe");
+    expect(field("Contact").value).toBe("RH");
+    expect(field("Email").value).toBe("rh@test.local");
+    expect(field("Téléphone").value).toBe("+971 4 000 0000");
+    expect(field("Certifications / exigences").value).toBe("Licence DHA");
+    expect(field("Notes de l’employeur").value).toBe("Bloc opératoire");
+    expect(field("Expérience minimale (an(s))").value).toBe("");
+    // No candidate agreed: no warning, whatever is changed.
+    type(field("Pays de la mission"), "Qatar");
+    expect(within(dialog).queryByText(CONSENT_WARNING)).toBeNull();
+    type(field("Pays de la mission"), "Émirats arabes unis");
+    type(field("Langues requises"), "Anglais");
+    type(field("Expérience minimale (an(s))"), "5");
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: "Enregistrer" })
+    );
+
+    await waitFor(() =>
+      expect(server.update).toHaveBeenCalledWith({
+        id: 7,
+        organizationName: "Hôpital du Golfe",
+        contactName: "RH",
+        email: "rh@test.local",
+        phone: "+971 4 000 0000",
+        targetEnvironment: "Hôpital",
+        specialtyNeeded: "Anesthésie-réanimation",
+        country: "Émirats arabes unis",
+        requiredCertifications: "Licence DHA",
+        requiredLanguages: "Anglais",
+        minimumYearsExperience: 5,
+        availabilityNeeded: "",
+        jobDescription: "",
+        timeline: "",
+        notes: "Bloc opératoire",
+      })
+    );
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(server.toasts).toEqual([["success", "Mission mise à jour"]]);
+    // Its candidates are ranked again against the criteria saved.
+    await waitFor(() =>
+      expect(server.candidateReads.slice(readsBefore)).toContain(7)
+    );
+    expect(
+      screen.getByRole("region", { name: "Détails du brief BRIEF-7" })
+    ).toBeTruthy();
+  });
+
+  it("avertit l’admin, dans le formulaire, quand le pays ou la spécialité d’une mission dont des candidats ont donné leur accord change", async () => {
+    server.consentedCount = 1;
+    mount();
+    await openMission("Hôpital du Golfe");
+    await screen.findByText("Amal Haddad");
+
+    fireEvent.click(screen.getByRole("button", { name: "Modifier" }));
+    const dialog = await screen.findByRole("dialog", {
+      name: "Modifier la mission",
+    });
+    const field = fieldOf(dialog);
+    expect(within(dialog).queryByText(CONSENT_WARNING)).toBeNull();
+    type(field("Langues requises"), "Anglais");
+    expect(within(dialog).queryByText(CONSENT_WARNING)).toBeNull();
+    type(field("Pays de la mission"), "Qatar");
+    expect(within(dialog).getByText(CONSENT_WARNING)).toBeTruthy();
+    type(field("Pays de la mission"), "Émirats arabes unis");
+    expect(within(dialog).queryByText(CONSENT_WARNING)).toBeNull();
+    type(field("Spécialité recherchée"), "Cardiologie");
+    expect(within(dialog).getByText(CONSENT_WARNING)).toBeTruthy();
+  });
+
+  it("ferme le formulaire et la mission supprimée entre-temps quand la modification est refusée (mission_not_found)", async () => {
+    server.update = vi.fn(async () => {
+      server.briefs = server.briefs.filter(entry => entry.id !== 7);
+      throw refusal("NOT_FOUND", "mission_not_found");
+    });
+    mount();
+    await openMission("Hôpital du Golfe");
+    await screen.findByText("Amal Haddad");
+
+    fireEvent.click(screen.getByRole("button", { name: "Modifier" }));
+    const dialog = await screen.findByRole("dialog", {
+      name: "Modifier la mission",
+    });
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: "Enregistrer" })
+    );
+
+    await waitFor(() =>
+      expect(server.toasts).toEqual([["error", MISSION_GONE]])
+    );
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(await screen.findByText(EMPTY_STATE)).toBeTruthy();
+    await waitFor(() =>
+      expect(screen.queryByText("Hôpital du Golfe")).toBeNull()
+    );
+  });
+
+  it.each([
+    [
+      "fr",
+      "Nouvelle mission",
+      "Modifier",
+      "Modifier la mission",
+      "Voir les profils",
+    ],
+    ["en", "New mission", "Edit", "Edit mission", "View profiles"],
+    [
+      "de",
+      "Neue Mission",
+      "Bearbeiten",
+      "Mission bearbeiten",
+      "Profile anzeigen",
+    ],
+    ["zh", "新建任务", "编辑", "编辑任务", "查看候选人"],
+  ] as const)(
+    "nomme le formulaire de mission dans la langue de l’administration (%s)",
+    async (language, newMission, edit, editTitle, viewProfiles) => {
+      server.language = language;
+      mount();
+      await screen.findByText("Hôpital du Golfe");
+
+      fireEvent.click(screen.getByRole("button", { name: newMission }));
+      expect(
+        await screen.findByRole("dialog", { name: newMission })
+      ).toBeTruthy();
+      cleanup();
+
+      mount();
+      const card = (await screen.findByText("Hôpital du Golfe")).closest(
+        "article"
+      )!;
+      fireEvent.click(within(card).getByRole("button", { name: viewProfiles }));
+      await screen.findByText("Amal Haddad");
+      fireEvent.click(screen.getByRole("button", { name: edit }));
+      expect(
+        await screen.findByRole("dialog", { name: editTitle })
+      ).toBeTruthy();
+    }
+  );
+
+  it("affiche « — » et aucun lien mailto: quand l’adresse du contact est vide (contact anonymisé)", async () => {
+    server.briefs = [
+      brief(1, "Clinique du Nord"),
+      { ...brief(7, "Hôpital du Golfe"), contactName: "Anonymisé", email: "" },
+    ];
+    mount();
+    await openMission("Hôpital du Golfe");
+    await screen.findByText("Amal Haddad");
+
+    const details = screen.getByRole("region", {
+      name: "Détails du brief BRIEF-7",
+    });
+    expect(details.querySelector('a[href^="mailto:"]')).toBeNull();
+    expect(
+      within(details).getByText("Email").nextElementSibling!.textContent
+    ).toBe("—");
+
+    // With an address, the link stays.
+    await openMission("Clinique du Nord");
+    await screen.findByText("Jean Martin");
+    expect(
+      screen
+        .getByRole("region", { name: "Détails du brief BRIEF-1" })
+        .querySelector('a[href^="mailto:"]')!
+        .getAttribute("href")
+    ).toBe("mailto:rh@test.local");
+  });
 });

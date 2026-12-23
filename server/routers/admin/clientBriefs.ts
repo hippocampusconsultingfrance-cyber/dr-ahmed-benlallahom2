@@ -1,4 +1,4 @@
-import { adminProcedure, router } from "../../_core/trpc";
+import { adminProcedure, PublicErrorReason, router } from "../../_core/trpc";
 import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 import { getDb } from "../../db";
@@ -6,9 +6,24 @@ import {
   cvApplications,
   clientBriefs,
   clientBriefCandidates,
+  type InsertClientBrief,
 } from "../../../drizzle/schema";
 import { eq, and, sql, desc, inArray } from "drizzle-orm";
-import { recruitmentAuditInsert } from "../../recruitmentAudit";
+import { secureReference } from "../../_core/secureReference";
+import {
+  recordWithRecruitmentAudit,
+  recruitmentAuditInsert,
+} from "../../recruitmentAudit";
+import { isEmailAddress } from "../../../shared/publicFormFields";
+import {
+  emailText,
+  multiLineText,
+  publicEmailText,
+  singleLineText,
+  TEXT_INPUT_INVALID_EMAIL,
+  TEXT_INPUT_REFUSAL_MESSAGES,
+  TEXT_INPUT_TOO_LONG,
+} from "../../../shared/textInput";
 import { computeBriefCandidateMatch } from "../../clientBriefMatching";
 import { postgresErrorCode } from "../../languageColumns";
 import { parseAdminDate, getParisParts, pad, parisDateKey } from "../parisTime";
@@ -30,6 +45,53 @@ import {
  */
 export const MISSION_MATCHING_MAX_CANDIDATES = 2_000;
 
+/** A field of a mission the admin may leave empty: stored as NULL (D1). */
+const emptyAsNull = (text: string | null) => text || null;
+const requiredLine = (max: number) =>
+  singleLineText(z.string().min(1).max(max, TEXT_INPUT_TOO_LONG));
+const optionalLine = (max: number) =>
+  singleLineText(z.string().max(max, TEXT_INPUT_TOO_LONG))
+    .nullable()
+    .transform(emptyAsNull);
+const optionalText = (max: number) =>
+  multiLineText(z.string().max(max, TEXT_INPUT_TOO_LONG))
+    .nullable()
+    .transform(emptyAsNull);
+
+/**
+ * A mission's fields as the admin enters or edits them (D1, D2), every one
+ * sent: cleaned and refused like the public employer form's (INTL-05), the
+ * address by the rule of the public forms, within the lengths of their
+ * columns. The four criteria of the matching no public form asks for
+ * (languages, experience, availability, job description) are written here
+ * only. Experience within the bounds of the candidate's (0 to 70 years).
+ */
+const missionFields = {
+  organizationName: requiredLine(180),
+  contactName: requiredLine(120),
+  email: publicEmailText(),
+  phone: optionalLine(50),
+  targetEnvironment: requiredLine(120),
+  specialtyNeeded: requiredLine(160),
+  country: requiredLine(100),
+  requiredCertifications: optionalText(1000),
+  // Free text, comma-separated, as the matching reads it.
+  requiredLanguages: optionalLine(1000),
+  minimumYearsExperience: z.number().int().min(0).max(70).nullable(),
+  availabilityNeeded: optionalLine(100),
+  jobDescription: optionalText(10_000),
+  timeline: optionalLine(100),
+  notes: optionalText(3000),
+};
+const missionFieldsSchema = z.object(missionFields);
+const MISSION_FIELDS = Object.keys(missionFields) as Array<
+  keyof typeof missionFields
+>;
+
+/** A value as the comparison of an edit reads it: empty and NULL alike (the public form stores its empty fields as ""). */
+const comparedMissionValue = (value: string | number | null) =>
+  value === "" ? null : value;
+
 // Employer mission briefs and their human-reviewed candidate associations.
 export const adminClientBriefsRouter = router({
   list: adminProcedure.query(async () => {
@@ -37,6 +99,108 @@ export const adminClientBriefsRouter = router({
     if (!db) return [];
     return db.select().from(clientBriefs).orderBy(desc(clientBriefs.createdAt));
   }),
+  // A mission the admin enters, a partner's for instance (D2): with its audit
+  // line, both or neither (DATA-01), which names its reference and none of
+  // its values. Neither the contact's acknowledgement nor the owner's
+  // notification of the public form.
+  create: adminProcedure
+    .input(missionFieldsSchema)
+    .mutation(async ({ input, ctx }) => {
+      const db = await getDb();
+      if (!db) throw new Error("Database connection failed");
+      const briefId = secureReference("BRIEF", 12);
+      await recordWithRecruitmentAudit(
+        db,
+        db.insert(clientBriefs).values({ ...input, briefId, status: "new" }),
+        [
+          {
+            applicationId: null,
+            adminOpenId: ctx.user.openId,
+            action: "status_update",
+            metadata: { event: "mission_created", briefReference: briefId },
+          },
+        ]
+      );
+      const [created] = await db
+        .select({ id: clientBriefs.id })
+        .from(clientBriefs)
+        .where(eq(clientBriefs.briefId, briefId))
+        .limit(1);
+      return { id: created?.id ?? null, briefId };
+    }),
+  // A mission's fields edited by the admin (D1, D2), the only writer of its
+  // four matching criteria once created: only the fields changed are
+  // written, with an audit line that names them, never their values (the
+  // contact's name, address and phone, the free text: personal data, in a
+  // table no retention purge reaches). Its reference, status and dates are
+  // never touched. Nothing changed, nothing is written.
+  update: adminProcedure
+    .input(
+      z.object({
+        id: z.number().int().positive(),
+        ...missionFields,
+        // Left empty only when it already is, a contact anonymised after an
+        // erasure request (D5): an address is never emptied here.
+        email: emailText(
+          z
+            .string()
+            .refine(
+              email => email === "" || isEmailAddress(email),
+              TEXT_INPUT_INVALID_EMAIL
+            )
+        ),
+      })
+    )
+    .mutation(async ({ input, ctx }) => {
+      const db = await getDb();
+      if (!db) throw new Error("Database connection failed");
+      const [brief] = await db
+        .select()
+        .from(clientBriefs)
+        .where(eq(clientBriefs.id, input.id))
+        .limit(1);
+      if (!brief)
+        throw missionRefusal(
+          "NOT_FOUND",
+          "mission_not_found",
+          "Cette mission n’existe plus : elle a été supprimée entre-temps."
+        );
+      if (!input.email && brief.email)
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: TEXT_INPUT_REFUSAL_MESSAGES[TEXT_INPUT_INVALID_EMAIL],
+          cause: new PublicErrorReason(TEXT_INPUT_INVALID_EMAIL),
+        });
+      const changes: Partial<InsertClientBrief> = Object.fromEntries(
+        MISSION_FIELDS.filter(
+          field =>
+            comparedMissionValue(brief[field]) !==
+            comparedMissionValue(input[field])
+        ).map(field => [field, input[field]])
+      );
+      const changedFields = Object.keys(changes);
+      if (!changedFields.length) return { success: true, changed: false };
+      await recordWithRecruitmentAudit(
+        db,
+        db
+          .update(clientBriefs)
+          .set(changes)
+          .where(eq(clientBriefs.id, brief.id)),
+        [
+          {
+            applicationId: null,
+            adminOpenId: ctx.user.openId,
+            action: "status_update",
+            metadata: {
+              event: "mission_updated",
+              briefId: brief.id,
+              changedFields,
+            },
+          },
+        ]
+      );
+      return { success: true, changed: true };
+    }),
   updateStatus: adminProcedure
     .input(
       z.object({
@@ -50,12 +214,13 @@ export const adminClientBriefsRouter = router({
         ]),
       })
     )
-    .mutation(async ({ input }) => {
+    .mutation(async ({ input, ctx }) => {
       const db = await getDb();
       if (!db) throw new Error("Database connection failed");
       const [brief] = await db
         .select({
           id: clientBriefs.id,
+          status: clientBriefs.status,
           acknowledgedAt: clientBriefs.acknowledgedAt,
           shortlistSentAt: clientBriefs.shortlistSentAt,
         })
@@ -68,19 +233,37 @@ export const adminClientBriefsRouter = router({
           message: "Brief introuvable",
         });
       const now = new Date();
-      await db
-        .update(clientBriefs)
-        .set({
-          status: input.status,
-          // First qualification = acknowledgement; first shortlist sent is dated.
-          ...(input.status !== "new" && !brief.acknowledgedAt
-            ? { acknowledgedAt: now }
-            : {}),
-          ...(input.status === "shortlist_sent" && !brief.shortlistSentAt
-            ? { shortlistSentAt: now }
-            : {}),
-        })
-        .where(eq(clientBriefs.id, input.id));
+      // With its audit line, from the former status to the new one, both or
+      // neither (DATA-01, D2).
+      await recordWithRecruitmentAudit(
+        db,
+        db
+          .update(clientBriefs)
+          .set({
+            status: input.status,
+            // First qualification = acknowledgement; first shortlist sent is dated.
+            ...(input.status !== "new" && !brief.acknowledgedAt
+              ? { acknowledgedAt: now }
+              : {}),
+            ...(input.status === "shortlist_sent" && !brief.shortlistSentAt
+              ? { shortlistSentAt: now }
+              : {}),
+          })
+          .where(eq(clientBriefs.id, input.id)),
+        [
+          {
+            applicationId: null,
+            adminOpenId: ctx.user.openId,
+            action: "status_update",
+            metadata: {
+              event: "mission_status",
+              briefId: brief.id,
+              from: brief.status,
+              to: input.status,
+            },
+          },
+        ]
+      );
       return { success: true };
     }),
   candidates: adminProcedure

@@ -92,6 +92,8 @@ vi.mock("@/lib/trpc", () => ({
         updateStatus: { useMutation: () => idleMutation },
         associateCandidate: { useMutation: () => idleMutation },
         setCandidateConsent: { useMutation: () => idleMutation },
+        create: { useMutation: () => idleMutation },
+        update: { useMutation: () => idleMutation },
       },
       recruitment: {
         exportCsv: {

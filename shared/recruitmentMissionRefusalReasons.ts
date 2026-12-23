@@ -26,6 +26,12 @@ export const MISSION_ASSOCIATION_REFUSAL_REASONS = [
 export type MissionAssociationRefusalReason =
   (typeof MISSION_ASSOCIATION_REFUSAL_REASONS)[number];
 
+/** A mission the admin edits that no longer exists (D2). */
+export const MISSION_EDIT_REFUSAL_REASONS = ["mission_not_found"] as const;
+
+export type MissionEditRefusalReason =
+  (typeof MISSION_EDIT_REFUSAL_REASONS)[number];
+
 /** renewal_required: an expired certification is confirmed only with its renewal. */
 export const CERTIFICATION_RENEWAL_REFUSAL_REASONS = [
   "renewal_date_invalid",
@@ -61,5 +67,14 @@ export function isMissionAssociationRefusalReason(
   return (
     typeof value === "string" &&
     (MISSION_ASSOCIATION_REFUSAL_REASONS as readonly string[]).includes(value)
+  );
+}
+
+export function isMissionEditRefusalReason(
+  value: unknown
+): value is MissionEditRefusalReason {
+  return (
+    typeof value === "string" &&
+    (MISSION_EDIT_REFUSAL_REASONS as readonly string[]).includes(value)
   );
 }

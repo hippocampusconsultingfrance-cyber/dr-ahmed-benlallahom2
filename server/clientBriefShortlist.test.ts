@@ -45,8 +45,26 @@ vi.mock("./adminMfa", async importOriginal => ({
   ...(await importOriginal<typeof import("./adminMfa")>()),
   isAdminMfaVerified: vi.fn(async () => true),
 }));
+// Spied, still doing what they do: a mission the admin enters calls neither (D2).
+vi.mock("./_core/notification", async importOriginal => {
+  const original =
+    await importOriginal<typeof import("./_core/notification")>();
+  return { ...original, notifyOwner: vi.fn(original.notifyOwner) };
+});
+vi.mock("./publicFormAcknowledgements", async importOriginal => {
+  const original =
+    await importOriginal<typeof import("./publicFormAcknowledgements")>();
+  return {
+    ...original,
+    sendPublicFormAcknowledgement: vi.fn(
+      original.sendPublicFormAcknowledgement
+    ),
+  };
+});
 
 import { appRouter, MISSION_MATCHING_MAX_CANDIDATES } from "./routers";
+import { notifyOwner } from "./_core/notification";
+import { sendPublicFormAcknowledgement } from "./publicFormAcknowledgements";
 
 let memory: MemoryPg;
 
@@ -3140,5 +3158,522 @@ describe("missions employeurs : classement, certifications et accord du candidat
     expect(exported.csv).toContain(
       `"BLS (déclarée par le candidat) ; Licence DHA (${scan}, confirmée par l’admin) ; ACLS (extraite du CV par l’IA)"`
     );
+  });
+});
+
+describe("missions saisies et modifiées par l’administration, avec leur trace (D1, D2)", () => {
+  beforeEach(() => {
+    memory = createMemoryPg([
+      cvApplications,
+      cvCandidateCertifications,
+      cvCandidateLanguages,
+      cvCandidateExperiences,
+      clientBriefs,
+      clientBriefCandidates,
+      recruitmentAuditLogs,
+    ]);
+    state.memory = memory;
+    seeded = 0;
+    vi.mocked(notifyOwner).mockClear();
+    vi.mocked(sendPublicFormAcknowledgement).mockClear();
+  });
+
+  type MissionUpdate = Parameters<
+    ReturnType<typeof admin>["admin"]["clientBriefs"]["update"]
+  >[0];
+  // A partner's mission, as the admin types it: every field of the form.
+  const partnerMission = {
+    organizationName: "Clinique partenaire du Golfe",
+    contactName: "Rania Haddad",
+    email: "rania.haddad@test.local",
+    phone: "+971 4 000 0000",
+    targetEnvironment: "Hôpital",
+    specialtyNeeded: "Anesthésie-réanimation",
+    country: "Émirats arabes unis",
+    requiredCertifications: "Licence DHA",
+    requiredLanguages: "Anglais, Arabe",
+    minimumYearsExperience: 5,
+    availabilityNeeded: "Immédiate",
+    jobDescription: "Anesthésiste au bloc opératoire.\nGardes partagées.",
+    timeline: "Janvier 2027",
+    notes: "Saisie après l’appel du partenaire.",
+  };
+  /** The fields of a brief from seedBrief, as the form sends them back unchanged. */
+  const seededFields = {
+    organizationName: "Hôpital du Golfe",
+    contactName: "RH",
+    email: "rh@test.local",
+    phone: "",
+    targetEnvironment: "Hôpital",
+    specialtyNeeded: "Anesthésie-réanimation",
+    country: "Émirats arabes unis",
+    requiredCertifications: null,
+    requiredLanguages: null,
+    minimumYearsExperience: null,
+    availabilityNeeded: null,
+    jobDescription: null,
+    timeline: "",
+    notes: "",
+  };
+  const auditMetadata = () =>
+    memory
+      .rows(recruitmentAuditLogs)
+      .map(row => JSON.parse(String(row.metadata)));
+  /** What the browser receives of a refusal, through the router's error formatter. */
+  const refusalData = async (call: Promise<unknown>) => {
+    const refused = await call.then(
+      () => expect.fail("the call should be refused"),
+      (error: TRPCError) => error
+    );
+    const shape = formatTrpcErrorShape(
+      { message: refused.message, data: { code: refused.code } },
+      refused
+    );
+    return { message: shape.message, ...shape.data };
+  };
+
+  it("crée une mission saisie par l’administration, avec ses quatre critères de correspondance et sa ligne d’audit, qui ne porte aucune donnée personnelle (D2)", async () => {
+    const created = await admin().admin.clientBriefs.create(partnerMission);
+
+    expect(created.briefId).toMatch(/^BRIEF[A-HJ-NP-Z2-9]{12}$/);
+    expect(memory.rows(clientBriefs)).toEqual([
+      expect.objectContaining({
+        id: created.id,
+        brief_id: created.briefId,
+        brief_status: "new",
+        organization_name: "Clinique partenaire du Golfe",
+        contact_name: "Rania Haddad",
+        email: "rania.haddad@test.local",
+        phone: "+971 4 000 0000",
+        target_environment: "Hôpital",
+        specialty_needed: "Anesthésie-réanimation",
+        country: "Émirats arabes unis",
+        required_certifications: "Licence DHA",
+        required_languages: "Anglais, Arabe",
+        minimum_years_experience: 5,
+        availability_needed: "Immédiate",
+        job_description: "Anesthésiste au bloc opératoire.\nGardes partagées.",
+        timeline: "Janvier 2027",
+        notes: "Saisie après l’appel du partenaire.",
+        acknowledged_at: null,
+        shortlist_sent_at: null,
+      }),
+    ]);
+    const [line, ...others] = memory.rows(recruitmentAuditLogs);
+    expect(others).toEqual([]);
+    expect(line).toMatchObject({
+      application_id: null,
+      admin_open_id: "user_owner",
+      action: "status_update",
+    });
+    expect(JSON.parse(String(line!.metadata))).toEqual({
+      event: "mission_created",
+      briefReference: created.briefId,
+    });
+    for (const personal of [
+      "Rania",
+      "Haddad",
+      "rania.haddad",
+      "000 0000",
+      "Saisie après",
+    ])
+      expect(String(line!.metadata)).not.toContain(personal);
+    // Listed with the others, in the Missions tab.
+    expect(
+      (await admin().admin.clientBriefs.list()).map(brief => brief.briefId)
+    ).toEqual([created.briefId]);
+  });
+
+  it("enregistre NULL pour un champ facultatif laissé vide, et n’envoie ni accusé au contact ni notification au propriétaire (D2)", async () => {
+    await admin().admin.clientBriefs.create({
+      ...partnerMission,
+      phone: "",
+      requiredCertifications: "  ",
+      requiredLanguages: "",
+      minimumYearsExperience: null,
+      availabilityNeeded: "",
+      jobDescription: null,
+      timeline: "",
+      notes: "",
+    });
+
+    expect(memory.rows(clientBriefs)[0]).toMatchObject({
+      phone: null,
+      required_certifications: null,
+      required_languages: null,
+      minimum_years_experience: null,
+      availability_needed: null,
+      job_description: null,
+      timeline: null,
+      notes: null,
+    });
+    expect(notifyOwner).not.toHaveBeenCalled();
+    expect(sendPublicFormAcknowledgement).not.toHaveBeenCalled();
+  });
+
+  it("refuse une adresse invalide, un caractère de contrôle ou d’inversion, un champ trop long ou une expérience hors bornes, et n’écrit rien (D2, INTL-05)", async () => {
+    const create = (fields: Record<string, unknown>) =>
+      admin().admin.clientBriefs.create({
+        ...partnerMission,
+        ...fields,
+      } as typeof partnerMission);
+
+    await expect(
+      refusalData(create({ email: "rania@clinique" }))
+    ).resolves.toMatchObject({ code: "BAD_REQUEST", reason: "invalid_email" });
+    await expect(
+      refusalData(create({ organizationName: "Clinique\u0007du Golfe" }))
+    ).resolves.toMatchObject({
+      code: "BAD_REQUEST",
+      reason: "invalid_characters",
+    });
+    await expect(
+      refusalData(create({ contactName: "Ali \u202Egnp.exe" }))
+    ).resolves.toMatchObject({
+      code: "BAD_REQUEST",
+      reason: "invalid_characters",
+    });
+    await expect(
+      refusalData(create({ organizationName: "C".repeat(181) }))
+    ).resolves.toMatchObject({ code: "BAD_REQUEST", reason: "too_long" });
+    for (const minimumYearsExperience of [-1, 71, 2.5])
+      await expect(create({ minimumYearsExperience })).rejects.toMatchObject({
+        code: "BAD_REQUEST",
+      });
+    await expect(create({ organizationName: "" })).rejects.toMatchObject({
+      code: "BAD_REQUEST",
+    });
+
+    expect(memory.rows(clientBriefs)).toEqual([]);
+    expect(memory.rows(recruitmentAuditLogs)).toEqual([]);
+  });
+
+  it("modifie les quatre critères de correspondance d’une mission, sa trace ne nommant que les champs changés, sans toucher à sa référence, son statut ni ses dates (D1, D2)", async () => {
+    // Received by the public form: phone, timeline and notes stored empty.
+    const brief = seedBrief({
+      phone: "",
+      timeline: "",
+      notes: "",
+      brief_status: "reviewing",
+      acknowledged_at: "2026-10-03 09:00:00.000",
+      created_at: "2026-10-02 08:00:00.000",
+    });
+    const before = { ...brief };
+    const id = brief.id as number;
+
+    await expect(
+      admin().admin.clientBriefs.update({
+        id,
+        ...seededFields,
+        requiredLanguages: "Anglais",
+        minimumYearsExperience: 5,
+        availabilityNeeded: "Immédiate",
+        jobDescription: "Anesthésiste au bloc.",
+      })
+    ).resolves.toEqual({ success: true, changed: true });
+
+    expect(memory.rows(clientBriefs)).toEqual([
+      {
+        ...before,
+        required_languages: "Anglais",
+        minimum_years_experience: 5,
+        availability_needed: "Immédiate",
+        job_description: "Anesthésiste au bloc.",
+      },
+    ]);
+    expect(memory.rows(recruitmentAuditLogs)).toMatchObject([
+      {
+        application_id: null,
+        admin_open_id: "user_owner",
+        action: "status_update",
+      },
+    ]);
+    expect(auditMetadata()).toEqual([
+      {
+        event: "mission_updated",
+        briefId: id,
+        changedFields: [
+          "requiredLanguages",
+          "minimumYearsExperience",
+          "availabilityNeeded",
+          "jobDescription",
+        ],
+      },
+    ]);
+
+    // Emptied, a field is stored as NULL; a contact changed is named in the
+    // trace, never written there, nor its former value.
+    await admin().admin.clientBriefs.update({
+      id,
+      ...seededFields,
+      contactName: "Rania Haddad",
+      requiredLanguages: "Anglais",
+      minimumYearsExperience: 5,
+      availabilityNeeded: "Immédiate",
+      jobDescription: "",
+    });
+    expect(memory.rows(clientBriefs)[0]).toMatchObject({
+      contact_name: "Rania Haddad",
+      required_languages: "Anglais",
+      job_description: null,
+      brief_id: before.brief_id,
+      brief_status: "reviewing",
+    });
+    expect(auditMetadata()[1]).toEqual({
+      event: "mission_updated",
+      briefId: id,
+      changedFields: ["contactName", "jobDescription"],
+    });
+    expect(String(memory.rows(recruitmentAuditLogs)[1]!.metadata)).not.toMatch(
+      /Rania|Haddad|Anesthésiste/
+    );
+  });
+
+  it("n’écrit rien, ni la mission ni sa trace, quand rien n’a changé (D2)", async () => {
+    const brief = seedBrief({
+      phone: "",
+      required_languages: "Anglais",
+      minimum_years_experience: 5,
+    });
+    const before = { ...brief };
+    const statementsBefore = memory.statements.length;
+
+    await expect(
+      admin().admin.clientBriefs.update({
+        id: brief.id as number,
+        ...seededFields,
+        requiredLanguages: "Anglais",
+        minimumYearsExperience: 5,
+      })
+    ).resolves.toEqual({ success: true, changed: false });
+
+    expect(memory.rows(clientBriefs)).toEqual([before]);
+    expect(memory.rows(recruitmentAuditLogs)).toEqual([]);
+    expect(
+      memory.statements
+        .slice(statementsBefore)
+        .map(statement => statement.sql)
+        .filter(sql => !sql.startsWith("select"))
+    ).toEqual([]);
+  });
+
+  it("refuse de modifier une mission qui n’existe plus, avec le motif mission_not_found, et n’écrit rien (D2)", async () => {
+    await expect(
+      refusalData(
+        admin().admin.clientBriefs.update({ id: 404, ...seededFields })
+      )
+    ).resolves.toEqual({
+      code: "NOT_FOUND",
+      message:
+        "Cette mission n’existe plus : elle a été supprimée entre-temps.",
+      reason: "mission_not_found",
+    });
+    expect(memory.rows(clientBriefs)).toEqual([]);
+    expect(memory.rows(recruitmentAuditLogs)).toEqual([]);
+  });
+
+  it("refuse une modification aux caractères refusés, une expérience hors bornes ou l’adresse d’un contact effacée, et laisse vide celle d’un contact déjà anonymisé (D2)", async () => {
+    const brief = seedBrief();
+    const before = { ...brief };
+    const update = (fields: Record<string, unknown>) =>
+      admin().admin.clientBriefs.update({
+        id: brief.id as number,
+        ...seededFields,
+        ...fields,
+      } as MissionUpdate);
+
+    await expect(
+      refusalData(update({ notes: "Ligne\u0000cachée" }))
+    ).resolves.toMatchObject({
+      code: "BAD_REQUEST",
+      reason: "invalid_characters",
+    });
+    await expect(
+      refusalData(update({ requiredLanguages: "Anglais\u202E, Arabe" }))
+    ).resolves.toMatchObject({
+      code: "BAD_REQUEST",
+      reason: "invalid_characters",
+    });
+    for (const minimumYearsExperience of [-1, 71, 2.5])
+      await expect(update({ minimumYearsExperience })).rejects.toMatchObject({
+        code: "BAD_REQUEST",
+      });
+    await expect(
+      refusalData(update({ email: "rh@test" }))
+    ).resolves.toMatchObject({ code: "BAD_REQUEST", reason: "invalid_email" });
+    // An address is never emptied here: only an erasure request does that.
+    await expect(refusalData(update({ email: "" }))).resolves.toMatchObject({
+      code: "BAD_REQUEST",
+      reason: "invalid_email",
+    });
+    expect(memory.rows(clientBriefs)).toEqual([before]);
+    expect(memory.rows(recruitmentAuditLogs)).toEqual([]);
+
+    // A contact anonymised after an erasure request has no address: its
+    // mission stays editable, without one.
+    const anonymised = seedBrief({
+      brief_id: "BRIEF-ANONYME",
+      contact_name: "Anonymisé",
+      email: "",
+    });
+    await expect(
+      admin().admin.clientBriefs.update({
+        id: anonymised.id as number,
+        ...seededFields,
+        contactName: "Anonymisé",
+        email: "",
+        requiredLanguages: "Anglais",
+      })
+    ).resolves.toEqual({ success: true, changed: true });
+    expect(
+      memory.rows(clientBriefs).find(row => row.id === anonymised.id)
+    ).toMatchObject({ email: "", required_languages: "Anglais" });
+    expect(auditMetadata()).toEqual([
+      {
+        event: "mission_updated",
+        briefId: anonymised.id,
+        changedFields: ["requiredLanguages"],
+      },
+    ]);
+  });
+
+  it("ne crée ni ne modifie la mission, ni son statut, quand la base refuse sa ligne d’audit : « rien n’a été modifié » est vrai (DATA-01)", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const refuseNextAuditLine = () =>
+      memory.failNext(/^insert into "recruitment_audit_logs"/, 1, "23514");
+    const refusedAsUnchanged = {
+      code: "BAD_REQUEST",
+      cause: { reason: "value_not_allowed" },
+    };
+
+    refuseNextAuditLine();
+    await expect(
+      admin().admin.clientBriefs.create(partnerMission)
+    ).rejects.toMatchObject(refusedAsUnchanged);
+    expect(memory.rows(clientBriefs)).toEqual([]);
+
+    const brief = seedBrief({ brief_id: "BRIEF-DATA01" });
+    const before = { ...brief };
+    refuseNextAuditLine();
+    await expect(
+      admin().admin.clientBriefs.update({
+        id: brief.id as number,
+        ...seededFields,
+        requiredLanguages: "Anglais",
+      })
+    ).rejects.toMatchObject(refusedAsUnchanged);
+    refuseNextAuditLine();
+    await expect(
+      admin().admin.clientBriefs.updateStatus({
+        id: brief.id as number,
+        status: "reviewing",
+      })
+    ).rejects.toMatchObject(refusedAsUnchanged);
+
+    expect(memory.rows(clientBriefs)).toEqual([before]);
+    expect(memory.rows(recruitmentAuditLogs)).toEqual([]);
+  });
+
+  it("compte les langues, l’expérience et la disponibilité qu’une mission modifiée demande : 70 avant, 100 après (D1)", async () => {
+    const candidate = seedCandidate({
+      specialty: "Anesthésie-réanimation",
+      target_countries: '["Émirats arabes unis"]',
+      languages: '["Anglais"]',
+      years_experience: 8,
+      availability: "Immédiate",
+      certifications: "Licence DHA",
+    });
+    memory.seed(cvCandidateCertifications, [
+      {
+        application_id: candidate.id,
+        name: "Licence DHA",
+        source: "declared",
+        confirmed_at: "2026-10-20 09:00:00.000",
+      },
+    ]);
+    const id = seedBrief({ required_certifications: "Licence DHA" })
+      .id as number;
+    const match = async () =>
+      (
+        await admin().admin.clientBriefs.candidates({ briefId: id })
+      ).candidates.find(entry => entry.id === candidate.id)!.match;
+
+    // Without the three criteria no code path wrote, 70 at most.
+    expect(await match()).toMatchObject({
+      score: 70,
+      breakdown: {
+        specialty: 35,
+        mobility: 15,
+        certifications: 20,
+        languages: 0,
+        experience: 0,
+        availability: 0,
+      },
+    });
+
+    await admin().admin.clientBriefs.update({
+      id,
+      ...seededFields,
+      requiredCertifications: "Licence DHA",
+      requiredLanguages: "Anglais",
+      minimumYearsExperience: 5,
+      availabilityNeeded: "Immédiate",
+    });
+
+    const updated = await match();
+    expect(updated).toMatchObject({
+      score: 100,
+      breakdown: {
+        specialty: 35,
+        mobility: 15,
+        certifications: 20,
+        languages: 15,
+        experience: 10,
+        availability: 5,
+      },
+    });
+    expect(updated.reasons).toEqual(
+      expect.arrayContaining([
+        { criterion: "experience", years: 8, minimum: 5 },
+        { criterion: "availability" },
+      ])
+    );
+  });
+
+  it("journalise chaque changement de statut d’une mission, de l’ancien au nouveau (D2)", async () => {
+    const id = seedBrief().id as number;
+
+    await admin().admin.clientBriefs.updateStatus({ id, status: "reviewing" });
+    await admin().admin.clientBriefs.updateStatus({
+      id,
+      status: "shortlist_sent",
+    });
+
+    expect(memory.rows(clientBriefs)[0]).toMatchObject({
+      brief_status: "shortlist_sent",
+    });
+    expect(memory.rows(clientBriefs)[0]!.acknowledged_at).not.toBeNull();
+    expect(memory.rows(clientBriefs)[0]!.shortlist_sent_at).not.toBeNull();
+    expect(memory.rows(recruitmentAuditLogs)).toMatchObject([
+      {
+        application_id: null,
+        admin_open_id: "user_owner",
+        action: "status_update",
+      },
+      {
+        application_id: null,
+        admin_open_id: "user_owner",
+        action: "status_update",
+      },
+    ]);
+    expect(auditMetadata()).toEqual([
+      { event: "mission_status", briefId: id, from: "new", to: "reviewing" },
+      {
+        event: "mission_status",
+        briefId: id,
+        from: "reviewing",
+        to: "shortlist_sent",
+      },
+    ]);
   });
 });

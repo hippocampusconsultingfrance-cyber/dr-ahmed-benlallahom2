@@ -24,6 +24,7 @@ import type {
   CertificationRenewalRefusalReason,
   MissionAssociationRefusalReason,
   MissionConsentRefusalReason,
+  MissionEditRefusalReason,
 } from "../../../shared/recruitmentMissionRefusalReasons";
 import {
   givesRequiredLanguage,
@@ -35,17 +36,18 @@ import { parseRecruitmentJsonArray } from "../../recruitmentAudit";
 
 /**
  * Refus d’un accord de candidat pour une mission (RGPD-03), d’une association
- * à une mission ou une candidature disparue (DATA-01) ou d’une confirmation de
- * certification (IA-02) : message français, motif stable et, quand le refus
- * nomme un jour, ce jour (YYYY-MM-DD). L’écran de la mission et les
- * certifications de la fiche 360° les traduisent dans la langue de
- * l’administration, avec ce jour.
+ * à une mission ou une candidature disparue (DATA-01), de la modification
+ * d’une mission disparue (D2) ou d’une confirmation de certification (IA-02) :
+ * message français, motif stable et, quand le refus nomme un jour, ce jour
+ * (YYYY-MM-DD). L’écran de la mission et les certifications de la fiche 360°
+ * les traduisent dans la langue de l’administration, avec ce jour.
  */
 export function missionRefusal(
   code: "BAD_REQUEST" | "NOT_FOUND",
   reason:
     | MissionConsentRefusalReason
     | MissionAssociationRefusalReason
+    | MissionEditRefusalReason
     | CertificationRenewalRefusalReason,
   message: string,
   date?: string

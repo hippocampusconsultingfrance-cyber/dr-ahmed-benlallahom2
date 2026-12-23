@@ -117,6 +117,8 @@ vi.mock("@/lib/trpc", () => ({
             return { mutate: state.consentMutate, isPending: false };
           },
         },
+        create: { useMutation: idle },
+        update: { useMutation: idle },
       },
       recruitment: {
         exportCsv: {
