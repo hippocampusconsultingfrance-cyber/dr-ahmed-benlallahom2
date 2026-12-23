@@ -126,7 +126,11 @@ function nonEmpty(statements: BatchItem<"pg">[]) {
   return statements as [BatchItem<"pg">, ...BatchItem<"pg">[]];
 }
 
-/** At most this many recipients a campaign, as many as its preview lists. */
+/**
+ * At most this many recipients a campaign: the first addresses of its
+ * audience, which its preview lists and its send emails from one query, in
+ * one order (loadCampaignAudience, D4).
+ */
 const CAMPAIGN_MAX_RECIPIENTS = 200;
 
 /** A candidate's address as campaigns compare it (REC-2): the email in lower case, as PostgreSQL lowers it. */
@@ -165,6 +169,99 @@ function campaignAudience<
   T extends { id: number; address: string; createdAt: Date },
 >(candidates: T[]): T[] {
   return onePerAddress(candidates).slice(0, CAMPAIGN_MAX_RECIPIENTS);
+}
+
+/** The audience the admin chooses, the same input for the preview and the send (D4). */
+const campaignAudienceInput = z.object({
+  mode: z.enum(["selected", "all_eligible", "filtered"]),
+  selectedIds: z
+    .array(z.number().int().positive())
+    .max(CAMPAIGN_MAX_RECIPIENTS)
+    .default([]),
+  specialty: z.string().trim().max(160).optional(),
+  country: z.string().trim().max(80).optional(),
+  minimumScore: z.number().int().min(0).max(100).optional(),
+});
+type CampaignAudienceInput = z.infer<typeof campaignAudienceInput>;
+
+/**
+ * The applications a campaign may reach: marketing consent given, never
+ * withdrawn on any application of the address since (REC-2), profile still
+ * open, then the hand-picked ids or the filters of its mode. A minimum score
+ * keeps only scores of the analysis in force.
+ */
+function campaignAudienceConditions(input: CampaignAudienceInput) {
+  const conditions = [
+    eq(cvApplications.marketingConsent, 1),
+    isNull(cvApplications.marketingUnsubscribedAt),
+    isNull(cvApplications.marketingSuppressedAt),
+    addressNotWithdrawnSinceApplied,
+    sql`${cvApplications.status} NOT IN ('rejected', 'archived')`,
+  ];
+  if (input.mode === "selected")
+    conditions.push(inArray(cvApplications.id, input.selectedIds));
+  if (input.mode === "filtered") {
+    if (input.specialty)
+      conditions.push(
+        adminFilterContains(cvApplications.specialty, input.specialty)
+      );
+    if (input.country)
+      conditions.push(
+        adminFilterContains(cvApplications.targetCountries, input.country)
+      );
+    if (input.minimumScore !== undefined) {
+      conditions.push(sql`${cvApplications.aiScore} >= ${input.minimumScore}`);
+      conditions.push(
+        eq(
+          cvApplications.analysisPromptVersion,
+          RECRUITMENT_ANALYSIS_PROMPT_VERSION
+        )
+      );
+    }
+  }
+  return conditions;
+}
+
+/**
+ * The order of a campaign's audience, shared by its preview and its send
+ * (D4): the best verified score first, then the most recent application, then
+ * the highest id, a total order, so that beyond 200 addresses the send emails
+ * the very profiles the admin validated in the preview, whatever order
+ * PostgreSQL reads the rows in.
+ */
+const CAMPAIGN_AUDIENCE_ORDER = [
+  verifiedScoreFirst,
+  desc(cvApplications.createdAt),
+  desc(cvApplications.id),
+];
+
+/**
+ * A campaign's audience, from the one query its preview and its send share
+ * (D4): its conditions, its order, one application per address, at most 200.
+ * It carries the unsubscribe token the send needs: the preview returns its
+ * own fields, never this row.
+ */
+async function loadCampaignAudience(
+  db: CampaignDb,
+  input: CampaignAudienceInput
+) {
+  return campaignAudience(
+    await db
+      .select({
+        id: cvApplications.id,
+        firstName: cvApplications.firstName,
+        lastName: cvApplications.lastName,
+        email: cvApplications.email,
+        specialty: cvApplications.specialty,
+        aiScore: verifiedRecruitmentScore,
+        marketingUnsubscribeToken: cvApplications.marketingUnsubscribeToken,
+        address: candidateAddress,
+        createdAt: cvApplications.createdAt,
+      })
+      .from(cvApplications)
+      .where(and(...campaignAudienceConditions(input)))
+      .orderBy(...CAMPAIGN_AUDIENCE_ORDER)
+  );
 }
 
 /**
@@ -490,70 +587,20 @@ function campaignTestEmail(
 
 export const adminRecruitmentCampaignsRouter = router({
   previewAudience: adminProcedure
-    .input(
-      z.object({
-        mode: z.enum(["selected", "all_eligible", "filtered"]),
-        selectedIds: z.array(z.number().int().positive()).max(200).default([]),
-        specialty: z.string().trim().max(160).optional(),
-        country: z.string().trim().max(80).optional(),
-        minimumScore: z.number().int().min(0).max(100).optional(),
-      })
-    )
+    .input(campaignAudienceInput)
     .query(async ({ input }) => {
       const db = await getDb();
       if (!db) return [];
-      const conditions = [
-        eq(cvApplications.marketingConsent, 1),
-        isNull(cvApplications.marketingUnsubscribedAt),
-        isNull(cvApplications.marketingSuppressedAt),
-        addressNotWithdrawnSinceApplied,
-        sql`${cvApplications.status} NOT IN ('rejected', 'archived')`,
-      ];
-      if (input.mode === "selected") {
-        if (!input.selectedIds.length) return [];
-        conditions.push(inArray(cvApplications.id, input.selectedIds));
-      }
-      if (input.mode === "filtered") {
-        if (input.specialty)
-          conditions.push(
-            adminFilterContains(cvApplications.specialty, input.specialty)
-          );
-        if (input.country)
-          conditions.push(
-            adminFilterContains(cvApplications.targetCountries, input.country)
-          );
-        if (input.minimumScore !== undefined) {
-          conditions.push(
-            sql`${cvApplications.aiScore} >= ${input.minimumScore}`
-          );
-          conditions.push(
-            eq(
-              cvApplications.analysisPromptVersion,
-              RECRUITMENT_ANALYSIS_PROMPT_VERSION
-            )
-          );
-        }
-      }
-      const audience = campaignAudience(
-        await db
-          .select({
-            id: cvApplications.id,
-            firstName: cvApplications.firstName,
-            lastName: cvApplications.lastName,
-            email: cvApplications.email,
-            specialty: cvApplications.specialty,
-            aiScore: verifiedRecruitmentScore,
-            address: candidateAddress,
-            createdAt: cvApplications.createdAt,
-          })
-          .from(cvApplications)
-          .where(and(...conditions))
-          .orderBy(verifiedScoreFirst, desc(cvApplications.createdAt))
-      );
-      return audience.map(
-        ({ address: _address, createdAt: _createdAt, ...candidate }) =>
-          candidate
-      );
+      if (input.mode === "selected" && !input.selectedIds.length) return [];
+      // Field by field: the unsubscribe token never reaches the browser.
+      return (await loadCampaignAudience(db, input)).map(candidate => ({
+        id: candidate.id,
+        firstName: candidate.firstName,
+        lastName: candidate.lastName,
+        email: candidate.email,
+        specialty: candidate.specialty,
+        aiScore: candidate.aiScore,
+      }));
     }),
 
   list: adminProcedure.query(async () => {
@@ -642,72 +689,24 @@ export const adminRecruitmentCampaignsRouter = router({
 
   send: adminProcedure
     .input(
-      z.object({
+      campaignAudienceInput.extend({
         title: z.string().trim().min(3).max(180),
         subject: z.string().trim().min(3).max(255),
         body: z.string().trim().min(10).max(8000),
         language: z.enum(["fr", "en"]),
-        mode: z.enum(["selected", "all_eligible", "filtered"]),
-        selectedIds: z.array(z.number().int().positive()).max(200).default([]),
-        specialty: z.string().trim().max(160).optional(),
-        country: z.string().trim().max(80).optional(),
-        minimumScore: z.number().int().min(0).max(100).optional(),
         confirmed: z.literal(true),
       })
     )
     .mutation(async ({ input, ctx }) => {
       const db = await getDb();
       if (!db) throw new Error("Database connection failed");
-      const conditions = [
-        eq(cvApplications.marketingConsent, 1),
-        isNull(cvApplications.marketingUnsubscribedAt),
-        isNull(cvApplications.marketingSuppressedAt),
-        addressNotWithdrawnSinceApplied,
-        sql`${cvApplications.status} NOT IN ('rejected', 'archived')`,
-      ];
-      if (input.mode === "selected") {
-        if (!input.selectedIds.length)
-          throw new TRPCError({
-            code: "BAD_REQUEST",
-            message: "Sélectionnez au moins un profil éligible",
-          });
-        conditions.push(inArray(cvApplications.id, input.selectedIds));
-      }
-      if (input.mode === "filtered") {
-        if (input.specialty)
-          conditions.push(
-            adminFilterContains(cvApplications.specialty, input.specialty)
-          );
-        if (input.country)
-          conditions.push(
-            adminFilterContains(cvApplications.targetCountries, input.country)
-          );
-        if (input.minimumScore !== undefined) {
-          conditions.push(
-            sql`${cvApplications.aiScore} >= ${input.minimumScore}`
-          );
-          conditions.push(
-            eq(
-              cvApplications.analysisPromptVersion,
-              RECRUITMENT_ANALYSIS_PROMPT_VERSION
-            )
-          );
-        }
-      }
-      const audience = campaignAudience(
-        await db
-          .select({
-            id: cvApplications.id,
-            firstName: cvApplications.firstName,
-            lastName: cvApplications.lastName,
-            email: cvApplications.email,
-            marketingUnsubscribeToken: cvApplications.marketingUnsubscribeToken,
-            address: candidateAddress,
-            createdAt: cvApplications.createdAt,
-          })
-          .from(cvApplications)
-          .where(and(...conditions))
-      );
+      if (input.mode === "selected" && !input.selectedIds.length)
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: "Sélectionnez au moins un profil éligible",
+        });
+      // The audience of the preview, by the same query and in the same order (D4).
+      const audience = await loadCampaignAudience(db, input);
       if (!audience.length)
         throw new TRPCError({
           code: "BAD_REQUEST",

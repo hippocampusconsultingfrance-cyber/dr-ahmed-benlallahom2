@@ -359,11 +359,14 @@ describe("actions d’administration du recrutement", () => {
   });
 
   it("un lot dont la réponse se perd est renvoyé tel quel sous la même clé : Resend redonne sa première réponse, aucun email ne part deux fois (EXPL-08, DATA-02)", async () => {
+    // c1 applied last: first in the campaign's audience order (D4).
     const first = seedCandidate(1, {
       marketing_unsubscribe_token: "a".repeat(32),
+      createdAt: "2026-10-02 09:00:00.000",
     });
     const second = seedCandidate(2, {
       marketing_unsubscribe_token: "b".repeat(32),
+      createdAt: "2026-10-01 09:00:00.000",
     });
     state.loseNextAnswer = true;
     const result = await admin().admin.recruitment.campaigns.send({
@@ -599,8 +602,9 @@ describe("actions d’administration du recrutement", () => {
   });
 
   it("un email accepté par Resend reste envoyé quand son enregistrement échoue, et aucune relance ne le renvoie (DATA-05)", async () => {
-    const accepted = seedCandidate(1);
-    const failing = seedCandidate(2);
+    // c1 applied last: first in the campaign's audience order (D4).
+    const accepted = seedCandidate(1, { createdAt: "2026-10-02 09:00:00.000" });
+    const failing = seedCandidate(2, { createdAt: "2026-10-01 09:00:00.000" });
     state.failFor = new Set(["c2@test.local"]);
     // The follow-up tasks of c1 are refused after Resend accepted its email.
     memory.failNext(/^insert into "recruitment_follow_up_tasks"/);
@@ -1066,6 +1070,129 @@ describe("actions d’administration du recrutement", () => {
       .filter(statement => statement.sql.includes('from "cv_applications"'));
     expect(reads).toHaveLength(1);
     expect(reads[0]!.params.length).toBeLessThan(10);
+  });
+
+  it.each([
+    { mode: "all_eligible" as const },
+    { mode: "filtered" as const, specialty: "Anesthésie" },
+  ])(
+    "une campagne $mode à plus de 200 éligibles part aux 200 profils de son aperçu, pas aux 200 premières lignes lues (D4)",
+    async audienceInput => {
+      // 250 eligible addresses; the 50 most recent have the best verified score.
+      const start = Date.parse("2026-01-01T00:00:00.000Z");
+      const candidates = Array.from({ length: 250 }, (_, index) =>
+        seedCandidate(index + 1, {
+          createdAt: new Date(start + (index + 1) * 60_000),
+          ...(index >= 200
+            ? {
+                ai_score: 90,
+                analysis_prompt_version: RECRUITMENT_ANALYSIS_PROMPT_VERSION,
+              }
+            : {}),
+        })
+      );
+      const preview =
+        await admin().admin.recruitment.campaigns.previewAudience(
+          audienceInput
+        );
+      // The best verified scores first, then the most recent applications.
+      expect(preview.map(candidate => candidate.id)).toEqual(
+        candidates
+          .slice(50)
+          .reverse()
+          .map(candidate => candidate.id)
+      );
+
+      const result = await admin().admin.recruitment.campaigns.send({
+        title: "Offre test",
+        subject: "Offre Suisse",
+        body: "Une mission à Genève, répondez par email.",
+        language: "fr",
+        ...audienceInput,
+        confirmed: true,
+      });
+      expect(result).toMatchObject({ total: 200, sent: 200, failed: 0 });
+      expect(state.batchSizes).toEqual([100, 100]);
+      const byId = (a: number, b: number) => a - b;
+      expect(
+        memory
+          .rows(recruitmentCampaignRecipients)
+          .map(row => row.application_id as number)
+          .sort(byId)
+      ).toEqual(preview.map(candidate => candidate.id).sort(byId));
+      expect([...state.sentTo].sort()).toEqual(
+        preview.map(candidate => candidate.email).sort()
+      );
+    }
+  );
+
+  it("départage par leur id, la plus récente d’abord, les candidatures de même score et de même date : l’aperçu et l’envoi coupent la 200e place au même endroit (D4)", async () => {
+    const candidates = Array.from({ length: 250 }, (_, index) =>
+      seedCandidate(index + 1, { createdAt: "2026-01-01 00:00:00.000" })
+    );
+    const preview = await admin().admin.recruitment.campaigns.previewAudience({
+      mode: "all_eligible",
+    });
+    expect(preview.map(candidate => candidate.id)).toEqual(
+      candidates
+        .slice(50)
+        .reverse()
+        .map(candidate => candidate.id)
+    );
+
+    await expect(
+      admin().admin.recruitment.campaigns.send({
+        title: "Offre test",
+        subject: "Offre Suisse",
+        body: "Une mission à Genève, répondez par email.",
+        language: "fr",
+        mode: "all_eligible",
+        confirmed: true,
+      })
+    ).resolves.toMatchObject({ total: 200, sent: 200, failed: 0 });
+    const byId = (a: number, b: number) => a - b;
+    expect(
+      memory
+        .rows(recruitmentCampaignRecipients)
+        .map(row => row.application_id as number)
+        .sort(byId)
+    ).toEqual(preview.map(candidate => candidate.id).sort(byId));
+  });
+
+  it("l’aperçu d’une campagne ne renvoie au navigateur que les champs qu’il affiche, jamais le jeton de désinscription (D4)", async () => {
+    const token = "a".repeat(32);
+    const scored = seedCandidate(1, {
+      marketing_unsubscribe_token: token,
+      ai_score: 80,
+      analysis_prompt_version: RECRUITMENT_ANALYSIS_PROMPT_VERSION,
+    });
+    const unscored = seedCandidate(2, {
+      marketing_unsubscribe_token: "b".repeat(32),
+    });
+    for (const audienceInput of [
+      { mode: "all_eligible" as const },
+      { mode: "filtered" as const, minimumScore: 50 },
+      {
+        mode: "selected" as const,
+        selectedIds: [scored.id as number, unscored.id as number],
+      },
+    ]) {
+      const preview =
+        await admin().admin.recruitment.campaigns.previewAudience(
+          audienceInput
+        );
+      expect(preview.length).toBeGreaterThan(0);
+      for (const candidate of preview)
+        expect(Object.keys(candidate).sort()).toEqual([
+          "aiScore",
+          "email",
+          "firstName",
+          "id",
+          "lastName",
+          "specialty",
+        ]);
+      expect(JSON.stringify(preview)).not.toMatch(/a{32}|b{32}/);
+    }
   });
 
   it("le vivier, son export et le compte du tableau de bord laissent de côté, comme les campagnes, une adresse désinscrite ou en rebond sur une autre de ses candidatures avant le 13 décembre 2026 (REC-2)", async () => {
