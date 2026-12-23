@@ -142,6 +142,13 @@ expressément.
   suivi est alors enregistré à nouveau avec l’adresse et le sujet (référence
   du rendez-vous). Il est supprimé 90 jours après l’événement, ou tout de
   suite par un nouvel **Effacer / anonymiser**.
+- **Mission employeur dont le contact est effacé** : seuls le nom, l’email,
+  le téléphone et les notes du contact sont effacés. La référence,
+  l’organisation, les exigences, le statut, les dates et la présélection
+  restent, avec la date d’accord de chaque candidat présenté, preuve qu’il
+  avait accepté d’être présenté pour cette mission. Aucune durée de
+  conservation n’est encore fixée pour les missions (à décider par le
+  responsable) : aucune suppression automatique ne les vise.
 
 ## 5. Suppressions automatiques
 
