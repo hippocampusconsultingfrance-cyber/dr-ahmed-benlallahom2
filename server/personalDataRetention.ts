@@ -74,6 +74,8 @@ export const PERSONAL_DATA_RETENTION_BUDGET_MS = 20_000;
 export const ANONYMISED_APPOINTMENT_NAME = "Anonymisé";
 /** Name left on a published question reduced to its anonymised public version. */
 export const ANONYMISED_MEDICAL_QUESTION_NAME = "Anonymisé";
+/** Name left on an employer mission whose contact was erased (the other contact fields are emptied). */
+export const ANONYMISED_CLIENT_BRIEF_CONTACT_NAME = "Anonymisé";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -124,6 +126,24 @@ export function anonymisedMedicalQuestionFields(now = new Date()) {
     adminResponse: null,
     respondedByOpenId: null,
     updatedAt: now,
+  };
+}
+
+/**
+ * An employer mission (client_briefs) without its contact, at the contact's
+ * erasure (RGPD-12): the name, email, phone and free notes go; the reference,
+ * the organisation, the requirements, the status and the dates stay, and so
+ * does its shortlist (client_brief_candidates), which has no foreign key to
+ * the mission and keeps each candidate's agreement date (RGPD-03). Never a
+ * deletion, which would leave that shortlist orphaned. No retention rule
+ * applies it: the period of a mission is not decided yet.
+ */
+export function anonymisedClientBriefContactFields() {
+  return {
+    contactName: ANONYMISED_CLIENT_BRIEF_CONTACT_NAME,
+    email: "",
+    phone: null,
+    notes: null,
   };
 }
 

@@ -29,9 +29,10 @@ email.
    par email ») : la recherche ignore la casse et liste les messages de
    contact, questions santé, demandes RGPD, rendez-vous (avec le numéro de
    facture), le suivi des emails qui lui ont été envoyés hors recrutement
-   (confirmation, facture, rappel, remboursement) et les dossiers de
-   recrutement de cette adresse. Chaque liste affiche au plus les 200 plus
-   récents, avec le nombre total ; l’export et l’effacement portent sur tous.
+   (confirmation, facture, rappel, remboursement), les missions employeur
+   dont elle est le contact et les dossiers de recrutement de cette adresse.
+   Chaque liste affiche au plus les 200 plus récents, avec le nombre total ;
+   l’export et l’effacement portent sur tous.
 4. Selon la demande :
    - **Accès / portabilité** : **Exporter (JSON)**, puis transmettre le fichier
      à la personne par un canal sûr. Il contient aussi les notes internes de
@@ -92,7 +93,7 @@ Base de données (Neon) :
 | `appointment_fulfillment_jobs`                                    | `appointment_id`         | état des envois après paiement, sans identité, sauf l’adresse essayée par un email au patient que garde l’alerte de son échec tant qu’elle attend de partir | purgé 30 jours après l’envoi ; l’adresse disparaît dès que l’alerte part, abandonne ou est close (remboursement, effacement) |
 | `cv_applications` et tables liées                                 | `email`                  | candidature, CV, analyses, historique                                                                                                                       | « Effacer le dossier candidat »                                                                                              |
 | `candidate_accounts`, `candidate_sessions`, `candidate_documents` | `email` / `candidate_id` | espace candidat et coffre                                                                                                                                   | avec le dossier candidat ; un espace sans candidature est effacé après 2 ans d’inactivité, sinon le supprimer dans Neon      |
-| `client_briefs`                                                   | `email`                  | besoin d’un employeur (contact, organisation)                                                                                                               | pas d’écran : vérifier et supprimer dans Neon                                                                                |
+| `client_briefs`                                                   | `email`                  | besoin d’un employeur (contact, organisation)                                                                                                               | « Effacer / anonymiser » : contact (nom, email, téléphone, notes) anonymisé ; mission et présélection gardées                |
 | `security_events`                                                 | `actor_reference`        | journal technique, parfois une empreinte ou une adresse                                                                                                     | purgé après 90 jours                                                                                                         |
 | `users`                                                           | `email`                  | comptes administrateurs uniquement                                                                                                                          | sans objet pour un patient                                                                                                   |
 

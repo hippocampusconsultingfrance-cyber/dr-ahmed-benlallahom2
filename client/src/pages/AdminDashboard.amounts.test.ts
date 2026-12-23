@@ -224,6 +224,7 @@ describe("montants au format français dans l’administration", () => {
         },
       ],
       emailEvents: [],
+      clientBriefs: [],
       recruitment: {
         applications: [],
         candidateAccountWithoutApplication: false,
@@ -235,6 +236,7 @@ describe("montants au format français dans l’administration", () => {
         gdprRequests: 0,
         appointments: 1,
         emailEvents: 0,
+        clientBriefs: 0,
         recruitmentApplications: 0,
       },
       erasableRows: 1,

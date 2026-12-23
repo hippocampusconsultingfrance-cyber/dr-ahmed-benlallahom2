@@ -3,6 +3,7 @@ import type { PgColumn, PgSelect, PgTable } from "drizzle-orm/pg-core";
 import {
   appointments,
   candidateAccounts,
+  clientBriefs,
   contactMessages,
   cvApplications,
   gdprRequests,
@@ -15,13 +16,17 @@ import { getDb } from "./db";
 import { isUnconfirmedPaidAppointment } from "./appointmentAdminActions";
 import { closeErasedPatientFulfillment } from "./appointmentFulfillment";
 import { logSecurityEvent, securityEventInsert } from "./candidateSecurity";
-import { anonymisedAppointmentFields } from "./personalDataRetention";
+import {
+  anonymisedAppointmentFields,
+  anonymisedClientBriefContactFields,
+} from "./personalDataRetention";
 
 /**
  * GDPR requests of a patient or a contact (RGPD-12): everything the site
  * keeps under one email address (whatever its case) in the patient and
- * contact tables, with the delivery events of the emails sent to it (OPS-2),
- * its JSON export (access, portability) and its erasure.
+ * contact tables, with the delivery events of the emails sent to it (OPS-2)
+ * and the employer missions whose contact it is (client_briefs), its JSON
+ * export (access, portability) and its erasure.
  * Recruitment data has its own complete erasure (recruitmentErasure.ts): only
  * the dossiers found are listed here. See docs/PROCEDURE_DEMANDES_RGPD.md.
  */
@@ -76,7 +81,9 @@ async function requireDb(): Promise<Database> {
  * `totals` gives every table's full count; the export reads with `limit: null`,
  * every row. `erasableRows` is what « Effacer / anonymiser » would delete or
  * anonymise now: 0 once only kept data is left (GDPR requests, active upcoming
- * bookings, recruitment dossiers).
+ * bookings, recruitment dossiers). A mission is listed with its contact and
+ * its requirements, never with the candidates of its shortlist, who are
+ * third parties.
  */
 export async function findPersonalData(
   email: string,
@@ -277,6 +284,40 @@ export async function findPersonalData(
     recruitmentEmailEvents.recipientEmail,
     outsideRecruitment()
   );
+  const briefs = await listed(
+    await upToLimit(
+      db
+        .select({
+          id: clientBriefs.id,
+          briefId: clientBriefs.briefId,
+          organizationName: clientBriefs.organizationName,
+          contactName: clientBriefs.contactName,
+          email: clientBriefs.email,
+          phone: clientBriefs.phone,
+          targetEnvironment: clientBriefs.targetEnvironment,
+          specialtyNeeded: clientBriefs.specialtyNeeded,
+          country: clientBriefs.country,
+          requiredCertifications: clientBriefs.requiredCertifications,
+          requiredLanguages: clientBriefs.requiredLanguages,
+          minimumYearsExperience: clientBriefs.minimumYearsExperience,
+          availabilityNeeded: clientBriefs.availabilityNeeded,
+          jobDescription: clientBriefs.jobDescription,
+          timeline: clientBriefs.timeline,
+          notes: clientBriefs.notes,
+          status: clientBriefs.status,
+          acknowledgedAt: clientBriefs.acknowledgedAt,
+          shortlistSentAt: clientBriefs.shortlistSentAt,
+          createdAt: clientBriefs.createdAt,
+        })
+        .from(clientBriefs)
+        .where(sameEmail(clientBriefs.email, email))
+        .orderBy(desc(clientBriefs.createdAt))
+        .$dynamic(),
+      limit
+    ),
+    clientBriefs,
+    clientBriefs.email
+  );
   // Candidate accounts store the address normalised (trimmed, lower case).
   const accounts = await db
     .select({
@@ -302,6 +343,7 @@ export async function findPersonalData(
       ...event,
       subject: resendEventSubject(event.payload),
     })),
+    clientBriefs: briefs.rows,
     recruitment: {
       applications: applications.rows,
       candidateAccountWithoutApplication:
@@ -314,16 +356,25 @@ export async function findPersonalData(
       gdprRequests: requests.total,
       appointments: bookingStates.length,
       emailEvents: emailEvents.total,
+      clientBriefs: briefs.total,
       recruitmentApplications: applications.total,
     },
     erasableRows:
-      contacts.total + questions.total + erasableBookings + emailEvents.total,
+      contacts.total +
+      questions.total +
+      erasableBookings +
+      emailEvents.total +
+      briefs.total,
   };
 }
 
 export type PersonalData = Awaited<ReturnType<typeof findPersonalData>>;
 
-/** JSON given to the person (access, portability): their data, without internal identifiers. */
+/**
+ * JSON given to the person (access, portability): their data, without
+ * internal identifiers. Their missions go without their shortlist
+ * (client_brief_candidates): the candidates are third parties.
+ */
 export function buildPersonalDataExport(
   data: PersonalData,
   generatedAt = new Date()
@@ -338,6 +389,7 @@ export function buildPersonalDataExport(
     gdprRequests: data.gdprRequests.map(withoutId),
     appointments: data.appointments.map(withoutId),
     emailEvents: data.emailEvents.map(withoutId),
+    clientBriefs: data.clientBriefs.map(withoutId),
     recruitmentApplications: data.recruitment.applications.map(withoutId),
   };
 }
@@ -361,6 +413,7 @@ export async function exportPersonalData(input: {
       gdprRequests: data.gdprRequests.length,
       appointments: data.appointments.length,
       emailEvents: data.emailEvents.length,
+      clientBriefs: data.clientBriefs.length,
       recruitmentApplications: data.recruitment.applications.length,
     },
   });
@@ -401,9 +454,12 @@ function isActiveUpcomingBooking(booking: BookingToErase, now: Date) {
  * stored PDF stay), and their patient emails not sent yet are dropped; the
  * delivery events of the emails sent to the address outside a recruitment
  * dossier are deleted (OPS-2), which would otherwise tie the booking
- * reference kept for the accounting back to the address; active
- * upcoming bookings (isActiveUpcomingBooking) are left for the administrator
- * to cancel or refund first. GDPR requests are kept as the record of the
+ * reference kept for the accounting back to the address; the employer
+ * missions whose contact it is lose that contact (name, email, phone, notes)
+ * and keep the rest, their shortlist included
+ * (anonymisedClientBriefContactFields); active upcoming bookings
+ * (isActiveUpcomingBooking) are left for the administrator to cancel or
+ * refund first. GDPR requests are kept as the record of the
  * handling (1 year after closure), and recruitment dossiers are erased from
  * their own routine. The trace holds no personal data.
  */
@@ -436,6 +492,12 @@ export async function erasePersonalData(input: {
           outsideRecruitment()
         )
       )
+  ).map(row => row.id);
+  const briefIds = (
+    await db
+      .select({ id: clientBriefs.id })
+      .from(clientBriefs)
+      .where(sameEmail(clientBriefs.email, input.email))
   ).map(row => row.id);
   const bookings = await db
     .select({
@@ -471,6 +533,7 @@ export async function erasePersonalData(input: {
     medicalQuestionsDeleted: questionIds.length,
     appointmentsAnonymised: endedIds.length,
     emailEventsDeleted: emailEventIds.length,
+    clientBriefsAnonymised: briefIds.length,
   };
   await db.batch([
     securityEventInsert(db, {
@@ -522,6 +585,15 @@ export async function erasePersonalData(input: {
                 outsideRecruitment()
               )
             ),
+        ]
+      : []),
+    ...(briefIds.length
+      ? [
+          // The contact only: the mission and its shortlist stay.
+          db
+            .update(clientBriefs)
+            .set(anonymisedClientBriefContactFields())
+            .where(inArray(clientBriefs.id, briefIds)),
         ]
       : []),
   ]);

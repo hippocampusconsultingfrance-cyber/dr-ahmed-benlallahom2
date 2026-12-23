@@ -8,6 +8,7 @@ import {
   candidateDocumentAuditLogs,
   candidateDocumentProcessingJobs,
   candidateDocuments,
+  clientBriefs,
   contactMessages,
   cvApplications,
   gdprRequests,
@@ -213,6 +214,7 @@ beforeEach(() => {
     candidateDocumentAuditLogs,
     candidateDocumentProcessingJobs,
     candidateDocuments,
+    clientBriefs,
     contactMessages,
     cvApplications,
     gdprRequests,
@@ -465,7 +467,7 @@ describe("DATA-01 — une modification en base et sa ligne d'audit, d'un seul co
         appointment_status: "confirmed",
       },
     ]);
-    // A person's data to erase: a message, a question with its journal, a past booking.
+    // A person's data to erase: a message, a question with its journal, a past booking, an employer mission.
     memory.seed(contactMessages, [
       {
         tracking_id: "C-ERASE",
@@ -496,11 +498,25 @@ describe("DATA-01 — une modification en base et sa ligne d'audit, d'un seul co
         appointment_status: "completed",
       },
     ]);
+    const [brief] = memory.seed(clientBriefs, [
+      {
+        brief_id: "BRIEF-AUDIT0000001",
+        organization_name: "Clinique du Golfe",
+        contact_name: "Lina",
+        email: "lina@test.local",
+        phone: "+33611111111",
+        target_environment: "Clinique privée",
+        specialty_needed: "Anesthésie-réanimation",
+        country: "Émirats arabes unis",
+        notes: "Rappeler Lina le matin.",
+      },
+    ]);
     const before = {
       questions: memory.rows(medicalQuestions).length,
       journal: memory.rows(medicalQuestionAuditLogs).length,
       messages: memory.rows(contactMessages).length,
       bookings: memory.rows(appointments).map(row => ({ ...row })),
+      briefs: memory.rows(clientBriefs).map(row => ({ ...row })),
     };
     const unchanged = () => {
       expect(memory.rows(medicalQuestions)).toHaveLength(before.questions);
@@ -509,6 +525,7 @@ describe("DATA-01 — une modification en base et sa ligne d'audit, d'un seul co
       );
       expect(memory.rows(contactMessages)).toHaveLength(before.messages);
       expect(memory.rows(appointments)).toEqual(before.bookings);
+      expect(memory.rows(clientBriefs)).toEqual(before.briefs);
       expect(memory.rows(securityEvents)).toEqual([]);
     };
 
@@ -555,6 +572,7 @@ describe("DATA-01 — une modification en base et sa ligne d'audit, d'un seul co
       contactMessagesDeleted: 1,
       medicalQuestionsDeleted: 1,
       appointmentsAnonymised: 1,
+      clientBriefsAnonymised: 1,
     });
     expect(question(asked)).toBeUndefined();
     expect(question(erased)).toBeUndefined();
@@ -566,6 +584,9 @@ describe("DATA-01 — une modification en base et sa ligne d'audit, d'un seul co
     expect(
       memory.rows(appointments).find(row => row.id === past!.id)!.customer_email
     ).not.toBe("lina@test.local");
+    expect(
+      memory.rows(clientBriefs).find(row => row.id === brief!.id)
+    ).toMatchObject({ contact_name: "Anonymisé", email: "", notes: null });
     expect(
       memory
         .rows(securityEvents)
@@ -581,6 +602,7 @@ describe("DATA-01 — une modification en base et sa ligne d'audit, d'un seul co
           medicalQuestionsDeleted: 1,
           appointmentsAnonymised: 1,
           emailEventsDeleted: 0,
+          clientBriefsAnonymised: 1,
           upcomingAppointmentsKept: 0,
           recruitmentApplicationsLeft: 0,
         },

@@ -96,6 +96,7 @@ vi.mock("@/lib/trpc", () => {
           gdprRequests: { list: invalidate("gdprRequests") },
           appointments: { list: invalidate("appointments") },
           recruitment: { list: invalidate("recruitment") },
+          clientBriefs: { list: invalidate("clientBriefs") },
           stats: invalidate("stats"),
         },
         medicalQuestions: { admin: { list: invalidate("medicalQuestions") } },
@@ -140,6 +141,8 @@ const { default: GdprTab } = await import("@/components/GdprTab");
 const {
   default: PersonalDataSearchPanel,
   describePersonalDataErasure,
+  describePersonalDataFound,
+  PERSONAL_DATA_ERASURE_CONFIRMATION,
   PersonalDataResult,
   revealPersonalDataSearch,
 } = await import("@/components/PersonalDataSearchPanel");
@@ -571,6 +574,8 @@ describe("RGPD-12 — rechercher une personne par email", () => {
         subject: "Confirmation de votre rendez-vous APTJEANNE",
       },
     ],
+    // Employer missions whose contact is the address (client_briefs).
+    clientBriefs: [],
     recruitment: {
       applications: [
         { id: 9, trackingId: "CVJEANNE0001", createdAt: new Date(2026, 7, 1) },
@@ -583,6 +588,7 @@ describe("RGPD-12 — rechercher une personne par email", () => {
       gdprRequests: 1,
       appointments: 1,
       emailEvents: 1,
+      clientBriefs: 0,
       recruitmentApplications: 1,
     },
     erasableRows: 4,
@@ -596,6 +602,7 @@ describe("RGPD-12 — rechercher une personne par email", () => {
     medicalQuestions: [],
     appointments: extra.appointments ? found.appointments : [],
     emailEvents: [],
+    clientBriefs: [],
     recruitment: {
       applications: extra.applications ? found.recruitment.applications : [],
       candidateAccountWithoutApplication: false,
@@ -606,9 +613,41 @@ describe("RGPD-12 — rechercher une personne par email", () => {
       gdprRequests: 1,
       appointments: extra.appointments ?? 0,
       emailEvents: 0,
+      clientBriefs: 0,
       recruitmentApplications: extra.applications ?? 0,
     },
     erasableRows: 0,
+  });
+  /** An employer whose only data is a mission sent with the employer form. */
+  const briefOnly = () => ({
+    ...keptOnly(),
+    gdprRequests: [],
+    clientBriefs: [
+      {
+        id: 11,
+        briefId: "BRIEF-JEANNE000001",
+        organizationName: "Clinique du Golfe",
+        contactName: "Jeanne Martin",
+        email: "jeanne@test.local",
+        phone: null,
+        targetEnvironment: "Clinique privée",
+        specialtyNeeded: "Anesthésie-réanimation",
+        country: "Émirats arabes unis",
+        requiredCertifications: null,
+        requiredLanguages: null,
+        minimumYearsExperience: null,
+        availabilityNeeded: null,
+        jobDescription: null,
+        timeline: null,
+        notes: null,
+        status: "shortlist_sent",
+        acknowledgedAt: null,
+        shortlistSentAt: null,
+        createdAt: new Date("2026-09-14T10:00:00Z"),
+      },
+    ],
+    totals: { ...keptOnly().totals, gdprRequests: 0, clientBriefs: 1 },
+    erasableRows: 1,
   });
 
   it("cherche l’adresse demandée et liste ses données dans chaque table, avec la facture", () => {
@@ -845,6 +884,9 @@ describe("RGPD-12 — rechercher une personne par email", () => {
         "le suivi des emails qui lui ont été envoyés hors recrutement"
       )
     );
+    expect(window.confirm).toHaveBeenLastCalledWith(
+      PERSONAL_DATA_ERASURE_CONFIRMATION
+    );
     expect(state.mutate.erase).toHaveBeenCalledWith({
       email: "jeanne@test.local",
     });
@@ -853,6 +895,7 @@ describe("RGPD-12 — rechercher une personne par email", () => {
       medicalQuestionsDeleted: 1,
       appointmentsAnonymised: 1,
       emailEventsDeleted: 1,
+      clientBriefsAnonymised: 1,
       upcomingAppointments: ["APTNEXT"],
       gdprRequestsKept: 1,
       recruitmentApplications: ["CVJEANNE0001"],
@@ -864,6 +907,7 @@ describe("RGPD-12 — rechercher une personne par email", () => {
         "contacts",
         "appointments",
         "medicalQuestions",
+        "clientBriefs",
         "stats",
       ])
     );
@@ -955,6 +999,7 @@ describe("RGPD-12 — rechercher une personne par email", () => {
       medicalQuestionsDeleted: 0,
       appointmentsAnonymised: 0,
       emailEventsDeleted: 0,
+      clientBriefsAnonymised: 0,
       upcomingAppointments: [],
       gdprRequestsKept: 1,
       recruitmentApplications: [],
@@ -975,6 +1020,67 @@ describe("RGPD-12 — rechercher une personne par email", () => {
     expect(describePersonalDataErasure(emailsOnly)).toContain(
       "2 suivi(s) d’email supprimé(s)"
     );
+  });
+
+  it("liste les missions employeur de l’adresse et offre l’effacement quand elles sont tout ce qui reste", () => {
+    const data = briefOnly();
+    expect(describePersonalDataFound(data as never)).toBe(
+      "1 élément(s) enregistré(s) pour jeanne@test.local."
+    );
+    const html = render(
+      createElement(PersonalDataResult, {
+        data: data as never,
+        onChanged: vi.fn(),
+      })
+    );
+    expect(html).not.toContain("Aucune donnée patient ou contact");
+    expect(html).toContain("Missions employeur (1)");
+    expect(html).toContain(
+      "BRIEF-JEANNE000001</span> · 14/09/2026 · Clinique du Golfe · Jeanne Martin · Anesthésie-réanimation · Shortlist envoyée"
+    );
+    expect(button("Effacer / anonymiser").disabled).toBe(false);
+    expect(html).not.toContain("Rien à effacer");
+    // Cut to the most recent ones like the other lists.
+    const cut = {
+      ...data,
+      totals: { ...data.totals, clientBriefs: 230 },
+      erasableRows: 230,
+    };
+    expect(describePersonalDataFound(cut as never)).toContain(
+      "Seuls les plus récents de chaque liste sont affichés"
+    );
+  });
+
+  it("annonce l’anonymisation du contact des missions employeur, qui gardent mission et présélection", () => {
+    expect(PERSONAL_DATA_ERASURE_CONFIRMATION).toContain(
+      "Le contact de ses missions employeur (nom, email, téléphone et notes) sera anonymisé ; la mission, ses exigences et sa présélection de candidats restent."
+    );
+    render(
+      createElement(PersonalDataResult, {
+        data: briefOnly() as never,
+        onChanged: vi.fn(),
+      })
+    );
+    const report = {
+      contactMessagesDeleted: 0,
+      medicalQuestionsDeleted: 0,
+      appointmentsAnonymised: 0,
+      emailEventsDeleted: 0,
+      clientBriefsAnonymised: 2,
+      upcomingAppointments: [],
+      gdprRequestsKept: 0,
+      recruitmentApplications: [],
+    };
+    expect(describePersonalDataErasure(report)).toContain(
+      "2 mission(s) employeur anonymisée(s) (mission et présélection conservées)"
+    );
+    // Only missions were anonymised: something was erased, not « rien ».
+    state.options.erase!.onSuccess!(report as never);
+    expect(state.toasts.at(-1)).toEqual([
+      "success",
+      "Données effacées ou anonymisées ; trace ajoutée au journal de sécurité.",
+    ]);
+    expect(state.invalidated).toContain("clientBriefs");
   });
 
   it("signale une liste coupée aux plus récents, l’export et l’effacement portant sur tous", () => {

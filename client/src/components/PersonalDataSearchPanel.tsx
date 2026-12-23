@@ -29,10 +29,19 @@ type ErasureReport =
   inferRouterOutputs<AppRouter>["admin"]["personalData"]["erase"];
 
 export const PERSONAL_DATA_ERASURE_CONFIRMATION =
-  "Effacer les données de cette personne ? Seront supprimés : ses messages de contact, ses questions santé (avec leur journal) et le suivi des emails qui lui ont été envoyés hors recrutement. Ses rendez-vous passés, annulés ou abandonnés seront anonymisés (identité, email, téléphone et motif effacés ; date, montant, statut et facture conservés). Les rendez-vous à venir encore en cours (confirmés, en attente de paiement ou payés et à rembourser) et les demandes RGPD restent, ainsi que les dossiers de recrutement (à effacer séparément). Action irréversible.";
+  "Effacer les données de cette personne ? Seront supprimés : ses messages de contact, ses questions santé (avec leur journal) et le suivi des emails qui lui ont été envoyés hors recrutement. Ses rendez-vous passés, annulés ou abandonnés seront anonymisés (identité, email, téléphone et motif effacés ; date, montant, statut et facture conservés). Le contact de ses missions employeur (nom, email, téléphone et notes) sera anonymisé ; la mission, ses exigences et sa présélection de candidats restent. Les rendez-vous à venir encore en cours (confirmés, en attente de paiement ou payés et à rembourser) et les demandes RGPD restent, ainsi que les dossiers de recrutement (à effacer séparément). Action irréversible.";
 
 const candidateErasureConfirmation = (trackingId: string) =>
   `Effacer définitivement le dossier candidat ${trackingId} ? Comme depuis l’onglet « Candidatures » : le CV et ses copies (stockage et Google Drive), les analyses IA, les relances et historiques d’emails, la présence dans les missions, ainsi que l’espace candidat lié, ses sessions et ses documents. Seule une preuve d’effacement anonymisée est conservée. Action irréversible.`;
+
+/** The statuses of a mission, as the « Briefs Employeurs » tab names them in French. */
+const CLIENT_BRIEF_STATUS_LABELS: Record<string, string> = {
+  new: "Nouveau brief",
+  reviewing: "Qualification en cours",
+  shortlist_sent: "Shortlist envoyée",
+  contract_signed: "Mission confirmée",
+  closed: "Clôturée",
+};
 
 const excerpt = (text: string, length = 140) =>
   text.length > length ? `${text.slice(0, length)}…` : text;
@@ -49,6 +58,7 @@ export function describePersonalDataErasure(report: ErasureReport) {
     `${report.medicalQuestionsDeleted} question(s) santé supprimée(s)`,
     `${report.appointmentsAnonymised} rendez-vous anonymisé(s), factures conservées`,
     `${report.emailEventsDeleted} suivi(s) d’email supprimé(s)`,
+    `${report.clientBriefsAnonymised} mission(s) employeur anonymisée(s) (mission et présélection conservées)`,
   ];
   if (report.upcomingAppointments.length)
     parts.push(
@@ -65,12 +75,14 @@ export function describePersonalDataErasure(report: ErasureReport) {
   return parts.join(" · ");
 }
 
-const patientAndContactRows = (data: PersonalData) =>
+/** Every row listed under the address, recruitment dossiers aside. */
+const listedRows = (data: PersonalData) =>
   data.totals.contactMessages +
   data.totals.medicalQuestions +
   data.totals.gdprRequests +
   data.totals.appointments +
-  data.totals.emailEvents;
+  data.totals.emailEvents +
+  data.totals.clientBriefs;
 
 /** Lists cut to their most recent rows: the export and the erasure still cover every row. */
 const isPersonalDataListCut = (data: PersonalData) =>
@@ -79,11 +91,12 @@ const isPersonalDataListCut = (data: PersonalData) =>
   data.gdprRequests.length < data.totals.gdprRequests ||
   data.appointments.length < data.totals.appointments ||
   data.emailEvents.length < data.totals.emailEvents ||
+  data.clientBriefs.length < data.totals.clientBriefs ||
   data.recruitment.applications.length < data.totals.recruitmentApplications;
 
 /** What the search found, shown above the lists and read out by screen readers. */
 export function describePersonalDataFound(data: PersonalData) {
-  const total = patientAndContactRows(data);
+  const total = listedRows(data);
   const found =
     total === 0
       ? `Aucune donnée patient ou contact enregistrée pour ${data.email}.`
@@ -175,7 +188,8 @@ export function PersonalDataResult({
         report.contactMessagesDeleted +
         report.medicalQuestionsDeleted +
         report.appointmentsAnonymised +
-        report.emailEventsDeleted;
+        report.emailEventsDeleted +
+        report.clientBriefsAnonymised;
       if (erased === 0)
         toast.info(
           "Rien n’a été effacé ni anonymisé : il ne restait que des données conservées.",
@@ -188,6 +202,7 @@ export function PersonalDataResult({
         );
       void utils.admin.contacts.list.invalidate();
       void utils.admin.appointments.list.invalidate();
+      void utils.admin.clientBriefs.list.invalidate();
       void utils.admin.stats.invalidate();
       void utils.medicalQuestions.admin.list.invalidate();
       onChanged();
@@ -284,6 +299,20 @@ export function PersonalDataResult({
               {formatAdminDate(event.occurredAt)} ·{" "}
               {emailEventLabel(event.eventType)}
               {event.subject ? ` · ${excerpt(event.subject)}` : ""}
+            </li>
+          ))}
+        </Group>
+        <Group
+          title="Missions employeur"
+          count={data.totals.clientBriefs}
+          shown={data.clientBriefs.length}
+        >
+          {data.clientBriefs.map(brief => (
+            <li key={brief.id}>
+              <span className="font-mono text-xs">{brief.briefId}</span> ·{" "}
+              {formatAdminDate(brief.createdAt)} · {brief.organizationName} ·{" "}
+              {brief.contactName} · {brief.specialtyNeeded} ·{" "}
+              {CLIENT_BRIEF_STATUS_LABELS[brief.status] ?? brief.status}
             </li>
           ))}
         </Group>
@@ -461,9 +490,9 @@ export default function PersonalDataSearchPanel({
         {announcement}
       </p>
       <p className="mt-1 text-sm text-muted-foreground">
-        Messages, questions santé, demandes RGPD, rendez-vous et suivi des
-        emails envoyés enregistrés sous cette adresse, quelle que soit la casse,
-        ainsi que ses dossiers de recrutement.
+        Messages, questions santé, demandes RGPD, rendez-vous, suivi des emails
+        envoyés et missions employeur enregistrés sous cette adresse, quelle que
+        soit la casse, ainsi que ses dossiers de recrutement.
       </p>
       <form
         className="mt-4 flex flex-col gap-2 sm:flex-row"

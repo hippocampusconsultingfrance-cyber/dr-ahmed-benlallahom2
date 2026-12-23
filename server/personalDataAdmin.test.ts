@@ -4,6 +4,8 @@ import {
   appointmentInvoices,
   appointments,
   candidateAccounts,
+  clientBriefCandidates,
+  clientBriefs,
   contactMessages,
   cvApplications,
   gdprRequests,
@@ -150,12 +152,36 @@ function seedPerson(email: string, name: string) {
   };
 }
 
+let briefsSeeded = 0;
+/** An employer mission (client_briefs) sent with the employer form, by the contact at `email`. */
+function seedBrief(extra: Record<string, unknown> = {}) {
+  briefsSeeded += 1;
+  return memory.seed(clientBriefs, [
+    {
+      brief_id: `BRIEF-RGPD${String(briefsSeeded).padStart(8, "0")}`,
+      organization_name: "Clinique du Golfe",
+      contact_name: "Claire Moreau",
+      email: "rh.golfe@test.local",
+      phone: "+971500000000",
+      target_environment: "Clinique privée",
+      specialty_needed: "Anesthésie-réanimation",
+      country: "Émirats arabes unis",
+      required_certifications: "BLS, ACLS",
+      timeline: "Sous 3 mois",
+      notes: "Rappeler Claire Moreau le matin.",
+      ...extra,
+    },
+  ])[0]!;
+}
+
 beforeEach(() => {
   memory = createMemoryPg([
     appointmentFulfillmentJobs,
     appointmentInvoices,
     appointments,
     candidateAccounts,
+    clientBriefCandidates,
+    clientBriefs,
     contactMessages,
     cvApplications,
     gdprRequests,
@@ -438,6 +464,7 @@ describe("RGPD-12 — au-delà des lignes affichées", () => {
       gdprRequests: 1,
       appointments: 2,
       emailEvents: 0,
+      clientBriefs: 0,
       recruitmentApplications: 0,
     });
 
@@ -461,6 +488,7 @@ describe("RGPD-12 — au-delà des lignes affichées", () => {
       gdprRequests: 1,
       appointments: 2,
       emailEvents: 0,
+      clientBriefs: 0,
       recruitmentApplications: 0,
     });
   });
@@ -515,6 +543,7 @@ describe("RGPD-12 — ce que l’effacement ferait", () => {
 describe("RGPD-12 — journal de sécurité de l’administration", () => {
   it("montre les compteurs des actions sur les données d’une personne, et seulement eux", async () => {
     const jeanne = seedPerson("jeanne@test.local", "Jeanne");
+    seedBrief({ email: "jeanne@test.local", contact_name: "Jeanne" });
     await caller().admin.contacts.delete({ id: jeanne.message.id as number });
     await caller().admin.personalData.erase({ email: "jeanne@test.local" });
     memory.seed(securityEvents, [
@@ -537,6 +566,7 @@ describe("RGPD-12 — journal de sécurité de l’administration", () => {
       medicalQuestionsDeleted: 1,
       appointmentsAnonymised: 1,
       emailEventsDeleted: 0,
+      clientBriefsAnonymised: 1,
       upcomingAppointmentsKept: 1,
       recruitmentApplicationsLeft: 0,
     });
@@ -573,6 +603,7 @@ describe("RGPD-12 — effacer / anonymiser une personne", () => {
       medicalQuestionsDeleted: 1,
       appointmentsAnonymised: 1,
       emailEventsDeleted: 0,
+      clientBriefsAnonymised: 0,
       upcomingAppointments: [jeanne.upcoming.tracking_id],
       gdprRequestsKept: 1,
       recruitmentApplications: ["CVJEANNE0001"],
@@ -625,6 +656,7 @@ describe("RGPD-12 — effacer / anonymiser une personne", () => {
       medicalQuestionsDeleted: 1,
       appointmentsAnonymised: 1,
       emailEventsDeleted: 0,
+      clientBriefsAnonymised: 0,
       upcomingAppointmentsKept: 1,
       recruitmentApplicationsLeft: 1,
     });
@@ -1007,5 +1039,158 @@ describe("OPS-2 — suivi des emails envoyés au patient", () => {
         email: "jeanne.durand@test.local",
       })
     ).toMatchObject({ emailEvents: [], totals: { emailEvents: 0 } });
+  });
+});
+
+describe("RGPD-12 — missions employeur (client_briefs)", () => {
+  /** A mission of the contact, already qualified and sent, with a candidate of its shortlist who agreed to be presented. */
+  function seedShortlistedBrief() {
+    const brief = seedBrief({
+      email: "RH.Golfe@Test.local",
+      brief_status: "shortlist_sent",
+      acknowledged_at: new Date(NOW.getTime() - 20 * DAY),
+      shortlist_sent_at: new Date(NOW.getTime() - 10 * DAY),
+      created_at: new Date(NOW.getTime() - 30 * DAY),
+    });
+    const [application] = memory.seed(cvApplications, [
+      {
+        tracking_id: "CVTIERS00001",
+        first_name: "Amal",
+        last_name: "Haddad",
+        email: "amal.haddad@test.local",
+        specialty: "Anesthésie",
+        target_countries: "[]",
+        cv_file_key: "recruitment/cv/tiers.pdf",
+        cv_original_name: "cv.pdf",
+        cv_mime_type: "application/pdf",
+        cv_size_bytes: 1000,
+      },
+    ]);
+    const [association] = memory.seed(clientBriefCandidates, [
+      {
+        brief_id: brief.id,
+        application_id: application!.id,
+        match_score: 87,
+        match_breakdown: JSON.stringify({ specialty: 40 }),
+        association_status: "shortlisted",
+        notes: "Profil présenté à l’employeur",
+        candidate_consent_at: new Date(NOW.getTime() - 12 * DAY),
+      },
+    ]);
+    return { brief, application: application!, association: association! };
+  }
+
+  it("liste les missions dont la personne est le contact, quelle que soit la casse, sans celles d’une autre adresse", async () => {
+    const { brief } = seedShortlistedBrief();
+    seedBrief({
+      email: "direction@test.local",
+      contact_name: "Paul Direction",
+    });
+
+    const found = await caller().admin.personalData.find({
+      email: "rh.golfe@test.local",
+    });
+    expect(found.clientBriefs).toEqual([
+      expect.objectContaining({
+        briefId: brief.brief_id,
+        organizationName: "Clinique du Golfe",
+        contactName: "Claire Moreau",
+        email: "RH.Golfe@Test.local",
+        phone: "+971500000000",
+        specialtyNeeded: "Anesthésie-réanimation",
+        notes: "Rappeler Claire Moreau le matin.",
+        status: "shortlist_sent",
+      }),
+    ]);
+    expect(found.totals.clientBriefs).toBe(1);
+    // A mission is all this address left: the erasure has it to anonymise, so its button is offered.
+    expect(found.erasableRows).toBe(1);
+    expect(JSON.stringify(found)).not.toContain("Paul Direction");
+  });
+
+  it("exporte ses missions sans identifiant interne, et jamais les candidats de leur présélection", async () => {
+    const { brief } = seedShortlistedBrief();
+
+    const exported = await caller().admin.personalData.export({
+      email: "rh.golfe@test.local",
+    });
+    const content = JSON.parse(exported.content);
+    expect(content.clientBriefs).toEqual([
+      expect.objectContaining({
+        briefId: brief.brief_id,
+        organizationName: "Clinique du Golfe",
+        contactName: "Claire Moreau",
+        email: "RH.Golfe@Test.local",
+        requiredCertifications: "BLS, ACLS",
+        timeline: "Sous 3 mois",
+        status: "shortlist_sent",
+      }),
+    ]);
+    expect(content.clientBriefs[0]).not.toHaveProperty("id");
+    // The shortlist's candidates are third parties: neither their identity, nor their score, nor the association.
+    for (const text of [
+      "Amal",
+      "Haddad",
+      "amal.haddad",
+      "CVTIERS00001",
+      "applicationId",
+      "matchScore",
+      "Profil présenté",
+    ])
+      expect(exported.content).not.toContain(text);
+    expect(
+      JSON.parse(memory.rows(securityEvents)[0]!.metadata as string)
+    ).toMatchObject({ clientBriefs: 1 });
+    expectTracesWithoutPersonalData("rh.golfe", "Claire Moreau");
+  });
+
+  it("anonymise le contact de ses missions et garde la mission, ses exigences, ses dates et sa présélection, sans toucher à celles d’un autre", async () => {
+    const { brief, association } = seedShortlistedBrief();
+    const other = seedBrief({
+      email: "direction@test.local",
+      contact_name: "Paul Direction",
+    });
+    const before = {
+      brief: { ...brief },
+      other: { ...other },
+      association: { ...association },
+    };
+
+    const report = await caller().admin.personalData.erase({
+      email: "RH.GOLFE@test.local",
+    });
+    expect(report).toMatchObject({ clientBriefsAnonymised: 1 });
+
+    const byId = new Map(memory.rows(clientBriefs).map(row => [row.id, row]));
+    expect(byId.get(brief.id)).toEqual({
+      ...before.brief,
+      contact_name: "Anonymisé",
+      email: "",
+      phone: null,
+      notes: null,
+    });
+    expect(byId.get(brief.id)).toMatchObject({
+      brief_id: before.brief.brief_id,
+      organization_name: "Clinique du Golfe",
+      specialty_needed: "Anesthésie-réanimation",
+      brief_status: "shortlist_sent",
+      shortlist_sent_at: before.brief.shortlist_sent_at,
+    });
+    expect(byId.get(other.id)).toEqual(before.other);
+    // The shortlist, and the date each candidate agreed to be presented (RGPD-03), stay.
+    expect(memory.rows(clientBriefCandidates)).toEqual([before.association]);
+    expect(before.association.candidate_consent_at).not.toBeNull();
+
+    expect(
+      JSON.parse(memory.rows(securityEvents)[0]!.metadata as string)
+    ).toMatchObject({ clientBriefsAnonymised: 1 });
+    expectTracesWithoutPersonalData("rh.golfe", "Claire Moreau");
+    expect(
+      await caller().admin.personalData.find({ email: "rh.golfe@test.local" })
+    ).toMatchObject({
+      clientBriefs: [],
+      totals: { clientBriefs: 0 },
+      erasableRows: 0,
+    });
   });
 });

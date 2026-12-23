@@ -142,6 +142,45 @@ describe("RGPD-12 — traces des actions sur les données d’une personne", () 
     expect(html).toContain("更正患者电子邮箱（预约）");
   });
 
+  it("compte les missions employeur exportées et dont le contact est anonymisé, dans chaque langue", () => {
+    view.events = [
+      event(1, "admin_personal_data_erased", {
+        emailEventsDeleted: 0,
+        clientBriefsAnonymised: 2,
+        upcomingAppointmentsKept: 0,
+      }),
+      event(2, "admin_personal_data_exported", {
+        emailEvents: 0,
+        clientBriefs: 3,
+        recruitmentApplications: 0,
+      }),
+    ];
+    const labels = {
+      fr: [
+        "Suivis d’emails supprimés : 0 · Missions employeur anonymisées : 2 · Rendez-vous à venir conservés : 0",
+        "Suivis d’emails : 0 · Missions employeur : 3 · Candidatures : 0",
+      ],
+      en: [
+        "Email delivery events deleted: 0 · Employer missions anonymised: 2 · Upcoming appointments kept: 0",
+        "Email delivery events: 0 · Employer missions: 3 · Applications: 0",
+      ],
+      de: [
+        "Gelöschte E-Mail-Zustellereignisse: 0 · Anonymisierte Arbeitgeber-Missionen: 2 · Beibehaltene künftige Termine: 0",
+        "E-Mail-Zustellereignisse: 0 · Arbeitgeber-Missionen: 3 · Bewerbungen: 0",
+      ],
+      zh: [
+        "已删除邮件投递记录：0 · 已匿名化雇主需求：2 · 保留的未来预约：0",
+        "邮件投递记录：0 · 雇主需求：3 · 求职申请：0",
+      ],
+    };
+    for (const [language, [erased, exported]] of Object.entries(labels)) {
+      view.language = language;
+      const html = renderToStaticMarkup(createElement(SecurityOperationsTab));
+      expect(html, language).toContain(erased);
+      expect(html, language).toContain(exported);
+    }
+  });
+
   it("nomme le créneau retenu par une réservation en ligne et son auteur anonyme, dans chaque langue (ABUS-02)", () => {
     view.events = [event(1, "public_booking_hold_created", null, "anonymous")];
     const labels = {

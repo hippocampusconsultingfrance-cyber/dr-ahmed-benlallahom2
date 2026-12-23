@@ -22,6 +22,10 @@ describe("observabilité de sécurité multilingue", () => {
       expect(Object.keys(copy.counts)).toEqual(
         Object.keys(securityOperationsCopy.fr.counts)
       );
+      // The employer missions of a person's export and erasure (RGPD-12).
+      expect(Object.keys(copy.counts)).toEqual(
+        expect.arrayContaining(["clientBriefs", "clientBriefsAnonymised"])
+      );
       expect(Object.keys(copy.outcomes)).toEqual(
         Object.keys(securityOperationsCopy.fr.outcomes)
       );
