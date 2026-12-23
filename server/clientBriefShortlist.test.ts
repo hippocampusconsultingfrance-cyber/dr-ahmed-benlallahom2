@@ -3676,6 +3676,75 @@ describe("missions saisies et modifiées par l’administration, avec leur trace
     ]);
   });
 
+  it("refuse un téléphone ou une note saisis, vides à l’ouverture du formulaire, sur le contact anonymisé entre-temps, et laisse modifier le contact d’une mission inchangée (D2, D5)", async () => {
+    // Phone and notes empty when the form opened, before the erasure request.
+    const brief = seedBrief();
+    const id = brief.id as number;
+    // The erasure request answered meanwhile (D5): the contact anonymised,
+    // its empty phone and notes now NULL, as the form read them.
+    Object.assign(brief, {
+      contact_name: "Anonymisé",
+      email: "",
+      phone: null,
+      notes: null,
+    });
+    const anonymised = { ...brief };
+
+    // A phone, a note, or both typed in that form: refused, nothing written,
+    // no audit line. Written, they would be found by no GDPR search again,
+    // the mission's address being empty.
+    for (const typed of [
+      { phone: "+33 6 00 00 00 01" },
+      { notes: "Rappeler Mme Y le matin" },
+      { phone: "+33 6 00 00 00 01", notes: "Rappeler Mme Y le matin" },
+    ])
+      await expect(
+        refusalData(
+          admin().admin.clientBriefs.update({
+            id,
+            expected: seededFields,
+            ...typed,
+          })
+        )
+      ).resolves.toEqual({
+        code: "CONFLICT",
+        message: MISSION_CHANGED,
+        reason: "mission_changed",
+      });
+    expect(memory.rows(clientBriefs)).toEqual([anonymised]);
+    expect(memory.rows(recruitmentAuditLogs)).toEqual([]);
+
+    // The contact of a mission unchanged since the form opened: edited.
+    const unchanged = seedBrief({ brief_id: "BRIEF-CONTACT" });
+    await expect(
+      admin().admin.clientBriefs.update({
+        id: unchanged.id as number,
+        expected: seededFields,
+        contactName: "Rania Haddad",
+        phone: "+971 4 000 0000",
+        notes: "Rappeler Mme Y le matin",
+      })
+    ).resolves.toEqual({ success: true, changed: true });
+    expect(
+      memory.rows(clientBriefs).find(row => row.id === unchanged.id)
+    ).toMatchObject({
+      contact_name: "Rania Haddad",
+      email: "rh@test.local",
+      phone: "+971 4 000 0000",
+      notes: "Rappeler Mme Y le matin",
+    });
+    expect(memory.rows(clientBriefs).find(row => row.id === id)).toEqual(
+      anonymised
+    );
+    expect(auditMetadata()).toEqual([
+      {
+        event: "mission_updated",
+        briefId: unchanged.id,
+        changedFields: ["contactName", "phone", "notes"],
+      },
+    ]);
+  });
+
   it("garde le champ qu’un autre administrateur a modifié entre-temps, et refuse de l’écraser depuis un formulaire ouvert avant (D2)", async () => {
     const id = seedBrief().id as number;
     const update = (fields: Partial<MissionUpdate>) =>

@@ -1193,4 +1193,30 @@ describe("RGPD-12 — missions employeur (client_briefs)", () => {
       erasableRows: 0,
     });
   });
+
+  it("n’anonymise pas une mission dont le contact est devenu une autre personne entre la lecture de ses missions et l’effacement", async () => {
+    const { brief, association } = seedShortlistedBrief();
+    const newContact = {
+      contact_name: "Paul Direction",
+      email: "direction@test.local",
+      phone: "+971500000001",
+      notes: "Nouveau contact RH depuis janvier.",
+    };
+    // The mission's contact replaced in its edit form while the erasure runs:
+    // after the erasure read the address's missions, before its batch.
+    const record = memory.statements.push.bind(memory.statements);
+    vi.spyOn(memory.statements, "push").mockImplementation((...statements) => {
+      if (statements.some(({ sql }) => / from "appointments" /.test(sql)))
+        Object.assign(brief, newContact);
+      return record(...statements);
+    });
+    const replaced = { ...brief, ...newContact };
+
+    await caller().admin.personalData.erase({ email: "rh.golfe@test.local" });
+
+    // The new contact's mission is not wiped; nor its shortlist.
+    expect(memory.rows(clientBriefs)).toEqual([replaced]);
+    expect(memory.rows(clientBriefCandidates)).toEqual([association]);
+    expectTracesWithoutPersonalData("rh.golfe", "Claire Moreau");
+  });
 });

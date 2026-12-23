@@ -175,6 +175,9 @@ const briefCopy = {
       languagesHelp: "Séparées par des virgules, par exemple : Anglais, Arabe",
       consentWarning:
         "Des candidats ont donné leur accord pour cette mission telle qu’elle était décrite : si le pays ou la spécialité change, vérifiez que leur accord vaut toujours avant d’exporter la shortlist.",
+      emailChangeWarning:
+        "L’adresse du contact change : la recherche RGPD ne trouve une mission que par l’adresse email actuelle de son contact. Si le nom, le téléphone ou les notes sont ceux de l’ancien contact, mettez-les à jour ou videz-les.",
+      requiredLegend: "Les champs marqués * sont obligatoires.",
       cancel: "Annuler",
       save: "Enregistrer",
       created: "Mission créée",
@@ -365,6 +368,9 @@ const briefCopy = {
       languagesHelp: "Separated by commas, for example: English, Arabic",
       consentWarning:
         "Candidates agreed to be presented for this mission as it was described: if the country or the specialty changes, check that their agreement still holds before exporting the shortlist.",
+      emailChangeWarning:
+        "The contact’s address is changing: the GDPR search finds a mission only by its contact’s current email address. If the name, phone or notes are the former contact’s, update or clear them.",
+      requiredLegend: "Fields marked * are required.",
       cancel: "Cancel",
       save: "Save",
       created: "Mission created",
@@ -556,6 +562,9 @@ const briefCopy = {
       languagesHelp: "Durch Kommas getrennt, zum Beispiel: Englisch, Arabisch",
       consentWarning:
         "Kandidaten haben der Vorstellung für diese Mission in ihrer bisherigen Beschreibung zugestimmt: Wenn sich das Land oder das Fachgebiet ändert, prüfen Sie vor dem Export der Shortlist, ob ihre Zustimmung weiterhin gilt.",
+      emailChangeWarning:
+        "Die Adresse des Kontakts ändert sich: Die DSGVO-Suche findet eine Mission nur über die aktuelle E-Mail-Adresse ihres Kontakts. Wenn Name, Telefon oder Notizen zum früheren Kontakt gehören, aktualisieren oder leeren Sie sie.",
+      requiredLegend: "Mit * gekennzeichnete Felder sind Pflichtfelder.",
       cancel: "Abbrechen",
       save: "Speichern",
       created: "Mission erstellt",
@@ -737,6 +746,9 @@ const briefCopy = {
       languagesHelp: "用逗号分隔，例如：英语, 阿拉伯语",
       consentWarning:
         "已有候选人按此前的描述同意被推荐至此任务：如国家或专业发生变化，请在导出候选名单前确认其同意仍然有效。",
+      emailChangeWarning:
+        "联系人的邮箱地址将被更改：GDPR 搜索只能通过联系人当前的邮箱地址找到任务。如果姓名、电话或备注属于原联系人，请更新或清空它们。",
+      requiredLegend: "标有 * 的字段为必填项。",
       cancel: "取消",
       save: "保存",
       created: "任务已创建",

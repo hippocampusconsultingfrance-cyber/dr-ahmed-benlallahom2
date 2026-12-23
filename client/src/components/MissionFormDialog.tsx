@@ -53,6 +53,8 @@ export type MissionFormCopy = {
   description: string;
   notes: string;
   consentWarning: string;
+  emailChangeWarning: string;
+  requiredLegend: string;
   cancel: string;
   save: string;
   created: string;
@@ -144,15 +146,22 @@ export default function MissionFormDialog({
     },
     onError: error => toast.error(refusalMessage(error)),
   });
+  // The mission and its candidates read again before the form closes (it
+  // stays pending meanwhile): « Modifier », reopened at once, never starts
+  // from the mission as it was, which the server would refuse as changed.
+  const readMissionAgain = () =>
+    Promise.all([
+      utils.admin.clientBriefs.list.invalidate(),
+      utils.admin.clientBriefs.candidates.invalidate(),
+    ]);
   const update = trpc.admin.clientBriefs.update.useMutation({
-    onSuccess: result => {
+    onSuccess: async result => {
       toast.success(result.changed ? copy.updated : copy.unchanged);
       // Its candidates are ranked again against the criteria saved.
-      void utils.admin.clientBriefs.list.invalidate();
-      void utils.admin.clientBriefs.candidates.invalidate();
+      await readMissionAgain();
       onClose();
     },
-    onError: (error, variables) => {
+    onError: async (error, variables) => {
       toast.error(refusalMessage(error));
       if (error.data?.reason === "mission_not_found") {
         onMissionGone(variables.id);
@@ -162,8 +171,7 @@ export default function MissionFormDialog({
       // admin's edit): nothing was saved; read again, the form reopens with
       // the mission as it is now.
       if (error.data?.reason === "mission_changed") {
-        void utils.admin.clientBriefs.list.invalidate();
-        void utils.admin.clientBriefs.candidates.invalidate();
+        await readMissionAgain();
         onClose();
       }
     },
@@ -176,6 +184,12 @@ export default function MissionFormDialog({
     form.specialtyNeeded.trim() !== initial.specialtyNeeded.trim();
   const showConsentWarning =
     brief !== null && consentedCount > 0 && scopeChanged;
+  // D5: the GDPR search finds a mission by its contact's current address
+  // only (case ignored); the former contact's other details, left as they
+  // are, would no longer be found under either address.
+  const showEmailChangeWarning =
+    brief !== null &&
+    form.email.trim().toLowerCase() !== initial.email.trim().toLowerCase();
 
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -225,6 +239,8 @@ export default function MissionFormDialog({
           className="mb-1 block text-sm text-muted-foreground"
         >
           {label}
+          {/* Visible only: the field's required attribute tells a screen reader. */}
+          {options.required && <span aria-hidden="true">{" *"}</span>}
         </label>
         {options.multiline ? (
           <textarea {...props} className={textareaClass} />
@@ -273,6 +289,7 @@ export default function MissionFormDialog({
           </DialogDescription>
         </DialogHeader>
         <form onSubmit={submit} className="space-y-4 wrap-anywhere">
+          <p className="text-xs text-muted-foreground">{copy.requiredLegend}</p>
           <div className="grid gap-4 sm:grid-cols-2">
             {field("organizationName", copy.organization, {
               maxLength: 180,
@@ -332,6 +349,14 @@ export default function MissionFormDialog({
               className="rounded-md border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-800 dark:text-amber-200"
             >
               {copy.consentWarning}
+            </p>
+          )}
+          {showEmailChangeWarning && (
+            <p
+              role="status"
+              className="rounded-md border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-800 dark:text-amber-200"
+            >
+              {copy.emailChangeWarning}
             </p>
           )}
           <DialogFooter>

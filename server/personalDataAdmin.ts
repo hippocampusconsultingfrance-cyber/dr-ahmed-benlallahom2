@@ -589,11 +589,17 @@ export async function erasePersonalData(input: {
       : []),
     ...(briefIds.length
       ? [
-          // The contact only: the mission and its shortlist stay.
+          // The contact only: the mission and its shortlist stay. Still this
+          // address's: a mission given another contact since keeps them.
           db
             .update(clientBriefs)
             .set(anonymisedClientBriefContactFields())
-            .where(inArray(clientBriefs.id, briefIds)),
+            .where(
+              and(
+                inArray(clientBriefs.id, briefIds),
+                sameEmail(clientBriefs.email, input.email)
+              )
+            ),
         ]
       : []),
   ]);

@@ -25,6 +25,9 @@ describe("briefs Employeurs multilingues", () => {
     // One missionForm block per language (fr, en, de, zh), each with its field refusals.
     expect(source.match(/^ {4}missionForm: \{$/gm)).toHaveLength(4);
     expect(source.match(/^ {6}refusals: \{$/gm)).toHaveLength(4);
+    // What « * » means, and what a contact address changed implies (D5).
+    expect(source.match(/^ {6}requiredLegend: "/gm)).toHaveLength(4);
+    expect(source.match(/^ {6}emailChangeWarning:$/gm)).toHaveLength(4);
     expect(source).toContain("{copy.missionForm.newMission}");
     expect(source).toContain("{copy.missionForm.edit}");
     expect(source).toContain("copy={missionFormCopy}");

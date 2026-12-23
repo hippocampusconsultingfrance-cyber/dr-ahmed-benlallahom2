@@ -112,6 +112,18 @@ const missionFieldsRead = z.object({
 const comparedMissionValue = (value: string | number | null) =>
   value === "" ? null : value;
 
+/**
+ * The contact of a mission, the fields an erasure request anonymises (D5):
+ * checked together. A phone or a note empty when the form opened is still
+ * empty once anonymised, so only the others say the contact was erased.
+ */
+const MISSION_CONTACT_FIELDS: ReadonlyArray<(typeof MISSION_FIELDS)[number]> = [
+  "contactName",
+  "email",
+  "phone",
+  "notes",
+];
+
 // Employer mission briefs and their human-reviewed candidate associations.
 export const adminClientBriefsRouter = router({
   list: adminProcedure.query(async () => {
@@ -154,10 +166,11 @@ export const adminClientBriefsRouter = router({
   // of those, only the ones that differ from the row are written, with an
   // audit line that names them, never their values (the contact's name,
   // address and phone, the free text: personal data, in a table no retention
-  // purge reaches). A field to write that changed since the form read it, a
-  // contact anonymised after an erasure request (D5) or another admin's
-  // edit, refuses the whole edit with the reason mission_changed: a form
-  // opened before never writes back an erased contact nor reverts another
+  // purge reaches). A field to write that changed since the form read it (a
+  // contact field: any of the contact's four), a contact anonymised after an
+  // erasure request (D5) or another admin's edit, refuses the whole edit
+  // with the reason mission_changed: a form opened before never writes back
+  // an erased contact, nor a phone or a note onto it, nor reverts another
   // edit. Its reference, status and dates are never touched. Nothing
   // changed, nothing is written.
   update: adminProcedure
@@ -204,8 +217,16 @@ export const adminClientBriefsRouter = router({
           comparedMissionValue(brief[field]) !==
             comparedMissionValue(input[field])
       );
+      // A contact field to write: the whole contact must be as the form read
+      // it, never a phone or a note written onto a contact anonymised since,
+      // which no GDPR search could find again, its address being empty.
+      const checkedFields = changedFields.some(field =>
+        MISSION_CONTACT_FIELDS.includes(field)
+      )
+        ? [...new Set([...changedFields, ...MISSION_CONTACT_FIELDS])]
+        : changedFields;
       if (
-        changedFields.some(
+        checkedFields.some(
           field =>
             comparedMissionValue(brief[field]) !==
             comparedMissionValue(input.expected[field])

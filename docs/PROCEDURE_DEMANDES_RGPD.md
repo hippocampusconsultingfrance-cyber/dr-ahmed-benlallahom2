@@ -148,7 +148,10 @@ expressément.
   restent, avec la date d’accord de chaque candidat présenté, preuve qu’il
   avait accepté d’être présenté pour cette mission. Aucune durée de
   conservation n’est encore fixée pour les missions (à décider par le
-  responsable) : aucune suppression automatique ne les vise.
+  responsable) : aucune suppression automatique ne les vise. La recherche,
+  l’export et l’effacement ne trouvent une mission que par l’adresse email
+  actuelle de son contact : un ancien contact, remplacé depuis dans le
+  formulaire de la mission, ne la retrouve plus par son adresse.
 
 ## 5. Suppressions automatiques
 

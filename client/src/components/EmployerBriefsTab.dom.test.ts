@@ -52,6 +52,9 @@ const server = vi.hoisted(() => ({
   language: "fr" as "fr" | "en" | "de" | "zh",
   briefs: [] as Brief[],
   briefsRefusal: null as null | Error,
+  // Held while set: the list read again slowly, as on a slow connection.
+  briefsGate: null as null | Promise<void>,
+  briefsReads: 0,
   candidates: new Map<
     number,
     Array<{
@@ -169,6 +172,8 @@ vi.mock("@/lib/trpc", async () => {
               useQuery({
                 queryKey: ["clientBriefs.list"],
                 queryFn: async () => {
+                  server.briefsReads += 1;
+                  if (server.briefsGate) await server.briefsGate;
                   if (server.briefsRefusal) throw server.briefsRefusal;
                   return server.briefs.map(brief => ({ ...brief }));
                 },
@@ -283,6 +288,8 @@ beforeEach(() => {
   server.language = "fr";
   server.briefs = [brief(1, "Clinique du Nord"), brief(7, "Hôpital du Golfe")];
   server.briefsRefusal = null;
+  server.briefsGate = null;
+  server.briefsReads = 0;
   server.candidates = new Map([
     [1, [{ id: 13, firstName: "Jean", lastName: "Martin" }]],
     [
@@ -751,10 +758,12 @@ describe("missions saisies et modifiées depuis l’onglet Missions (D1, D2)", (
   } as const;
   const CONSENT_WARNING =
     "Des candidats ont donné leur accord pour cette mission telle qu’elle était décrite : si le pays ou la spécialité change, vérifiez que leur accord vaut toujours avant d’exporter la shortlist.";
+  // A required field's label ends with its visible « * », hidden from screen
+  // readers, which the field's required attribute tells.
   const fieldOf = (dialog: HTMLElement) => (label: string) =>
-    within(dialog).getByLabelText(label) as
-      | HTMLInputElement
-      | HTMLTextAreaElement;
+    within(dialog).getByLabelText(
+      content => content === label || content === `${label} *`
+    ) as HTMLInputElement | HTMLTextAreaElement;
   const type = (field: HTMLInputElement | HTMLTextAreaElement, value: string) =>
     fireEvent.change(field, { target: { value } });
 
@@ -992,6 +1001,235 @@ describe("missions saisies et modifiées depuis l’onglet Missions (D1, D2)", (
     expect(fieldOf(dialog)("Contact").value).toBe("Anonymisé");
     expect(fieldOf(dialog)("Email").value).toBe("");
   });
+
+  /** The list read again slowly from now on; returns what lets that read finish. */
+  const holdBriefsReads = () => {
+    let release!: () => void;
+    server.briefsGate = new Promise<void>(resolve => {
+      release = () => {
+        server.briefsGate = null;
+        resolve();
+      };
+    });
+    return release;
+  };
+  /** Once the list is being read again, a moment for a form closed too early to leave the screen. */
+  const whileBriefsRead = async (readsBefore: number) => {
+    await waitFor(() =>
+      expect(server.briefsReads).toBeGreaterThan(readsBefore)
+    );
+    await act(() => new Promise(resolve => setTimeout(resolve, 20)));
+  };
+
+  it("garde le formulaire ouvert jusqu’à la relecture de la liste : « Modifier », rouvert aussitôt après l’enregistrement, montre la mission enregistrée et laisse changer encore le même champ (D2)", async () => {
+    server.update = vi.fn(
+      async (input: { id: number; requiredLanguages?: string }) => {
+        server.briefs = server.briefs.map(entry =>
+          entry.id === input.id
+            ? { ...entry, requiredLanguages: input.requiredLanguages ?? null }
+            : entry
+        );
+        return { success: true, changed: true };
+      }
+    );
+    mount();
+    await openMission("Hôpital du Golfe");
+    await screen.findByText("Amal Haddad");
+    fireEvent.click(screen.getByRole("button", { name: "Modifier" }));
+    let dialog = await screen.findByRole("dialog", {
+      name: "Modifier la mission",
+    });
+    type(fieldOf(dialog)("Langues requises"), "Anglais");
+
+    const release = holdBriefsReads();
+    const readsBefore = server.briefsReads;
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: "Enregistrer" })
+    );
+    // Saved, the list not read again yet: the form stays open, its buttons
+    // disabled, so that « Modifier » cannot reopen the mission as it was.
+    await whileBriefsRead(readsBefore);
+    expect(server.update).toHaveBeenCalledTimes(1);
+    expect(
+      screen.getByRole("dialog", { name: "Modifier la mission" })
+    ).toBeTruthy();
+    expect(
+      (
+        within(dialog).getByRole("button", {
+          name: "Enregistrer",
+        }) as HTMLButtonElement
+      ).disabled
+    ).toBe(true);
+    release();
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(server.toasts).toEqual([["success", "Mission mise à jour"]]);
+
+    // Reopened at once: the mission as saved, and the same field changed
+    // again is sent against the value saved, which the server accepts.
+    fireEvent.click(screen.getByRole("button", { name: "Modifier" }));
+    dialog = await screen.findByRole("dialog", {
+      name: "Modifier la mission",
+    });
+    expect(fieldOf(dialog)("Langues requises").value).toBe("Anglais");
+    type(fieldOf(dialog)("Langues requises"), "Anglais, Arabe");
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: "Enregistrer" })
+    );
+    await waitFor(() => expect(server.update).toHaveBeenCalledTimes(2));
+    expect(server.update).toHaveBeenLastCalledWith({
+      id: 7,
+      requiredLanguages: "Anglais, Arabe",
+      expected: expect.objectContaining({ requiredLanguages: "Anglais" }),
+    });
+  });
+
+  it("garde le formulaire ouvert jusqu’à la relecture de la liste après un refus mission_changed : rouvert aussitôt, il montre la mission telle qu’elle est maintenant (D5)", async () => {
+    server.update = vi.fn(async () => {
+      // Its contact anonymised meanwhile, after an erasure request.
+      server.briefs = server.briefs.map(entry =>
+        entry.id === 7
+          ? { ...entry, contactName: "Anonymisé", email: "" }
+          : entry
+      );
+      throw refusal("CONFLICT", "mission_changed");
+    });
+    mount();
+    await openMission("Hôpital du Golfe");
+    await screen.findByText("Amal Haddad");
+    fireEvent.click(screen.getByRole("button", { name: "Modifier" }));
+    let dialog = await screen.findByRole("dialog", {
+      name: "Modifier la mission",
+    });
+    type(fieldOf(dialog)("Langues requises"), "Anglais");
+
+    const release = holdBriefsReads();
+    const readsBefore = server.briefsReads;
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: "Enregistrer" })
+    );
+    await whileBriefsRead(readsBefore);
+    expect(server.toasts).toEqual([["error", MISSION_CHANGED.fr]]);
+    expect(
+      screen.getByRole("dialog", { name: "Modifier la mission" })
+    ).toBeTruthy();
+    release();
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+    fireEvent.click(screen.getByRole("button", { name: "Modifier" }));
+    dialog = await screen.findByRole("dialog", {
+      name: "Modifier la mission",
+    });
+    expect(fieldOf(dialog)("Contact").value).toBe("Anonymisé");
+    expect(fieldOf(dialog)("Email").value).toBe("");
+  });
+
+  const REQUIRED_LEGEND = {
+    fr: "Les champs marqués * sont obligatoires.",
+    en: "Fields marked * are required.",
+    de: "Mit * gekennzeichnete Felder sind Pflichtfelder.",
+    zh: "标有 * 的字段为必填项。",
+  } as const;
+  const EMAIL_CHANGE_WARNING = {
+    fr: "L’adresse du contact change : la recherche RGPD ne trouve une mission que par l’adresse email actuelle de son contact. Si le nom, le téléphone ou les notes sont ceux de l’ancien contact, mettez-les à jour ou videz-les.",
+    en: "The contact’s address is changing: the GDPR search finds a mission only by its contact’s current email address. If the name, phone or notes are the former contact’s, update or clear them.",
+    de: "Die Adresse des Kontakts ändert sich: Die DSGVO-Suche findet eine Mission nur über die aktuelle E-Mail-Adresse ihres Kontakts. Wenn Name, Telefon oder Notizen zum früheren Kontakt gehören, aktualisieren oder leeren Sie sie.",
+    zh: "联系人的邮箱地址将被更改：GDPR 搜索只能通过联系人当前的邮箱地址找到任务。如果姓名、电话或备注属于原联系人，请更新或清空它们。",
+  } as const;
+
+  it("marque d’un « * » visible, masqué aux lecteurs d’écran, les champs obligatoires, et seulement eux, et dit ce qu’il signifie (D2)", async () => {
+    mount();
+    await screen.findByText("Clinique du Nord");
+    fireEvent.click(screen.getByRole("button", { name: "Nouvelle mission" }));
+    const dialog = await screen.findByRole("dialog", {
+      name: "Nouvelle mission",
+    });
+
+    expect(within(dialog).getByText(REQUIRED_LEGEND.fr)).toBeTruthy();
+    const marked = Array.from(dialog.querySelectorAll("label"))
+      .filter(label => label.textContent!.endsWith(" *"))
+      .map(label => label.htmlFor.split("-").pop());
+    const required = Array.from(
+      dialog.querySelectorAll<HTMLInputElement>("input, textarea")
+    )
+      .filter(field => field.required)
+      .map(field => field.name);
+    expect(marked).toEqual([
+      "organizationName",
+      "contactName",
+      "email",
+      "targetEnvironment",
+      "specialtyNeeded",
+      "country",
+    ]);
+    expect(required).toEqual(marked);
+    for (const label of dialog.querySelectorAll("label"))
+      if (label.textContent!.endsWith(" *"))
+        expect(label.lastElementChild!.getAttribute("aria-hidden")).toBe(
+          "true"
+        );
+    // The field's name for a screen reader is its label, without the marker.
+    expect(within(dialog).getByRole("textbox", { name: "Établissement" })).toBe(
+      fieldOf(dialog)("Établissement")
+    );
+  });
+
+  it("avertit l’admin, dans le formulaire, quand une modification change l’adresse du contact : la recherche RGPD ne trouve la mission que par l’adresse actuelle (D2, D5)", async () => {
+    mount();
+    await openMission("Hôpital du Golfe");
+    await screen.findByText("Amal Haddad");
+    fireEvent.click(screen.getByRole("button", { name: "Modifier" }));
+    const dialog = await screen.findByRole("dialog", {
+      name: "Modifier la mission",
+    });
+    const field = fieldOf(dialog);
+    expect(within(dialog).queryByText(EMAIL_CHANGE_WARNING.fr)).toBeNull();
+    type(field("Contact"), "Paul Direction");
+    expect(within(dialog).queryByText(EMAIL_CHANGE_WARNING.fr)).toBeNull();
+    type(field("Email"), "direction@test.local");
+    expect(within(dialog).getByText(EMAIL_CHANGE_WARNING.fr)).toBeTruthy();
+    type(field("Email"), "rh@test.local");
+    expect(within(dialog).queryByText(EMAIL_CHANGE_WARNING.fr)).toBeNull();
+    cleanup();
+
+    // Never for a new mission: it has no former contact.
+    mount();
+    await screen.findByText("Clinique du Nord");
+    fireEvent.click(screen.getByRole("button", { name: "Nouvelle mission" }));
+    const created = await screen.findByRole("dialog", {
+      name: "Nouvelle mission",
+    });
+    type(fieldOf(created)("Email"), "direction@test.local");
+    expect(within(created).queryByText(EMAIL_CHANGE_WARNING.fr)).toBeNull();
+  });
+
+  it.each([
+    ["fr", "Voir les profils", "Modifier", "Modifier la mission"],
+    ["en", "View profiles", "Edit", "Edit mission"],
+    ["de", "Profile anzeigen", "Bearbeiten", "Mission bearbeiten"],
+    ["zh", "查看候选人", "编辑", "编辑任务"],
+  ] as const)(
+    "dit, dans la langue de l’administration, ce que signifie « * » et ce qu’implique une adresse de contact changée (%s)",
+    async (language, viewProfiles, edit, editTitle) => {
+      server.language = language;
+      mount();
+      const card = (await screen.findByText("Hôpital du Golfe")).closest(
+        "article"
+      )!;
+      fireEvent.click(within(card).getByRole("button", { name: viewProfiles }));
+      await screen.findByText("Amal Haddad");
+      fireEvent.click(screen.getByRole("button", { name: edit }));
+      const dialog = await screen.findByRole("dialog", { name: editTitle });
+
+      expect(within(dialog).getByText(REQUIRED_LEGEND[language])).toBeTruthy();
+      type(
+        dialog.querySelector<HTMLInputElement>('input[name="email"]')!,
+        "direction@test.local"
+      );
+      expect(
+        within(dialog).getByText(EMAIL_CHANGE_WARNING[language])
+      ).toBeTruthy();
+    }
+  );
 
   it.each([
     [
