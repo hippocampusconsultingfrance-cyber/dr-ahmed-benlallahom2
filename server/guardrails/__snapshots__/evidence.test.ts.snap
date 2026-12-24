@@ -1,0 +1,23 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`vérification des citations du site, identique à l’instantané pris avant le déplacement > verifyCvEvidence et escapeCvPageMarkers : 6 000 cas tirés au hasard 1`] = `
+{
+  "cases": 6000,
+  "sha256": "b50afe858ff585e19b8ed67a4f108846c37f5b84f667597868d2e4e4b4fdcf2a",
+  "verified": 495,
+}
+`;
+
+exports[`vérification des citations du site, identique à l’instantané pris avant le déplacement > verifyCvEvidence et escapeCvPageMarkers : cas écrits 1`] = `
+{
+  "accentsAndPunctuation": true,
+  "escaped": "[DOCUMENT PAGE 3] [DOCUMENT PAGE 12] [DOCUMENT PAGE 7] [PAGE x] [DOCUMENT PAGE 4]",
+  "fiveLetters": false,
+  "fourIdeographs": true,
+  "missingPage": false,
+  "noPageForMarkedSource": false,
+  "sectionForUnmarkedSource": true,
+  "threeIdeographs": false,
+  "wrongPage": false,
+}
+`;

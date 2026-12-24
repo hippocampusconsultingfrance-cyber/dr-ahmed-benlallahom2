@@ -1,4 +1,3 @@
-import { randomBytes } from "node:crypto";
 import { and, eq, isNotNull, isNull, ne, sql } from "drizzle-orm";
 import { generateText, Output } from "ai";
 import { z } from "zod";
@@ -9,6 +8,19 @@ import {
   cvCandidateLanguages,
 } from "../drizzle/schema";
 import { getDb } from "./db";
+import {
+  escapePageMarkers,
+  evidenceAffirmsClaims,
+  evidenceContainsClaims,
+  evidenceSegmentsContainingClaims,
+  locationPage,
+  normalizeEvidenceText,
+  quotePlaces,
+  quotesAreApart,
+  UNSPACED_SCRIPT,
+  verifyQuote,
+} from "./guardrails/evidence";
+import { neutralizeTags, newTagId, tagBlock } from "./guardrails/externalText";
 import {
   declaredCertificationNames,
   latestCertificationExpiry,
@@ -338,211 +350,30 @@ const cleanText = (value: string): string =>
     .replace(/\n{3,}/g, "\n\n")
     .trim();
 
-/** Prevent document-controlled text from impersonating our trusted page boundaries. */
-export const escapeCvPageMarkers = (value: string): string =>
-  value.replace(/\[PAGE\s+(\d+)\]/gi, "[DOCUMENT PAGE $1]");
+/** Prevent document-controlled text from impersonating our trusted page boundaries (server/guardrails/evidence.ts). */
+export const escapeCvPageMarkers = escapePageMarkers;
 
 /**
  * IA-05: what the candidate wrote (the form, the CV, a vault document) is
  * given to the AI between tags the server writes, with an id drawn for each
  * request, and the instructions say that it is data, never an instruction.
+ * The lenient reader of those tags is shared with the robot
+ * (server/guardrails/externalText.ts).
  */
 const CANDIDATE_DATA_TAG = "donnees_candidat";
 /**
- * Characters a reader could take for those of our tag (IA-05), beyond what
- * the compatibility form already brings back (the full width letters, < and
- * >): the angle brackets and slashes that look like ours (〈〉 ⟨⟩ ‹› ❮❯ ❬❭ ❰❱
- * 《》 ⟪⟫…), and the Cyrillic or Greek letters drawn like those of its name.
+ * The tags the candidate's text may not feign: ours, opening or closing,
+ * whatever its spacing or the dash between its words, read as the site has
+ * always read it (`legacyReading`, pinned by the snapshots of
+ * server/guardrails/externalText.test.ts).
  */
-const TAG_LOOKALIKES = new Map<string, string>([
-  ...[
-    0x3008, 0x27e8, 0x2039, 0x02c2, 0x1438, 0x276e, 0x29fc, 0x276c, 0x2770,
-    0x300a, 0x27ea,
-  ].map(code => [String.fromCodePoint(code), "<"] as const),
-  ...[
-    0x3009, 0x27e9, 0x203a, 0x02c3, 0x1433, 0x276f, 0x29fd, 0x276d, 0x2771,
-    0x300b, 0x27eb,
-  ].map(code => [String.fromCodePoint(code), ">"] as const),
-  ...[0x2215, 0x2044, 0x29f8].map(
-    code => [String.fromCodePoint(code), "/"] as const
-  ),
-  ...(
-    [
-      [0x0430, "a"],
-      [0x03b1, "a"],
-      [0x0251, "a"],
-      [0x0441, "c"],
-      [0x03f2, "c"],
-      [0x0501, "d"],
-      [0x0435, "e"],
-      [0x0456, "i"],
-      [0x03b9, "i"],
-      [0x0131, "i"],
-      [0x043e, "o"],
-      [0x03bf, "o"],
-      [0x0455, "s"],
-      [0x0578, "n"],
-    ] as const
-  ).map(([code, letter]) => [String.fromCodePoint(code), letter] as const),
-]);
-/** An HTML entity a reader could decode into a character of the tag: any numeric one, and the named ones for < > / _ -. */
-const TAG_ENTITY = new RegExp(
-  "&(?:#(\\d{1,7})|#x([\\da-f]{1,6})|(lt|gt|sol|lowbar|hyphen|dash));?",
-  "iy"
-);
-const NAMED_TAG_ENTITIES: Record<string, string> = {
-  lt: "<",
-  gt: ">",
-  sol: "/",
-  lowbar: "_",
-  hyphen: "-",
-  dash: "-",
-};
+const CANDIDATE_DATA_TAGS = [CANDIDATE_DATA_TAG];
 
-function decodedTagEntity(entity: RegExpExecArray) {
-  if (entity[3]) return NAMED_TAG_ENTITIES[entity[3].toLowerCase()]!;
-  const code = entity[1] ? Number(entity[1]) : parseInt(entity[2]!, 16);
-  return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : "";
-}
-
-/**
- * Accents and format characters (zero width space, soft hyphen, word joiner…),
- * which a reader skips, and the blank letters drawn as nothing: the Hangul
- * fillers (U+115F, U+1160, U+3164, U+FFA0) and the blank Braille pattern.
- */
-const MARK_OR_FORMAT = new RegExp(
-  "[\\p{M}\\p{Cf}\\u115f\\u1160\\u3164\\uffa0\\u2800]",
-  "gu"
-);
-/**
- * The tag characters U+E0020 to U+E007E: invisible, each the copy of an ASCII
- * character (« ASCII smuggling »), which a model may read as that character,
- * or skip as the format characters they are.
- */
-const TAG_CHARACTER_FIRST = 0xe0020;
-const TAG_CHARACTER_LAST = 0xe007e;
-const TAG_CHARACTER = new RegExp("[\\u{e0020}-\\u{e007e}]", "u");
-
-/**
- * The candidate's text as a lenient reader of our tag would read it (IA-05):
- * entities decoded, in compatibility form, without accents, format
- * characters (zero width space, soft hyphen, word joiner…), blank letters or
- * case, look-alikes replaced; the tag characters read as their ASCII
- * (`tagCharactersAsAscii`) or, as the other format characters, skipped.
- * `starts` and `ends` give, for each character of `text`, the part of the
- * original text it was read from.
- */
-function readAsTag(value: string, tagCharactersAsAscii: boolean) {
-  const read = new Map<string, string>();
-  const readCharacter = (character: string) => {
-    let reading = read.get(character);
-    if (reading === undefined) {
-      const code = character.codePointAt(0)!;
-      const shown =
-        tagCharactersAsAscii &&
-        code >= TAG_CHARACTER_FIRST &&
-        code <= TAG_CHARACTER_LAST
-          ? String.fromCodePoint(code - 0xe0000)
-          : character;
-      reading = Array.from(
-        shown.normalize("NFKD").replace(MARK_OR_FORMAT, "").toLowerCase(),
-        letter => TAG_LOOKALIKES.get(letter) ?? letter
-      ).join("");
-      read.set(character, reading);
-    }
-    return reading;
-  };
-  let text = "";
-  const starts: number[] = [];
-  const ends: number[] = [];
-  for (let index = 0; index < value.length; ) {
-    // ASCII but « & », the most of a CV: read as it is, lowercased.
-    const code = value.charCodeAt(index);
-    if (code < 0x80 && code !== 0x26) {
-      text +=
-        code >= 0x41 && code <= 0x5a
-          ? String.fromCharCode(code + 0x20)
-          : value[index];
-      starts.push(index);
-      ends.push(index + 1);
-      index += 1;
-      continue;
-    }
-    TAG_ENTITY.lastIndex = index;
-    const entity = value[index] === "&" ? TAG_ENTITY.exec(value) : null;
-    const source = entity
-      ? decodedTagEntity(entity)
-      : String.fromCodePoint(value.codePointAt(index)!);
-    const length = entity ? entity[0].length : source.length;
-    const reading = Array.from(source, readCharacter).join("");
-    for (let unit = 0; unit < reading.length; unit += 1) {
-      starts.push(index);
-      ends.push(index + length);
-    }
-    text += reading;
-    index += length;
-  }
-  return { text, starts, ends };
-}
-
-/**
- * Our tag in the candidate's text as readAsTag reads it, opening or closing,
- * whatever its spacing or the dash between its words, with its attributes up
- * to its closing bracket.
- */
-const CANDIDATE_DATA_TAG_READ = new RegExp(
-  "<[\\s/\\\\]*donne{1,2}s?[\\s\\p{Pd}\\p{Pc}]*candidats?(?:[^<>\\n]{0,200}?>)?",
-  "gu"
-);
-/** A line of three dashes or more (« --- », « ——— », « ___ »), which delimited the CV in earlier prompts and could feign its end. */
-const SEPARATOR_LINE = new RegExp(
-  "^[ \\t]*[\\p{Pd}\\p{Pc}]{3,}[ \\t]*$",
-  "gmu"
-);
-
-/** Where the tags of this reading of the candidate's text lie in the original text. */
-function candidateDataTagSpans(value: string, tagCharactersAsAscii: boolean) {
-  const reading = readAsTag(value, tagCharactersAsAscii);
-  return Array.from(
-    reading.text.matchAll(CANDIDATE_DATA_TAG_READ),
-    match =>
-      [
-        reading.starts[match.index]!,
-        reading.ends[match.index + match[0].length - 1]!,
-      ] as const
-  );
-}
-
-/**
- * `value` with what reads as our tag replaced, in the original text, by a
- * mark. With tag characters, in both readings of them: a reader that skips
- * them sees « </donnees_candidat> » in « </donn\u{E0078}ees_candidat> », one
- * that reads their ASCII sees it in the tag written in them.
- */
-function withoutCandidateDataTags(value: string) {
-  const spans = [
-    ...candidateDataTagSpans(value, true),
-    ...(TAG_CHARACTER.test(value) ? candidateDataTagSpans(value, false) : []),
-  ].sort(([left], [right]) => left - right);
-  let result = "";
-  let kept = 0;
-  for (const [start, end] of spans) {
-    // A tag both readings find, or that overlaps one already marked, is one mark.
-    if (start < kept) {
-      kept = Math.max(kept, end);
-      continue;
-    }
-    result += `${value.slice(kept, start)}[balise retirée]`;
-    kept = end;
-  }
-  return result + value.slice(kept);
-}
-
-export const newCandidateDataId = () => randomBytes(9).toString("base64url");
+export const newCandidateDataId = () => newTagId();
 
 /** The candidate's text, unable to close the tags around it or to open others. */
 export const neutralizeCandidateData = (value: string): string =>
-  withoutCandidateDataTags(value).replace(SEPARATOR_LINE, "- - -");
+  neutralizeTags(value, CANDIDATE_DATA_TAGS, { legacyReading: true });
 
 /** `content` from the candidate, between the server's tags of id `id`; `source` says what it is (formulaire, cv, document…). */
 export const candidateDataBlock = (
@@ -550,7 +381,14 @@ export const candidateDataBlock = (
   source: string,
   content: string
 ): string =>
-  `<${CANDIDATE_DATA_TAG} id="${id}" source="${source}">\n${neutralizeCandidateData(content)}\n</${CANDIDATE_DATA_TAG} id="${id}">`;
+  tagBlock({
+    tag: CANDIDATE_DATA_TAG,
+    neutralized: CANDIDATE_DATA_TAGS,
+    id,
+    source,
+    content,
+    legacyReading: true,
+  });
 
 /** The instruction that goes with those tags, in the system prompt; `what` names the data (« formulaire et CV »). */
 export const candidateDataInstruction = (id: string, what: string): string =>
@@ -1325,272 +1163,6 @@ type EvidenceBearing = {
   evidenceVerified: boolean;
 };
 
-// Arabic (، ؛ ؟) and Chinese (、 。 《 》 「 」…) punctuation separates words too (INTL-02).
-const normalizeEvidenceText = (value: string) =>
-  value
-    .normalize("NFKD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .toLocaleLowerCase()
-    .replace(
-      /[\s.,;:!?()[\]{}'"«»“”‘’/\\|_+=*•·—–\-،؛؟、。《》「」『』【】]+/g,
-      " "
-    )
-    .trim();
-
-/** Chinese and Japanese write words without spaces: a value with ideographs is looked up as is (INTL-02). */
-const UNSPACED_SCRIPT =
-  /[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]/;
-
-function sourcePageText(sourceText: string, pageNumber: number): string | null {
-  const markerPattern = /\[PAGE\s+(\d+)\]/gi;
-  const markers: Array<{
-    pageNumber: number;
-    contentStart: number;
-    markerStart: number;
-  }> = [];
-  let match: RegExpExecArray | null;
-  while ((match = markerPattern.exec(sourceText)) !== null) {
-    markers.push({
-      pageNumber: Number(match[1]),
-      markerStart: match.index,
-      contentStart: markerPattern.lastIndex,
-    });
-  }
-  const matchingSections = markers.flatMap((marker, markerIndex) =>
-    marker.pageNumber === pageNumber
-      ? [
-          sourceText.slice(
-            marker.contentStart,
-            markers[markerIndex + 1]?.markerStart ?? sourceText.length
-          ),
-        ]
-      : []
-  );
-  return matchingSections.length > 0 ? matchingSections.join("\n") : null;
-}
-
-function evidenceContainsClaims(evidence: string, claimedValues: string[]) {
-  const normalizedEvidence = ` ${normalizeEvidenceText(evidence)} `;
-  const normalizedClaims = claimedValues.map(normalizeEvidenceText);
-  return (
-    normalizedClaims.length > 0 &&
-    normalizedClaims.every(
-      value =>
-        (value.length >= 2 || /^\d+$/.test(value)) &&
-        normalizedEvidence.includes(
-          UNSPACED_SCRIPT.test(value) ? value : ` ${value} `
-        )
-    )
-  );
-}
-
-const NEGATION_TOKENS = new Set([
-  "no",
-  "not",
-  "never",
-  "without",
-  "none",
-  "non",
-  "sans",
-  "aucun",
-  "aucune",
-  "pas",
-  "jamais",
-  "nicht",
-  "kein",
-  "keine",
-  "ohne",
-  "sin",
-  "ningun",
-  "ninguna",
-  "nessun",
-  "nessuna",
-  "nunca",
-  "absent",
-  "missing",
-  "manquant",
-  "manquante",
-  "unavailable",
-  "expired",
-  "expire",
-  "expiree",
-  "revoked",
-  "revoque",
-  "revoquee",
-  "suspended",
-  "suspendu",
-  "suspendue",
-  "lapsed",
-  "perime",
-  "perimee",
-  "invalid",
-  "invalide",
-  "لا",
-  "ليس",
-  "ليست",
-  "لست",
-  "لم",
-  "لن",
-  "بدون",
-  "دون",
-  "غير",
-]);
-/**
- * Arabic negations that negate nothing before these words (INTL-02): غير حكومية "non-governmental"
- * (an NGO), غير ربحية "non-profit", دون / بدون انقطاع "without interruption", لا سيما "especially",
- * لا يقل عن "no less than".
- */
-const NON_NEGATING_NEXT_WORDS = new Map([
-  [
-    "غير",
-    new Set([
-      "حكومية",
-      "حكومي",
-      "الحكومية",
-      "الحكومي",
-      "ربحية",
-      "ربحي",
-      "الربحية",
-      "الربحي",
-    ]),
-  ],
-  ["دون", new Set(["انقطاع", "توقف"])],
-  ["بدون", new Set(["انقطاع", "توقف"])],
-  ["لا", new Set(["سيما", "يقل", "تقل"])],
-]);
-
-/** Whether the word at `index` negates what is around it. */
-function negatesAt(tokens: string[], index: number) {
-  const token = tokens[index]!;
-  return (
-    NEGATION_TOKENS.has(token) &&
-    !NON_NEGATING_NEXT_WORDS.get(token)?.has(tokens[index + 1] ?? "")
-  );
-}
-
-/** Chinese negation in the few characters before a claim (无 / 没有 "without", 未 "not yet", 非 "non-", 不 "not"). */
-const UNSPACED_NEGATION_BEFORE = /无|無|没有|沒有|未|非|不/;
-/** …or just after it, as the Latin check looks at the words that follow: "资格：无", "：未取得", "（尚未通过）", or an expiry. */
-const UNSPACED_NEGATION_AFTER =
-  /无|無|没有|沒有|未|不|非|过期|過期|失效|吊销|吊銷|暂停|暫停/;
-/**
- * Words that start with a negation character but negate nothing, common in medical CVs (INTL-02):
- * 无痛 "painless" (无痛分娩, 无痛胃肠镜), 无菌 "aseptic", 无创 "non-invasive", 无偿 "unpaid", 无论
- * "whatever", 无锡 (a city), 无国界医生 "Doctors Without Borders", 不同 "different", 不断 "constantly",
- * 不仅 / 不只 / 不但 "not only", 不少 "many", 不良反应 "adverse reaction", 不孕 / 不育 "infertility",
- * 不全 "insufficiency, incomplete" (心功能不全, 二尖瓣关闭不全, 宫颈机能不全, 不全骨折, 不全流产…) but
- * after a document or qualification (资格不全 "incomplete qualification", 证书不全, 资料不全…), 不适
- * "discomfort", 心律不齐 "arrhythmia", 不稳定 "unstable", 不限于 "not limited to", 不懈 "untiring", 未来
- * "future", 非常 "very", 非洲 "Africa", 非典 "SARS", 非营利 / 非政府 "non-profit / non-governmental".
- */
-const UNSPACED_NON_NEGATIONS =
-  /无痛|無痛|无菌|無菌|无创|無創|无偿|無償|无论|無論|无锡|無錫|无国界|無國界|不同|不断|不斷|不仅|不僅|不只|不但|不少|不良|不孕|不育|(?<!资格|資格|资质|資質|证|證|证书|證書|证件|證件|执照|執照|资料|資料|材料|文件|信息|資訊|手续|手續)不全|不适|不適|不齐|不齊|不稳定|不穩定|不限|不懈|未来|未來|非常|非洲|非典|非营利|非營利|非政府/g;
-
-/** The text with those words masked, at the same length. */
-const maskUnspacedNonNegations = (text: string) =>
-  text.replace(UNSPACED_NON_NEGATIONS, word => "·".repeat(word.length));
-
-/** A claim written with ideographs, found by inclusion and checked for a nearby negation. */
-function unspacedEvidenceAffirmsClaim(
-  normalizedEvidence: string,
-  claim: string
-) {
-  // Masked over the whole quote: a claim that ends in 资格, then 不全, is still 资格不全.
-  const masked = maskUnspacedNonNegations(normalizedEvidence);
-  for (
-    let index = normalizedEvidence.indexOf(claim);
-    index !== -1;
-    index = normalizedEvidence.indexOf(claim, index + 1)
-  ) {
-    const start = Math.max(0, index - 12);
-    const end = index + claim.length;
-    const before = normalizedEvidence.slice(start, index);
-    const after = normalizedEvidence.slice(end, end + 12);
-    if (
-      !UNSPACED_NEGATION_BEFORE.test(
-        masked.slice(start, index).trimEnd().slice(-4)
-      ) &&
-      !UNSPACED_NEGATION_AFTER.test(
-        masked
-          .slice(end, end + 12)
-          .trimStart()
-          .slice(0, 6)
-      ) &&
-      ![before.split(" "), after.split(" ")].some(tokens =>
-        tokens.some((_, position) => negatesAt(tokens, position))
-      )
-    )
-      return true;
-  }
-  return false;
-}
-
-function evidenceAffirmsClaims(evidence: string, claimedValues: string[]) {
-  const evidenceTokens = normalizeEvidenceText(evidence)
-    .split(" ")
-    .filter(Boolean);
-  return claimedValues.every(claim => {
-    const normalizedClaim = normalizeEvidenceText(claim);
-    if (UNSPACED_SCRIPT.test(normalizedClaim))
-      return unspacedEvidenceAffirmsClaim(
-        evidenceTokens.join(" "),
-        normalizedClaim
-      );
-    const claimTokens = normalizedClaim.split(" ").filter(Boolean);
-    if (claimTokens.length === 0) return false;
-    for (
-      let index = 0;
-      index <= evidenceTokens.length - claimTokens.length;
-      index += 1
-    ) {
-      const matches = claimTokens.every(
-        (token, offset) => evidenceTokens[index + offset] === token
-      );
-      if (!matches) continue;
-      const end = index + claimTokens.length;
-      let negated = false;
-      for (
-        let position = Math.max(0, index - 12);
-        position < Math.min(evidenceTokens.length, end + 6);
-        position += 1
-      ) {
-        if (
-          (position < index || position >= end) &&
-          negatesAt(evidenceTokens, position)
-        )
-          negated = true;
-      }
-      if (!negated) return true;
-    }
-    return false;
-  });
-}
-
-function evidenceSegmentsContainingClaims(
-  evidence: string,
-  claimedValues: string[],
-  splitCommasAndSlashes = false,
-  splitConjunctions = false
-) {
-  const sentenceSeparated = evidence.replace(/([.!?])\s+/g, "$1\n");
-  const entitySeparated = splitConjunctions
-    ? sentenceSeparated.replace(
-        /\b(?:and|et|und|y|puis|then|ensuite|followed\s+by)\b/gi,
-        "\n"
-      )
-    : sentenceSeparated;
-  const separator = splitCommasAndSlashes ? /[\r\n;,/•·|]+/ : /[\r\n;•·|]+/;
-  return entitySeparated
-    .split(separator)
-    .map(segment => segment.trim())
-    .filter(
-      segment =>
-        segment.length > 0 &&
-        evidenceContainsClaims(segment, claimedValues) &&
-        evidenceAffirmsClaims(segment, claimedValues)
-    );
-}
-
 function isVerifiedFact(item: EvidenceBearing) {
   return (
     item.evidenceVerified && item.confidence >= VERIFIED_EVIDENCE_MIN_CONFIDENCE
@@ -1976,30 +1548,12 @@ function fieldEvidenceMatchesAnalysis(
   }
 }
 
-/** Confirm that the quote exists in the extracted CV and that any cited page was actually extracted. */
-export function verifyCvEvidence(
+/** Confirm that the quote exists in the extracted CV and that any cited page was actually extracted (server/guardrails/evidence.ts). */
+export const verifyCvEvidence = (
   evidence: string,
   sourceLocation: string,
   sourceText: string
-) {
-  const normalizedEvidence = normalizeEvidenceText(evidence);
-  // An ideograph is a word: four of them ("麻醉医师") cite as much as six Latin letters.
-  if (
-    normalizedEvidence.length <
-    (UNSPACED_SCRIPT.test(normalizedEvidence) ? 4 : 6)
-  )
-    return false;
-  const pageMatch = sourceLocation.match(/\bpage\s*(\d+)\b/i);
-  const sourceHasPageMarkers = /\[PAGE\s+\d+\]/i.test(sourceText);
-  if (sourceHasPageMarkers && !pageMatch) return false;
-  const scopedSource = pageMatch
-    ? sourcePageText(sourceText, Number(pageMatch[1]))
-    : sourceText;
-  return (
-    scopedSource !== null &&
-    normalizeEvidenceText(scopedSource).includes(normalizedEvidence)
-  );
-}
+) => verifyQuote(evidence, sourceLocation, sourceText);
 
 function markEvidence<
   T extends { evidence: string; sourceLocation: string; confidence: number },
@@ -2032,12 +1586,6 @@ function evidenceCoverageOf(evidence: EvidenceBearing[]): number {
   return Math.round((supported / evidence.length) * 100);
 }
 
-/** The page a location names (« page 2, Expérience » → 2), read as verifyCvEvidence reads it; null when it names none. */
-function locationPage(sourceLocation: string) {
-  const pageMatch = sourceLocation.match(/\bpage\s*(\d+)\b/i);
-  return pageMatch ? Number(pageMatch[1]) : null;
-}
-
 /**
  * What a quote cites (IA-04): the quote itself, normalized. Never the wording
  * of sourceLocation, which the AI writes freely (« page 1, en-tête » and
@@ -2047,73 +1595,6 @@ function locationPage(sourceLocation: string) {
  */
 const evidenceProvenance = (item: { evidence: string }) =>
   normalizeEvidenceText(item.evidence);
-
-/**
- * The places of a quote read at most (IA04-R41): far more than a CV writes
- * the same specialty quote, few enough that comparing the 80 quotes the AI may
- * give, two by two, stays a matter of milliseconds.
- */
-const QUOTE_PLACES_READ = 1_000;
-
-/**
- * Where a normalized quote is written in the normalized text, the start of
- * each place in order, the first QUOTE_PLACES_READ of them: `all` tells
- * whether these are all of them.
- */
-function quotePlaces(text: string, quote: string) {
-  const starts: number[] = [];
-  let index = quote ? text.indexOf(quote) : -1;
-  for (
-    ;
-    index !== -1 && starts.length < QUOTE_PLACES_READ;
-    index = text.indexOf(quote, index + 1)
-  )
-    starts.push(index);
-  return { starts, length: quote.length, all: index === -1 };
-}
-
-type QuotePlaces = ReturnType<typeof quotePlaces>;
-
-/**
- * Whether one of the places read of `quote` overlaps no place of `other`, all
- * of whose places must be known: otherwise one of those not read could be
- * the one it overlaps. Both are in order and each quote's places have one
- * length, so one pass over each does: the places of `other` that end before
- * one of `quote` begins end before the next ones too.
- */
-function placeOutside(quote: QuotePlaces, other: QuotePlaces) {
-  if (!other.all) return false;
-  let next = 0;
-  for (const start of quote.starts) {
-    while (
-      next < other.starts.length &&
-      other.starts[next]! + other.length <= start
-    )
-      next += 1;
-    if (
-      next === other.starts.length ||
-      other.starts[next]! >= start + quote.length
-    )
-      return true;
-  }
-  return false;
-}
-
-/**
- * Two different quotes written in two places of the text (IA-04): one of them
- * is written somewhere that overlaps no place of the other. A header repeated
- * on each page, cited whole for one field and in part (or overlapping) for the
- * other, overlaps itself on every page: it stays one quote. A quote written
- * more than QUOTE_PLACES_READ times is apart from another only by one of its
- * places read that overlaps none of the other's (IA04-R41).
- */
-function quotesAreApart(left: QuotePlaces, right: QuotePlaces) {
-  return (
-    left.starts.length > 0 &&
-    right.starts.length > 0 &&
-    (placeOutside(left, right) || placeOutside(right, left))
-  );
-}
 
 function distinctEvidence<T extends EvidenceBearing>(evidence: T[]): T[] {
   const unique = new Map<string, T>();
