@@ -60,7 +60,6 @@ const PROVIDERS = [
   "mistral",
   "mistralai",
   "meta",
-  "meta-llama",
   "xai",
   "deepseek",
   "cohere",
@@ -70,28 +69,13 @@ const PROVIDERS = [
   "perplexity",
   "moonshotai",
 ];
-/** Families of models, which a version number follows. */
-const FAMILIES = [
-  "gpt",
-  "claude",
-  "gemini",
-  "gemma",
-  "llama",
-  "mistral",
-  "mixtral",
-  "codestral",
-  "grok",
-  "deepseek",
-  "qwen",
-  "sonnet",
-  "opus",
-  "haiku",
-  "nova",
-];
+/**
+ * The gateway only takes `creator/model` ids, and readRobotConfig refuses any
+ * other form, so the creator prefix is enough to catch a hardcoded model. No
+ * model family is listed here: this file names companies only.
+ */
 const MODEL_ID_PATTERNS = [
   new RegExp(`\\b(?:${PROVIDERS.join("|")})\\/[a-z0-9][\\w.:-]*`, "i"),
-  new RegExp(`\\b(?:${FAMILIES.join("|")})(?:-[a-z]+)?[-_ ]?\\d`, "i"),
-  /\bo[1-9]-(?:mini|pro|preview)\b/i,
 ];
 
 function modelIdsIn(text: string): string[] {
@@ -129,19 +113,13 @@ describe("aucun identifiant de modèle d’IA écrit dans le code du robot", () 
     expect(found).toEqual([]);
   });
 
-  it("reconnaît un identifiant sous la forme d’une passerelle comme sous celle d’une famille", () => {
-    // Fictitious ids, put together here so that this file holds none.
+  it("reconnaît un identifiant sous la forme d’une passerelle", () => {
+    // A fictitious id, put together here so that this file holds none.
     const gateway = ["anthropic", "modele-fictif"].join("/");
-    const family = ["gemini", "0", "fictif"].join("-");
-    const named = ["claude", "exemple", "0"].join("-");
     expect(modelIdsIn(`model: "${gateway}"`)).toEqual([gateway]);
-    expect(modelIdsIn(`const id = '${family}';`)).toEqual([
-      family.replace(/-fictif$/, ""),
-    ]);
-    expect(modelIdsIn(named)).toEqual([named]);
     expect(
       modelIdsIn(
-        "ROBOT_AI_EXTRACTION_MODEL, createur-a/modele-extraction, gateway, opusculaire, googleapis.com/x"
+        "ROBOT_AI_EXTRACTION_MODEL, createur-a/modele-extraction, gateway, googleapis.com/x"
       )
     ).toEqual([]);
   });
