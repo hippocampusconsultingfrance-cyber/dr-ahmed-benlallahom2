@@ -6,6 +6,8 @@
 dist/
 build/
 *.dist
+# The robot's bundle, copied there by its Vercel build only (scripts/stage-robot-bundle.mjs)
+deploy/robot/_bundle/
 
 # Environment variables
 .env
