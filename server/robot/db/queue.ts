@@ -180,14 +180,27 @@ export async function failJob(
     : "lost";
 }
 
-/** Les tâches restées « running » plus de 15 minutes : échec « stale », avec le même délai ou la quarantaine. */
+/**
+ * Les tâches restées « running » plus de 15 minutes (des types donnés, ou
+ * toutes) : échec « stale », avec le même délai ou la quarantaine.
+ */
 export async function recoverStaleJobs(
-  db: RobotDb
+  db: RobotDb,
+  jobTypes?: readonly JobType[]
 ): Promise<{ retried: number; quarantined: number }> {
+  if (jobTypes?.length === 0) return { retried: 0, quarantined: 0 };
   const stale = rowsOf<JobRow>(
     await db.execute(sql`
       SELECT id, job_type, dedupe_key, payload, attempts, max_attempts FROM prospection.prosp_jobs
       WHERE status = 'running' AND claimed_at < now() - make_interval(mins => ${JOB_STALE_MINUTES})
+        ${
+          jobTypes
+            ? sql`AND job_type IN (${sql.join(
+                jobTypes.map(type => sql`${type}`),
+                sql`, `
+              )})`
+            : sql``
+        }
       ORDER BY id`)
   );
   let retried = 0;

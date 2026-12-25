@@ -15,6 +15,8 @@ import {
   recruitmentEmailEvents,
   securityEvents,
 } from "../drizzle/schema";
+import { prospSuppressionInbox } from "../drizzle/prospectionSchema";
+import { SEALED_ADDRESS_PATTERN } from "../shared/prospection/constants";
 import { createMemoryPg, type MemoryPg } from "./testing/memoryPgProxy";
 import type { TrpcContext } from "./_core/context";
 
@@ -52,7 +54,21 @@ vi.mock("./invoiceNumbering", async importOriginal => ({
 }));
 
 import { appRouter } from "./routers";
-import { PERSONAL_DATA_SEARCH_LIMIT } from "./personalDataAdmin";
+import {
+  erasePersonalData,
+  PERSONAL_DATA_SEARCH_LIMIT,
+} from "./personalDataAdmin";
+import {
+  generateHandoffKeyPair,
+  openSealed,
+  parseHandoffPrivateKey,
+} from "./exclusionHandoff";
+import {
+  handOffValue,
+  isPatientAddress,
+  PATIENT_ADDRESS_NOTICE,
+  sealForHandOff,
+} from "./prospectionAdmin/handoff";
 import { buildResendAppointmentTags } from "./resendWebhookCorrelation";
 import { recordResendEmailEvent } from "./resendWebhookEvents";
 
@@ -1218,5 +1234,327 @@ describe("RGPD-12 — missions employeur (client_briefs)", () => {
     expect(memory.rows(clientBriefs)).toEqual([replaced]);
     expect(memory.rows(clientBriefCandidates)).toEqual([association]);
     expectTracesWithoutPersonalData("rh.golfe", "Claire Moreau");
+  });
+});
+
+describe("RGPD-12 — transmission scellée au robot de prospection (design § 7.5.2, OD-3, OD-24)", () => {
+  const keys = generateHandoffKeyPair();
+  const SEALED = new RegExp(SEALED_ADDRESS_PATTERN);
+
+  /** The site's tables of these tests, and the robot's sealed inbox: registered here only. */
+  function withInbox() {
+    memory = createMemoryPg([
+      appointmentFulfillmentJobs,
+      appointmentInvoices,
+      appointments,
+      candidateAccounts,
+      clientBriefCandidates,
+      clientBriefs,
+      contactMessages,
+      cvApplications,
+      gdprRequests,
+      medicalQuestionAuditLogs,
+      medicalQuestions,
+      recruitmentCampaignRecipients,
+      recruitmentEmailEvents,
+      securityEvents,
+      prospSuppressionInbox,
+    ]);
+    state.memory = memory;
+    return memory;
+  }
+
+  /** The SQL of every statement of each batch the erasure sends, and how each batch ended. */
+  function recordBatches() {
+    const batches: Array<{ sql: string[]; failure: unknown }> = [];
+    const db = memory.db as unknown as {
+      batch: (queries: Array<{ toSQL(): { sql: string } }>) => Promise<unknown>;
+    };
+    const run = db.batch.bind(db);
+    db.batch = async queries => {
+      const entry = {
+        sql: queries.map(query => query.toSQL().sql),
+        failure: null as unknown,
+      };
+      batches.push(entry);
+      try {
+        return await run(queries);
+      } catch (error) {
+        entry.failure = error;
+        throw error;
+      }
+    };
+    return batches;
+  }
+
+  const erase = (
+    email: string,
+    handoffPublicKey: string | null = keys.publicKeyX
+  ) =>
+    erasePersonalData({ email, actorOpenId: "user_owner", handoffPublicKey });
+
+  it("scelle l’adresse d’un contact employeur seul dans le lot de l’effacement : une ligne, aucune adresse en clair", async () => {
+    withInbox();
+    const brief = seedBrief({ email: "RH.Golfe@Test.local" });
+    const batches = recordBatches();
+
+    const report = await erase(" RH.GOLFE@test.local ");
+
+    expect(report).toMatchObject({
+      clientBriefsAnonymised: 1,
+      prospectionHandOff: "queued",
+    });
+    const inbox = memory.rows(prospSuppressionInbox);
+    expect(inbox).toHaveLength(1);
+    expect(inbox[0]).toMatchObject({
+      scope: "email",
+      reason: "erasure",
+      origin: "site_erasure",
+      source_ref: brief.brief_id,
+      requested_by: "admin:user_owner",
+      status: "pending",
+      suppression_id: null,
+      forward_attempts: 0,
+    });
+    const sealed = inbox[0]!.sealed_address as string;
+    expect(sealed).toMatch(/^v1\./);
+    expect(sealed).toMatch(SEALED);
+    expect(JSON.stringify(inbox).toLowerCase()).not.toContain("golfe");
+    // Only the robot's private key opens it, normalized as the site compares addresses.
+    expect(
+      openSealed(
+        { sealed, scope: "email" },
+        parseHandoffPrivateKey(keys.privateKeyPkcs8)
+      )
+    ).toBe("rh.golfe@test.local");
+
+    // One batch, all or none: the hand-off before the missions lose their contact.
+    expect(batches).toHaveLength(1);
+    const statements = batches[0]!.sql;
+    const handOff = statements.findIndex(text =>
+      text.startsWith('insert into "prospection"."prosp_suppression_inbox"')
+    );
+    const anonymise = statements.findIndex(text =>
+      text.startsWith('update "client_briefs"')
+    );
+    expect(handOff).toBeGreaterThan(0);
+    expect(anonymise).toBe(handOff + 1);
+    expect(memory.rows(clientBriefs)[0]).toMatchObject({
+      email: "",
+      contact_name: "Anonymisé",
+    });
+    // The security trace keeps its counts only.
+    expect(
+      JSON.parse(memory.rows(securityEvents)[0]!.metadata as string)
+    ).not.toHaveProperty("prospectionHandOff");
+    expectTracesWithoutPersonalData("rh.golfe", "Claire Moreau");
+  });
+
+  it("transmet aussi quand l’adresse a un message de contact ou une demande RGPD", async () => {
+    withInbox();
+    seedBrief({ email: "rh.golfe@test.local" });
+    memory.seed(contactMessages, [
+      {
+        tracking_id: "C-RHGOLFE",
+        name: "Service RH",
+        email: "rh.golfe@test.local",
+        message: "Merci de ne plus nous écrire.",
+      },
+    ]);
+    memory.seed(gdprRequests, [
+      {
+        tracking_id: "G-RHGOLFE",
+        name: "Service RH",
+        email: "rh.golfe@test.local",
+        request_type: "objection",
+      },
+    ]);
+
+    const report = await erase("rh.golfe@test.local");
+
+    expect(report).toMatchObject({
+      contactMessagesDeleted: 1,
+      gdprRequestsKept: 1,
+      clientBriefsAnonymised: 1,
+      prospectionHandOff: "queued",
+    });
+    expect(memory.rows(prospSuppressionInbox)).toHaveLength(1);
+    expect(memory.rows(contactMessages)).toEqual([]);
+  });
+
+  it("ne transmet jamais l’adresse d’un patient : question santé ou rendez-vous de tout état", async () => {
+    withInbox();
+    seedBrief({ email: "question@test.local" });
+    memory.seed(medicalQuestions, [
+      {
+        tracking_id: "QMED-PATIENT",
+        first_name: "Patient",
+        last_name: "Test",
+        email: "Question@test.local",
+        phone: "+33611111111",
+        question: "Question santé avant mon opération",
+      },
+    ]);
+    seedBrief({ email: "rdv@test.local" });
+    memory.seed(appointments, [
+      {
+        tracking_id: "APTCANCELLED-1",
+        customer_name: "Patient",
+        customer_email: "RDV@test.local",
+        customer_phone: "+33622222222",
+        appointment_date: new Date(NOW.getTime() - 40 * DAY),
+        base_price: "100.00",
+        final_price: "100.00",
+        payment_status: "refunded",
+        appointment_status: "cancelled",
+      },
+    ]);
+
+    for (const email of ["question@test.local", "rdv@test.local"]) {
+      const report = await erase(email);
+      expect(report).toMatchObject({
+        clientBriefsAnonymised: 1,
+        prospectionHandOff: "patient_address_manual",
+      });
+    }
+    expect(memory.rows(prospSuppressionInbox)).toEqual([]);
+    expect(PATIENT_ADDRESS_NOTICE).toContain("aucune transmission automatique");
+  });
+
+  it("reconnaît une adresse patient par ses questions santé et ses rendez-vous seulement", async () => {
+    withInbox();
+    memory.seed(medicalQuestions, [
+      {
+        tracking_id: "QMED-ONE",
+        first_name: "Un",
+        last_name: "Test",
+        email: "Patient.Question@test.local",
+        phone: "+33611111111",
+        question: "Question santé",
+      },
+    ]);
+    memory.seed(appointments, [
+      {
+        tracking_id: "APTHELD-1",
+        customer_name: "Deux",
+        customer_email: "patient.rdv@test.local",
+        customer_phone: "+33622222222",
+        appointment_date: new Date(NOW.getTime() + 5 * DAY),
+        base_price: "100.00",
+        final_price: "100.00",
+        payment_status: "pending",
+        appointment_status: "held",
+      },
+    ]);
+    memory.seed(contactMessages, [
+      {
+        tracking_id: "C-CONTACT",
+        name: "Contact",
+        email: "contact@test.local",
+        message: "Bonjour",
+      },
+    ]);
+    memory.seed(gdprRequests, [
+      {
+        tracking_id: "G-CONTACT",
+        name: "Contact",
+        email: "rgpd@test.local",
+        request_type: "objection",
+      },
+    ]);
+    const db = memory.db as unknown as Parameters<typeof isPatientAddress>[0];
+
+    expect(await isPatientAddress(db, " patient.question@TEST.local")).toBe(
+      true
+    );
+    expect(await isPatientAddress(db, "PATIENT.RDV@test.local")).toBe(true);
+    expect(await isPatientAddress(db, "contact@test.local")).toBe(false);
+    expect(await isPatientAddress(db, "rgpd@test.local")).toBe(false);
+  });
+
+  it("sans clé publique inscrite, n’écrit rien de scellé et le dit", async () => {
+    withInbox();
+    seedBrief({ email: "rh.golfe@test.local" });
+
+    const report = await erase("rh.golfe@test.local", null);
+
+    expect(report).toMatchObject({
+      clientBriefsAnonymised: 1,
+      prospectionHandOff: "not_configured",
+    });
+    expect(memory.rows(prospSuppressionInbox)).toEqual([]);
+    expect(memory.rows(clientBriefs)[0]).toMatchObject({ email: "" });
+  });
+
+  it("une adresse que le robot refuserait (partie locale de 65 caractères) n’est pas transmise : not_applicable", async () => {
+    withInbox();
+    const tooLong = `${"a".repeat(65)}@clinique.test`;
+    seedBrief({ email: tooLong });
+
+    const report = await erase(tooLong);
+
+    expect(report).toMatchObject({
+      clientBriefsAnonymised: 1,
+      prospectionHandOff: "not_applicable",
+    });
+    expect(memory.rows(prospSuppressionInbox)).toEqual([]);
+    expect(memory.rows(clientBriefs)[0]).toMatchObject({ email: "" });
+    expect(handOffValue("email", tooLong)).toBeNull();
+    expect(handOffValue("email", ` ${"a".repeat(64)}@Clinique.TEST `)).toBe(
+      `${"a".repeat(64)}@clinique.test`
+    );
+    expect(handOffValue("domain", "GMAIL.com")).toBeNull();
+    expect(sealForHandOff("email", tooLong, keys.publicKeyX)).toBeNull();
+  });
+
+  it("un lot refusé ne laisse ni l’effacement ni la ligne scellée", async () => {
+    withInbox();
+    seedBrief({ email: "rh.golfe@test.local" });
+    const before = memory.rows(clientBriefs).map(row => ({ ...row }));
+    memory.failNext(/^update "client_briefs"/);
+
+    await expect(erase("rh.golfe@test.local")).rejects.toThrow();
+
+    expect(memory.rows(prospSuppressionInbox)).toEqual([]);
+    expect(memory.rows(clientBriefs)).toEqual(before);
+    expect(memory.rows(securityEvents)).toEqual([]);
+  });
+
+  it("sans le schéma prospection (42P01 enveloppé par drizzle), efface quand même et renvoie schema_missing", async () => {
+    // The tables of the outer beforeEach: no inbox, as on a database without the robot.
+    seedBrief({ email: "rh.golfe@test.local" });
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const batches = recordBatches();
+
+    const report = await erase("rh.golfe@test.local");
+
+    expect(report).toMatchObject({
+      clientBriefsAnonymised: 1,
+      prospectionHandOff: "schema_missing",
+    });
+    expect(memory.rows(clientBriefs)[0]).toMatchObject({ email: "" });
+    expect(memory.rows(securityEvents)).toHaveLength(1);
+    expect(warn).toHaveBeenCalledWith(
+      "[Prospection] schéma absent : transmission ignorée"
+    );
+    // The first batch failed on the inbox, its error wrapped (cause.code); the second ran without it.
+    expect(batches).toHaveLength(2);
+    const failure = batches[0]!.failure as { code?: unknown; cause?: unknown };
+    expect(failure.code).toBeUndefined();
+    expect(failure.cause).toMatchObject({ code: "42P01" });
+    expect(
+      batches[1]!.sql.some(text => text.includes("prosp_suppression_inbox"))
+    ).toBe(false);
+    expect(batches[1]!.failure).toBeNull();
+  });
+
+  it("une autre erreur du lot n’est pas prise pour un schéma absent", async () => {
+    seedBrief({ email: "rh.golfe@test.local" });
+    memory.failNext(/^update "client_briefs"/, 1, "40001");
+
+    await expect(erase("rh.golfe@test.local")).rejects.toThrow();
+    expect(memory.rows(clientBriefs)[0]).toMatchObject({
+      email: "rh.golfe@test.local",
+    });
   });
 });

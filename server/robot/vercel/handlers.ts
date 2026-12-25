@@ -7,6 +7,13 @@ import {
 import { runWithProcessingDeadline } from "../../processingDeadline";
 import type { RobotContext, RobotEnv, RobotPass } from "../config";
 import { createRobotDb, type RobotDbFactory } from "../db/client";
+import { triggerStop } from "../db/guard";
+import { applySequencerEvents } from "../sequencer/events";
+import { propagateStop } from "../sequencer/pause";
+import {
+  SEQUENCER_WEBHOOK_MAX_BYTES as WEBHOOK_MAX_BYTES,
+  type SequencerPort,
+} from "../sequencer/port";
 import {
   createRobotRuntime,
   PASS_BUDGET_MS,
@@ -29,8 +36,12 @@ import type { UrgentChannel } from "../urgentChannel";
  *  - health: public status (ok, degraded, refused), the codes only with the
  *    cron secret; 503 on a core refusal;
  *  - stop: `Authorization: Bearer <ROBOT_EMERGENCY_STOP_TOKEN>`, compared
- *    in constant time; it will set the stop in the database, never lift it;
- *  - sequencer webhook: 404 while no adapter verifies webhooks.
+ *    in constant time; it sets the stop in the database (trigger_stop) and
+ *    pauses the sequencer at once, never lifts it;
+ *  - sequencer webhook: 404 when the adapter verifies no webhook; 401 for a
+ *    bad or stale signature; then the core gate; each event applied once
+ *    (a duplicate has no effect); 503 when the database does not answer, so
+ *    that the sequencer delivers again.
  * Answers never hold a value of the configuration, only codes.
  */
 
@@ -56,6 +67,8 @@ export type RobotHandlersOptions = {
   database?: RobotDbFactory;
   /** Replaces a pass (tests). */
   passes?: Partial<Record<RobotPass, PassRunner>>;
+  /** Replaces the adapter of ROBOT_SEQUENCER (tests: a fake with its webhook secret). */
+  sequencer?: SequencerPort;
 };
 
 function json(status: number, body: unknown): Response {
@@ -98,6 +111,7 @@ export function createRobotHandlers(
     handoffPublicKey: options.handoffPublicKey,
     urgentChannel: options.urgentChannel,
     database: options.database,
+    sequencer: options.sequencer,
   });
 
   const refused = (state: GateState) =>
@@ -159,10 +173,45 @@ export function createRobotHandlers(
       );
     },
 
-    // No adapter of this version receives webhooks (the fake one never does
-    // over HTTP): nothing to verify, so nothing is accepted.
-    async webhookPOST() {
-      return json(404, { error: "not_found" });
+    // The adapter's own signature is the authentication: none of this
+    // version's adapters receives webhooks once deployed (none has no
+    // webhook, the fake one is refused there), so the route answers 404.
+    async webhookPOST(request) {
+      const state = await runtime.gates();
+      const webhook = runtime.sequencer(state)?.webhook ?? null;
+      if (!webhook) return json(404, { error: "not_found" });
+      const declared = Number(request.headers.get("content-length") ?? 0);
+      if (declared > WEBHOOK_MAX_BYTES)
+        return json(413, { error: "payload_too_large" });
+      // Sans longueur annoncée (envoi par morceaux), la lecture s'arrête à la limite.
+      const body = await readCapped(request, WEBHOOK_MAX_BYTES);
+      if (body === null) return json(413, { error: "payload_too_large" });
+      const events = webhook.verify(
+        { headers: request.headers, body },
+        new Date(now())
+      );
+      if (events === null) return json(401, { error: "invalid_signature" });
+      if (!state.core.ok) return refused(state);
+      const pepper = state.config.exclusionPepper;
+      if (!state.db || !pepper)
+        return json(503, {
+          error: "sequencer_events_unavailable",
+          reason: "database_not_installed",
+        });
+      try {
+        const result = await applySequencerEvents(state.db, events, {
+          via: "webhook",
+          pepper,
+        });
+        return json(200, result);
+      } catch (error) {
+        // Not recorded: the sequencer delivers again, and a duplicate has no effect.
+        logError("[Robot] sequencer webhook failed", error);
+        return json(503, {
+          error: "sequencer_events_unavailable",
+          reason: "database_error",
+        });
+      }
     },
 
     async stopPOST(request) {
@@ -170,14 +219,59 @@ export function createRobotHandlers(
       if (!bearerMatches(request, state.config.emergencyStopToken))
         return json(403, { error: "forbidden" });
       if (!state.core.ok) return refused(state);
-      // The stop lives in the database, which this version does not reach
-      // yet: say so rather than answer a stop that was not recorded.
-      return json(503, {
-        error: "emergency_stop_unavailable",
-        reason: "database_not_installed",
+      if (!state.db)
+        return json(503, {
+          error: "emergency_stop_unavailable",
+          reason: "database_not_installed",
+        });
+      let changed: boolean;
+      try {
+        changed = await triggerStop(state.db, {
+          actorKind: "system",
+          actorRef: "robot:emergency_stop",
+          reason: "Arrêt d'urgence (POST /api/stop)",
+        });
+      } catch (error) {
+        logError("[Robot] emergency stop failed", error);
+        return json(503, {
+          error: "emergency_stop_unavailable",
+          reason: "database_error",
+        });
+      }
+      // The sequencer at once rather than at the next tick; a failure raises
+      // its urgent alert (propagateStop) and the tick retries it.
+      const sequencer = await propagateStop(
+        state.db,
+        runtime.sequencer(state)
+      ).catch((error: unknown) => {
+        logError("[Robot] sequencer pause failed", error);
+        return "failed" as const;
       });
+      return json(200, { stopped: true, changed, sequencer });
     },
   };
+}
+
+/** The body as UTF-8 text, or null past `limit` bytes: reading stops there, the rest is never buffered. */
+async function readCapped(
+  request: Request,
+  limit: number
+): Promise<string | null> {
+  if (!request.body) return "";
+  const reader = request.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > limit) {
+      await reader.cancel().catch(() => undefined);
+      return null;
+    }
+    chunks.push(value);
+  }
+  return new TextDecoder().decode(Buffer.concat(chunks));
 }
 
 /** The deployed handlers: process.env is read at the first request, never at import. */

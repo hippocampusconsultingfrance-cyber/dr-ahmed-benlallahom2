@@ -24,7 +24,8 @@ const FORMULA_SIGN = /^[=+\-@]$/;
 /** A blank (TAB, CR, LF, spaces of every width, line and paragraph separators), a control or format character (zero width space, BOM, direction marks…). */
 const BLANK_OR_INVISIBLE = /^[\s\p{Z}\p{Cc}\p{Cf}]/u;
 
-function startsDangerously(text: string) {
+/** Whether a spreadsheet could read this text as a formula (also used to refuse such cells on import, shared/prospection/csv.ts). */
+export function startsDangerously(text: string): boolean {
   const first = text.codePointAt(0);
   if (first === undefined) return false;
   // The compatibility form brings the full width and small forms back to the sign itself.

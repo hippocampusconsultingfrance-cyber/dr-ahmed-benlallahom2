@@ -8,6 +8,7 @@ import {
   type RobotPass,
 } from "./config";
 import {
+  JOB_TYPES,
   ROBOT_CORE_SCHEMA_VERSION,
   ROBOT_SCHEMA_VERSION,
 } from "../../shared/prospection/constants";
@@ -20,6 +21,20 @@ import { recoverStaleJobs } from "./db/queue";
 import { checkRobotRole } from "./db/roleCheck";
 import { expireAiReservations } from "./db/spend";
 import { writeDailyMark, writeHeartbeat } from "./db/status";
+import {
+  alertStaleInbox,
+  drainSuppressionInbox,
+  forwardFromInbox,
+} from "./exclusion";
+import {
+  IMPORT_JOB_TYPE,
+  recoverStaleImports,
+  runOppositionImports,
+} from "./imports";
+import { createSequencer } from "./sequencer";
+import { propagateStop } from "./sequencer/pause";
+import { pollSequencerEvents } from "./sequencer/poll";
+import type { SequencerPort } from "./sequencer/port";
 import { createUrgentChannel, type UrgentChannel } from "./urgentChannel";
 
 /**
@@ -113,14 +128,30 @@ async function step(
   }
 }
 
+export type TickDeps = {
+  channel: () => UrgentChannel;
+  /** The adapter of ROBOT_SEQUENCER (null: a value the configuration refused). */
+  sequencer: SequencerPort | null;
+  now: () => number;
+};
+
 /**
- * Every minute. The ungated steps need only the core gate; the gated ones
- * also the full gate and the stop off. This version runs the heartbeat and
- * the urgent alerts; the other steps of § 3.4 come with their lanes.
+ * Every minute. The ungated steps (U) need only the core gate: never the
+ * stop, the caps, a country rule nor a full-gate variable (decision 21),
+ * and none reads the stop (readGuard) or reserves AI spend. This version
+ * runs the opposition lane of § 3.4: heartbeat, sealed inbox, opposition
+ * imports (with their own stale-job recovery, never quarantined, within
+ * IMPORT_TICK_BUDGET_MS), forwarding, sequencer poll,
+ * stop propagation, urgent alerts and the inbox staleness alert. The gated
+ * steps come with their lanes.
  */
 export async function runTick(
   state: GateState,
-  channel: () => UrgentChannel = () => createUrgentChannel({ url: null })
+  deps: TickDeps = {
+    channel: () => createUrgentChannel({ url: null }),
+    sequencer: null,
+    now: Date.now,
+  }
 ): Promise<PassResult> {
   if (!state.db)
     return {
@@ -130,14 +161,64 @@ export async function runTick(
       gatedWork: state.full.ok,
     };
   const db = state.db;
+  const { exclusionPepper: pepper, handoffPrivateKey: privateKey } =
+    state.config;
   const steps: PassSteps = {};
   await step(steps, "heartbeat", async () =>
     (await writeHeartbeat(db)) ? "ok" : "status_row_missing"
   );
+  // The core gate holds the pepper and the private key; checked again for the types.
+  if (pepper && privateKey) {
+    await step(steps, "inbox", async () => {
+      const { recorded, unreadable, failed } = await drainSuppressionInbox(db, {
+        pepper,
+        privateKey,
+        now: deps.now,
+      });
+      return `recorded:${recorded},unreadable:${unreadable},failed:${failed}`;
+    });
+    // Un import resté « running » (instance coupée) est repris ici, jamais
+    // mis en quarantaine, pas dans la passe de travail, que l'arrêt ou une
+    // configuration incomplète retient.
+    await step(
+      steps,
+      "staleImports",
+      async () => `recovered:${await recoverStaleImports(db, deps.sequencer)}`
+    );
+    await step(steps, "imports", async () => {
+      const result = await runOppositionImports(db, {
+        pepper,
+        privateKey,
+        sequencer: deps.sequencer,
+        now: deps.now,
+      });
+      return `enqueued:${result.enqueued},done:${result.done},refused:${result.refused},pending:${result.pending},failed:${result.failed}`;
+    });
+    await step(steps, "forward", async () => {
+      const { forwarded, failed } = await forwardFromInbox(db, deps.sequencer, {
+        privateKey,
+        now: deps.now,
+      });
+      return `forwarded:${forwarded},failed:${failed}`;
+    });
+    await step(steps, "poll", async () => {
+      const outcome = await pollSequencerEvents(db, deps.sequencer, {
+        pepper,
+        now: deps.now,
+      });
+      return outcome.polled
+        ? `applied:${outcome.applied},duplicates:${outcome.duplicates}`
+        : outcome.reason;
+    });
+  }
+  await step(steps, "pause", () => propagateStop(db, deps.sequencer));
   await step(steps, "urgentAlerts", async () => {
-    const { sent, waiting } = await dispatchUrgentAlerts(db, channel());
+    const { sent, waiting } = await dispatchUrgentAlerts(db, deps.channel());
     return `sent:${sent},waiting:${waiting}`;
   });
+  await step(steps, "inboxStale", async () =>
+    String(await alertStaleInbox(db, deps.now))
+  );
   return { pass: "tick", outcome: "done", steps, gatedWork: state.full.ok };
 }
 
@@ -182,8 +263,12 @@ export async function runWork(
       gatedWork: true,
     };
   const steps: PassSteps = {};
+  // Les imports d'oppositions ont leur propre reprise, au tick, sans quarantaine.
   await step(steps, "staleJobs", async () => {
-    const { retried, quarantined } = await recoverStaleJobs(db);
+    const { retried, quarantined } = await recoverStaleJobs(
+      db,
+      JOB_TYPES.filter(type => type !== IMPORT_JOB_TYPE)
+    );
     return `retried:${retried},quarantined:${quarantined}`;
   });
   return { pass: "work", outcome: "done", steps, gatedWork: true };
@@ -273,11 +358,15 @@ export type RobotRuntimeOptions = ReadRobotConfigOptions & {
   urgentChannel?: UrgentChannel;
   /** Opens the robot's database (createRobotDb when deployed); absent, the passes skip. */
   database?: RobotDbFactory;
+  /** Replaces the adapter of ROBOT_SEQUENCER (tests: a fake with its webhook secret). */
+  sequencer?: SequencerPort;
 };
 
 export type RobotRuntime = {
   gates(): Promise<GateState>;
   runPass(pass: RobotPass, state: GateState): Promise<PassResult>;
+  /** The sequencer adapter of these gates: the same instance from one pass to the next. */
+  sequencer(state: GateState): SequencerPort | null;
 };
 
 export function createRobotRuntime(options: RobotRuntimeOptions): RobotRuntime {
@@ -288,6 +377,18 @@ export function createRobotRuntime(options: RobotRuntimeOptions): RobotRuntime {
     refreshMs: number;
   } | null = null;
   let channel: UrgentChannel | null = options.urgentChannel ?? null;
+  let adapter: { name: string | null; port: SequencerPort | null } | null =
+    null;
+  const sequencer = (state: GateState): SequencerPort | null => {
+    if (options.sequencer) return options.sequencer;
+    const name = state.config.sequencer.adapter;
+    if (adapter?.name !== name)
+      adapter = {
+        name,
+        port: createSequencer(state.config.sequencer, { now }),
+      };
+    return adapter.port;
+  };
 
   const urgentChannel = (report: RobotConfigReport) =>
     (channel ??= createUrgentChannel({
@@ -352,10 +453,15 @@ export function createRobotRuntime(options: RobotRuntimeOptions): RobotRuntime {
       }
       return current.state;
     },
+    sequencer,
     runPass(pass, state) {
       switch (pass) {
         case "tick":
-          return runTick(state, () => urgentChannel(state));
+          return runTick(state, {
+            channel: () => urgentChannel(state),
+            sequencer: sequencer(state),
+            now,
+          });
         case "work":
           return runWork(state, now);
         case "daily":

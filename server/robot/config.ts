@@ -472,10 +472,11 @@ export function readRobotConfig(
   else adapter = sequencerValue as SequencerAdapter;
   const sequencerApiKey = read("ROBOT_SEQUENCER_API_KEY") ?? null;
   const sequencerWebhookSecret = read("ROBOT_SEQUENCER_WEBHOOK_SECRET") ?? null;
-  // No adapter of this version reads them: set, they were meant for a vendor adapter.
+  // No adapter of this version reads the key, and only the fake one (off
+  // Vercel) the webhook secret: set otherwise, they were meant for a vendor adapter.
   if (sequencerApiKey !== null)
     warnings.add(configCodes.unusedVariable("ROBOT_SEQUENCER_API_KEY"));
-  if (sequencerWebhookSecret !== null)
+  if (sequencerWebhookSecret !== null && adapter !== "fake")
     warnings.add(configCodes.unusedVariable("ROBOT_SEQUENCER_WEBHOOK_SECRET"));
 
   // Full: the page reader (off by default).

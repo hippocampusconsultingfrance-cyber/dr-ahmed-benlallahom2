@@ -15,6 +15,10 @@
  * and treated as no-ops. `db.batch` runs its statements in order and, like
  * neon-http's transaction, leaves nothing behind when one fails; `failNext`
  * makes chosen statements fail, like a query refused between two steps.
+ * A table of a PostgreSQL schema (`pgSchema`) is named `schema.table`, and
+ * drizzle's qualified names (`"schema"."table"`, `"schema"."table"."col"`)
+ * are read as such. A table the test did not register is refused like
+ * PostgreSQL refuses a missing relation: an error with `code: "42P01"`.
  * Never imported by production code.
  */
 import { drizzle } from "drizzle-orm/pg-proxy";
@@ -216,11 +220,16 @@ class Parser {
       );
     return token.text;
   }
-  /** `"col"` or `"table"."col"` → column name. */
+  /** `"col"`, `"table"."col"` or `"schema"."table"."col"` → column name. */
   columnRef() {
+    let name = this.ident();
+    while (this.acceptPunct(".")) name = this.ident();
+    return name;
+  }
+  /** `"table"` or `"schema"."table"` → `table` or `schema.table` (the registry key). */
+  tableName() {
     const first = this.ident();
-    if (this.acceptPunct(".")) return this.ident();
-    return first;
+    return this.acceptPunct(".") ? `${first}.${this.ident()}` : first;
   }
 
   expression(): Expr {
@@ -252,7 +261,7 @@ class Parser {
       if (this.acceptWord("select")) {
         const select = this.expression();
         this.expectWord("from");
-        const table = this.ident();
+        const table = this.tableName();
         const where = this.acceptWord("where") ? this.expression() : null;
         this.expectPunct(")");
         return {
@@ -326,10 +335,14 @@ class Parser {
       this.next();
       expr = { type: "literal", value: token.text };
     } else if (token.kind === "ident") {
-      const first = this.ident();
-      expr = this.acceptPunct(".")
-        ? { type: "column", table: first, name: this.ident() }
-        : { type: "column", name: first };
+      // "col", "table"."col" or "schema"."table"."col" (table then named schema.table).
+      const parts = [this.ident()];
+      while (parts.length < 3 && this.acceptPunct("."))
+        parts.push(this.ident());
+      const name = parts.pop()!;
+      expr = parts.length
+        ? { type: "column", table: parts.join("."), name }
+        : { type: "column", name };
     } else if (
       token.kind === "word" &&
       token.text === "exists" &&
@@ -342,7 +355,7 @@ class Parser {
       do this.expression();
       while (this.acceptPunct(","));
       this.expectWord("from");
-      const table = this.ident();
+      const table = this.tableName();
       const alias = this.peek()?.kind === "ident" ? this.ident() : table;
       const where = this.acceptWord("where") ? this.expression() : null;
       this.expectPunct(")");
@@ -689,6 +702,12 @@ type TableMeta = {
 
 export type MemoryPg = ReturnType<typeof createMemoryPg>;
 
+/** The registry key of a table: its name, after its schema's when it has one (`schema.table`). */
+function tableKey(table: PgTable) {
+  const { schema, name } = getTableConfig(table);
+  return schema ? `${schema}.${name}` : name;
+}
+
 /**
  * `missingIndexes`: unique indexes of the schema left out, as on a database a
  * migration has not reached yet (an ON CONFLICT on them is then refused, 42P10).
@@ -707,6 +726,7 @@ export function createMemoryPg(
 
   for (const table of tables) {
     const config = getTableConfig(table);
+    const key = tableKey(table);
     const columns = config.columns.map(column => column.name);
     const defaults: TableMeta["defaults"] = {};
     const serial: string[] = [];
@@ -740,15 +760,19 @@ export function createMemoryPg(
     }
     for (const constraint of config.uniqueConstraints)
       uniqueSets.push(constraint.columns.map(column => column.name));
-    meta.set(config.name, { columns, defaults, serial, uniqueSets });
-    data.set(config.name, []);
+    meta.set(key, { columns, defaults, serial, uniqueSets });
+    data.set(key, []);
   }
 
   function tableMeta(name: string) {
     const found = meta.get(name);
     if (!found)
-      throw new Error(
-        `memoryPgProxy: table ${name} is not registered in this test`
+      // 42P01 (undefined_table), as PostgreSQL answers for a missing relation.
+      throw Object.assign(
+        new Error(
+          `memoryPgProxy: table ${name} is not registered in this test`
+        ),
+        { code: "42P01" }
       );
     return found;
   }
@@ -833,7 +857,7 @@ export function createMemoryPg(
         }
       } while (parser.acceptPunct(","));
       parser.expectWord("from");
-      const table = parser.ident();
+      const table = parser.tableName();
       if (
         parser.isWord("left") ||
         parser.isWord("inner") ||
@@ -932,7 +956,7 @@ export function createMemoryPg(
     }
 
     if (parser.acceptWord("insert", "into")) {
-      const table = parser.ident();
+      const table = parser.tableName();
       const { columns: knownColumns, defaults, serial } = tableMeta(table);
       parser.expectPunct("(");
       const columns: string[] = [];
@@ -1044,7 +1068,7 @@ export function createMemoryPg(
     }
 
     if (parser.acceptWord("update")) {
-      const table = parser.ident();
+      const table = parser.tableName();
       tableMeta(table);
       parser.expectWord("set");
       const set: Array<[string, Expr]> = [];
@@ -1072,7 +1096,7 @@ export function createMemoryPg(
     }
 
     if (parser.acceptWord("delete", "from")) {
-      const table = parser.ident();
+      const table = parser.tableName();
       tableMeta(table);
       const where = parser.acceptWord("where") ? parser.expression() : null;
       const rows = data.get(table)!;
@@ -1146,14 +1170,13 @@ export function createMemoryPg(
       failures.push({ pattern, remaining: times, code });
     },
     rows(table: PgTable | string) {
-      const name =
-        typeof table === "string" ? table : getTableConfig(table).name;
+      const name = typeof table === "string" ? table : tableKey(table);
       tableMeta(name);
       return data.get(name)!;
     },
     /** Inserts raw rows (database column names); serial ids and defaults are filled in. */
     seed(table: PgTable, rows: Array<Record<string, unknown>>) {
-      const name = getTableConfig(table).name;
+      const name = tableKey(table);
       const { columns, defaults, serial } = tableMeta(name);
       return rows.map(input => {
         const unknown = Object.keys(input).filter(
