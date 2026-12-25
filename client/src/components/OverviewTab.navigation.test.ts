@@ -45,6 +45,9 @@ vi.mock("wouter", () => ({
 vi.mock("sonner", () => ({
   toast: { success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn() },
 }));
+vi.mock("@/components/ProspectionAttentionPanel", () => ({
+  default: () => null,
+}));
 vi.mock("@/lib/trpc", () => ({
   trpc: {
     adminSecurity: {

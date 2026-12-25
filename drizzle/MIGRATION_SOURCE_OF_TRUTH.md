@@ -68,9 +68,61 @@ GROUP BY diploma_country ORDER BY candidatures DESC, diploma_country;
 
 0005 s'applique en exécutant le fichier (`psql -f drizzle/pg/0005_country_codes.sql` ou l'éditeur SQL de Neon), ou avec `drizzle-kit migrate` une fois la baseline marquée comme appliquée (section « Utilisation de la baseline ») ; exécutée deux fois, elle ne change rien la seconde.
 
+## Schéma prospection (0006 et 0007)
+
+Le robot de prospection a ses tables dans un schéma PostgreSQL à part, `prospection`, décrit par `drizzle/prospectionSchema.ts` : `drizzle.config.ts` déclare les deux fichiers (`schema: ["./drizzle/schema.ts", "./drizzle/prospectionSchema.ts"]`) et drizzle-kit écrit leurs migrations dans le même `drizzle/pg`. Aucune table du site n'est modifiée, ni aucune des migrations 0000 à 0005.
+
+- `0006_prospection_schema.sql` est générée (`pnpm db:generate --name=prospection_schema`) ; seule retouche à la main : `CREATE SCHEMA IF NOT EXISTS "prospection"`. Elle crée les 22 tables du schéma.
+- `0007_prospection_roles_rules.sql` est écrite à la main (`pnpm db:generate --custom --name=prospection_roles_rules`, son instantané recopie celui de 0006) : les rôles de groupe `prosp_worker` (le robot) et `prosp_site` (l'administration du site), sans connexion, créés de façon idempotente ; les fonctions et déclencheurs qui protègent les données (journal en ajout seul et chaîné, changements d'état d'un message par acteur, destinataire lié à l'approbation, arrêt général, règles pays, plafonds de dépenses, effacement) ; les droits ; la vue `v_current_country_rules` ; les lignes initiales : robot **à l'arrêt**, plafonds de dépenses à 0, ligne d'état et tête de la chaîne du journal.
+
+**Prérequis : le rôle qui migre doit avoir `CREATEROLE`**, puisque 0007 crée les deux rôles de groupe. Sur Neon, le rôle propriétaire de la base l'a. En local, migrer avec un superutilisateur ou un rôle qui a `CREATEROLE` : sinon 0007 échoue (« permission denied to create role ») et rien de 0007 ne reste. Les rôles de groupe appartiennent au serveur, pas à la base : une autre base du même serveur les retrouve, et 0007 rejouée ne les recrée pas. Le script de réinitialisation des scénarios de bout en bout (`e2e/global-setup.ts`) supprime aussi le schéma `prospection` avant de tout migrer de nouveau.
+
+**Ordre de mise en production (propriétaire seulement)** :
+
+1. La clé publique de la transmission scellée est inscrite dans le code (`docs/robot/EXPLOITATION.md`, « Inscrire la clé publique, avant toute migration »).
+2. Sauvegarde de la base de production (identifier d'abord la bonne ressource Neon : il en existe deux).
+3. Sur une **branche Neon** de la production : appliquer 0006 puis 0007.
+4. Sur cette branche, les requêtes de vérification ci-dessous.
+5. Appliquer 0006 puis 0007 en production, puis refaire les requêtes de vérification.
+6. Créer le rôle de connexion du robot (`docs/robot/EXPLOITATION.md`, « Rôle de connexion du robot »).
+7. Seulement ensuite, déployer le code du site ou du robot qui lit ce schéma.
+
+Chaque fichier s'applique en entier ou pas du tout : `psql -v ON_ERROR_STOP=1 --single-transaction -f drizzle/pg/0006_prospection_schema.sql`, puis de même pour 0007 (ou `drizzle-kit migrate`, une fois la baseline marquée comme appliquée, section « Utilisation de la baseline »).
+
+Requêtes de vérification, en lecture seule :
+
+```sql
+-- 22 tables et 1 vue dans le schéma prospection ; dans public, le même nombre de tables qu'avant 0006.
+SELECT table_schema, table_type, count(*) FROM information_schema.tables
+WHERE table_schema IN ('prospection', 'public') GROUP BY 1, 2 ORDER BY 1, 2;
+-- Les deux rôles de groupe, sans connexion.
+SELECT rolname, rolcanlogin, rolsuper, rolcreaterole FROM pg_roles
+WHERE rolname IN ('prosp_worker', 'prosp_site') ORDER BY rolname;
+-- Robot à l'arrêt, plafonds à 0, version du schéma 1.
+SELECT general_stop, stop_reason, monthly_cap_cents, daily_cap_cents, establishment_cap_cents, schema_version
+FROM prospection.prosp_settings;
+-- 0 ligne attendue : aucune fonction du schéma exécutable par PUBLIC.
+SELECT p.proname FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+WHERE n.nspname = 'prospection'
+  AND (p.proacl IS NULL OR EXISTS (SELECT 1 FROM aclexplode(p.proacl) a WHERE a.grantee = 0));
+-- 0 ligne attendue : aucun droit des rôles de groupe hors du schéma prospection.
+SELECT r.rolname, n.nspname, c.relname FROM pg_class c
+JOIN pg_namespace n ON n.oid = c.relnamespace
+CROSS JOIN (VALUES ('prosp_worker'), ('prosp_site')) AS r (rolname)
+WHERE c.relkind IN ('r', 'v', 'm', 'p', 'f') AND n.nspname NOT IN ('pg_catalog', 'information_schema', 'prospection')
+  AND (has_table_privilege(r.rolname, c.oid, 'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
+       OR has_any_column_privilege(r.rolname, c.oid, 'SELECT,INSERT,UPDATE,REFERENCES'));
+-- NULL attendu : la chaîne du journal est intacte.
+SELECT prospection.verify_audit_chain();
+```
+
+Une migration ultérieure qui crée une table ou une fonction dans `prospection` répète, pour ses objets, les `REVOKE … FROM PUBLIC` et les `GRANT` de 0007 : aucun droit par défaut n'est posé sur le schéma. `server/robot/testing/rightsMatrix.ts` et `server/robot/db/database.pg.test.ts` échouent tant que la matrice des droits ne la couvre pas.
+
+Les tests `server/robot/db/*.pg.test.ts` appliquent toutes les migrations depuis zéro, sous un rôle non superutilisateur qui a `CREATEROLE`, sur un PostgreSQL 16 jetable : en CI, le service PostgreSQL du job _quality_ (`ROBOT_TEST_DATABASE_URL`, sur cette machine seulement) ; en local, un serveur qu'ils démarrent eux-mêmes si les programmes de PostgreSQL 16 ou plus récent sont installés (`/usr/lib/postgresql/<version>/bin`, le `PATH` ou `ROBOT_TEST_POSTGRES_BIN`). Sans PostgreSQL, ils sont sautés en local et **échouent** en CI (`CI=true`) ou avec `REQUIRE_POSTGRES=true`.
+
 ## Procédure obligatoire pour toute évolution du schéma
 
-1. Modifier le schéma TypeScript dans `drizzle/schema.ts`.
+1. Modifier le schéma TypeScript dans `drizzle/schema.ts` (ou `drizzle/prospectionSchema.ts` pour le schéma du robot).
 2. Générer la migration incrémentale : `pnpm db:generate` (alias de `drizzle-kit generate`, aucune base requise ; `--name=<objet>` pour nommer le fichier). Elle est écrite dans `drizzle/pg/`, avec l'instantané `meta/NNNN_snapshot.json` du nouveau schéma et son entrée dans `meta/_journal.json`.
 3. Lire intégralement le SQL produit et vérifier son ordre, ses index et sa réversibilité métier. Préférer des instructions idempotentes (`ADD COLUMN IF NOT EXISTS`, `CREATE INDEX IF NOT EXISTS`) lorsque le code crée aussi la colonne à l'exécution : on réécrit alors le `.sql` généré (c'est ainsi qu'ont été écrites 0002 et 0003), jamais l'instantané ni le journal.
 4. Appliquer le SQL explicitement avec l'outil de migration de la plateforme, puis comparer les tables et colonnes réellement déployées.

@@ -1,0 +1,13 @@
+source;établissement;type de contact;email;prénom;nom;fonction;date de collecte
+Liste officielle de test;clinique-tests.fr;personne;direction@clinique-tests.fr;Alex;Exemple;Directeur;{{recent}}
+Liste officielle de test;clinique-tests.fr;personne;achats@clinique-tests.fr;Sam;Exemple;Acheteur;{{recent}}
+Liste officielle de test;clinique-tests.fr;personne;troisieme@clinique-tests.fr;Lou;Exemple;Médecin chef;{{recent}}
+Liste officielle de test;centre-exemple.fr;personne;sansdate@centre-exemple.fr;Max;Exemple;Directeur;
+Liste officielle de test;centre-exemple.fr;générique;contact@centre-exemple.fr;Max;Exemple;;{{recent}}
+Liste officielle de test;centre-exemple.fr;générique;accueil@centre-exemple.fr;;;;{{recent}}
+Autre liste;centre-exemple.fr;générique;autre@centre-exemple.fr;;;;{{recent}}
+Liste officielle de test;centre-exemple.fr;personne;oppose@centre-exemple.fr;Kim;Exemple;Directeur;{{recent}}
+Liste officielle de test;centre-exemple.fr;personne;ancien@centre-exemple.fr;Ana;Exemple;Directeur;{{old}}
+Liste officielle de test;clinique-dubai.ae;personne;direction@clinique-dubai.ae;Noor;Exemple;Directeur;{{recent}}
+Liste officielle de test;clinique-rabat.ma;personne;direction@clinique-rabat.ma;Yan;Exemple;Directeur;{{recent}}
+Liste officielle de test;clinique-inconnue.fr;générique;contact@clinique-inconnue.fr;;;;{{recent}}

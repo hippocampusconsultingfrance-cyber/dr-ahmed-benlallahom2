@@ -30,6 +30,9 @@ vi.mock("sonner", () => ({
   toast: { success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn() },
 }));
 vi.mock("@/components/AdminAttentionPanel", () => ({ default: () => null }));
+vi.mock("@/components/ProspectionAttentionPanel", () => ({
+  default: () => null,
+}));
 vi.mock("@/components/RecruitmentDashboardPanel", () => ({
   default: () => null,
 }));

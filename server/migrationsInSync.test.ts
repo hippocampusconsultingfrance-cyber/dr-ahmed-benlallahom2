@@ -35,13 +35,18 @@ function copyOfMigrations(schemaExtra?: string) {
   });
   const relative = (file: string) =>
     `./${path.relative(root, path.join(directory, file))}`;
-  let schema = "./drizzle/schema.ts";
+  // Les deux fichiers de schéma de drizzle.config.ts : sans le second, drizzle-kit
+  // prévoirait de supprimer les tables du schéma prospection.
+  let schema: string | string[] = [
+    "./drizzle/schema.ts",
+    "./drizzle/prospectionSchema.ts",
+  ];
   if (schemaExtra) {
     writeFileSync(
       path.join(directory, "schema.ts"),
       `export * from ${JSON.stringify(path.join(root, "drizzle/schema.ts"))};\n${schemaExtra}`
     );
-    schema = relative("schema.ts");
+    schema = [relative("schema.ts"), "./drizzle/prospectionSchema.ts"];
   }
   // Même configuration que drizzle.config.ts, sortie dans la copie.
   writeFileSync(

@@ -703,14 +703,15 @@ const WORKFLOW_KEYS = ["name", "on", "permissions", "concurrency", "jobs"];
 
 /**
  * The quality job's own keys, and each variable of its `env:` as `env.<NAME>`: dummy values
- * the tests read, the external tests left off. No `container:`, `defaults:`, `services:`
- * nor variable of a setting (`npm_config_script_shell`) besides: a PostgreSQL service for
- * the tests (CODE-14) is added here, with the job.
+ * the tests read, the external tests left off, and the PostgreSQL service of the robot's
+ * database tests with its address. No `container:`, `defaults:` nor variable of a setting
+ * (`npm_config_script_shell`) besides.
  */
 const QUALITY_JOB: Readonly<Record<string, string>> = {
   name: "TypeScript and test suite",
   "runs-on": "ubuntu-latest",
   "timeout-minutes": "20",
+  services: "",
   env: "",
   "env.RESEND_API_KEY": "re_test_dummy_key_12345678",
   "env.STRIPE_SECRET_KEY":
@@ -724,6 +725,8 @@ const QUALITY_JOB: Readonly<Record<string, string>> = {
   "env.GOOGLE_DRIVE_CLIENT_SECRET": "dummy_client_secret",
   "env.GOOGLE_DRIVE_CV_FOLDER_ID": "dummy_ci_folder_id",
   "env.RUN_EXTERNAL_SECURITY_TESTS": "false",
+  "env.ROBOT_TEST_DATABASE_URL":
+    "postgresql://postgres:postgres@127.0.0.1:5432/postgres",
   steps: "",
 };
 

@@ -13,3 +13,9 @@ export const MailingTab = lazy(() => import("@/components/MailingTab"));
 export const EmployerBriefsTab = lazy(
   () => import("@/components/EmployerBriefsTab")
 );
+// La prospection : l'onglet (ses sections sont elles-mêmes chargées à la
+// demande) et le panneau « À traiter — prospection » de la vue d'ensemble.
+export const ProspectionTab = lazy(() => import("@/components/ProspectionTab"));
+export const ProspectionAttentionPanel = lazy(
+  () => import("@/components/ProspectionAttentionPanel")
+);

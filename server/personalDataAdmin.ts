@@ -16,6 +16,15 @@ import { getDb } from "./db";
 import { isUnconfirmedPaidAppointment } from "./appointmentAdminActions";
 import { closeErasedPatientFulfillment } from "./appointmentFulfillment";
 import { logSecurityEvent, securityEventInsert } from "./candidateSecurity";
+import { postgresErrorCode } from "./languageColumns";
+import {
+  handOffSourceRef,
+  handOffValue,
+  prospectionHandOffInsert,
+  PROSPECTION_SCHEMA_MISSING_LOG,
+  sealForHandOff,
+  type ProspectionHandOff,
+} from "./prospectionAdmin/handoff";
 import {
   anonymisedAppointmentFields,
   anonymisedClientBriefContactFields,
@@ -462,11 +471,23 @@ function isActiveUpcomingBooking(booking: BookingToErase, now: Date) {
  * refund first. GDPR requests are kept as the record of the
  * handling (1 year after closure), and recruitment dossiers are erased from
  * their own routine. The trace holds no personal data.
+ *
+ * An address that is the contact of an employer mission is also handed off,
+ * sealed, to the prospection robot (design § 7.5.2, OD-3), in the same batch,
+ * unless it is also a patient's (a medical question or any booking: never
+ * handed off automatically, OD-24). The robot's setup never blocks the
+ * erasure: without a committed public key nothing is sealed, and without the
+ * prospection schema (42P01) the batch runs again without the hand-off.
+ * The address is sealed in the form the robot fingerprints
+ * (shared/prospection/normalize); one it would refuse is not handed off
+ * (`not_applicable`: no prospect can hold it).
+ * `handoffPublicKey` replaces the committed key in tests only.
  */
 export async function erasePersonalData(input: {
   email: string;
   actorOpenId: string;
   now?: Date;
+  handoffPublicKey?: string | null;
 }) {
   const db = await requireDb();
   const now = input.now ?? new Date();
@@ -493,12 +514,11 @@ export async function erasePersonalData(input: {
         )
       )
   ).map(row => row.id);
-  const briefIds = (
-    await db
-      .select({ id: clientBriefs.id })
-      .from(clientBriefs)
-      .where(sameEmail(clientBriefs.email, input.email))
-  ).map(row => row.id);
+  const briefs = await db
+    .select({ id: clientBriefs.id, reference: clientBriefs.briefId })
+    .from(clientBriefs)
+    .where(sameEmail(clientBriefs.email, input.email));
+  const briefIds = briefs.map(row => row.id);
   const bookings = await db
     .select({
       id: appointments.id,
@@ -535,74 +555,116 @@ export async function erasePersonalData(input: {
     emailEventsDeleted: emailEventIds.length,
     clientBriefsAnonymised: briefIds.length,
   };
-  await db.batch([
-    securityEventInsert(db, {
-      actorKind: "admin",
-      actorReference: input.actorOpenId,
-      category: "admin_personal_data_erased",
-      outcome: "allowed",
-      metadata: {
-        ...counts,
-        upcomingAppointmentsKept: upcoming.length,
-        recruitmentApplicationsLeft: applications.length,
-      },
-    }),
-    ...(messageIds.length
-      ? [
-          db
-            .delete(contactMessages)
-            .where(inArray(contactMessages.id, messageIds)),
-        ]
-      : []),
-    ...(questionIds.length
-      ? [
-          db
-            .delete(medicalQuestionAuditLogs)
-            .where(
-              inArray(medicalQuestionAuditLogs.medicalQuestionId, questionIds)
-            ),
-          db
-            .delete(medicalQuestions)
-            .where(inArray(medicalQuestions.id, questionIds)),
-        ]
-      : []),
-    ...(endedIds.length
-      ? [
-          db
-            .update(appointments)
-            .set(anonymisedAppointmentFields(now))
-            .where(inArray(appointments.id, endedIds)),
-        ]
-      : []),
-    ...(emailEventIds.length
-      ? [
-          // Still outside a dossier: an event linked to an application since stays with it.
-          db
-            .delete(recruitmentEmailEvents)
-            .where(
-              and(
-                inArray(recruitmentEmailEvents.id, emailEventIds),
-                outsideRecruitment()
-              )
-            ),
-        ]
-      : []),
-    ...(briefIds.length
-      ? [
-          // The contact only: the mission and its shortlist stay. Still this
-          // address's: a mission given another contact since keeps them.
-          db
-            .update(clientBriefs)
-            .set(anonymisedClientBriefContactFields())
-            .where(
-              and(
-                inArray(clientBriefs.id, briefIds),
-                sameEmail(clientBriefs.email, input.email)
-              )
-            ),
-        ]
-      : []),
-  ]);
+  // The sealed hand-off to the prospection robot, for an employer contact
+  // only: a patient's address is never handed off automatically.
+  let prospectionHandOff: ProspectionHandOff | null = null;
+  let handOffInsert: ReturnType<typeof prospectionHandOffInsert> | null = null;
+  if (briefIds.length > 0) {
+    const patient = questionIds.length > 0 || bookings.length > 0;
+    // The form the robot will fingerprint; null for an address it would refuse.
+    const value = patient ? null : handOffValue("email", input.email);
+    const sealed =
+      value === null
+        ? null
+        : sealForHandOff("email", value, input.handoffPublicKey);
+    if (sealed !== null) {
+      handOffInsert = prospectionHandOffInsert(db, {
+        sealed,
+        scope: "email",
+        reason: "erasure",
+        origin: "site_erasure",
+        sourceRef: handOffSourceRef(briefs[0]?.reference),
+        requestedBy: `admin:${input.actorOpenId}`,
+      });
+      prospectionHandOff = "queued";
+    } else
+      prospectionHandOff = patient
+        ? "patient_address_manual"
+        : value === null
+          ? "not_applicable"
+          : "not_configured";
+  }
+  const erasure = (withHandOff: boolean) =>
+    db.batch([
+      securityEventInsert(db, {
+        actorKind: "admin",
+        actorReference: input.actorOpenId,
+        category: "admin_personal_data_erased",
+        outcome: "allowed",
+        metadata: {
+          ...counts,
+          upcomingAppointmentsKept: upcoming.length,
+          recruitmentApplicationsLeft: applications.length,
+        },
+      }),
+      ...(messageIds.length
+        ? [
+            db
+              .delete(contactMessages)
+              .where(inArray(contactMessages.id, messageIds)),
+          ]
+        : []),
+      ...(questionIds.length
+        ? [
+            db
+              .delete(medicalQuestionAuditLogs)
+              .where(
+                inArray(medicalQuestionAuditLogs.medicalQuestionId, questionIds)
+              ),
+            db
+              .delete(medicalQuestions)
+              .where(inArray(medicalQuestions.id, questionIds)),
+          ]
+        : []),
+      ...(endedIds.length
+        ? [
+            db
+              .update(appointments)
+              .set(anonymisedAppointmentFields(now))
+              .where(inArray(appointments.id, endedIds)),
+          ]
+        : []),
+      ...(emailEventIds.length
+        ? [
+            // Still outside a dossier: an event linked to an application since stays with it.
+            db
+              .delete(recruitmentEmailEvents)
+              .where(
+                and(
+                  inArray(recruitmentEmailEvents.id, emailEventIds),
+                  outsideRecruitment()
+                )
+              ),
+          ]
+        : []),
+      ...(briefIds.length
+        ? [
+            // Before the missions lose their contact, in the same transaction.
+            ...(withHandOff && handOffInsert ? [handOffInsert] : []),
+            // The contact only: the mission and its shortlist stay. Still this
+            // address's: a mission given another contact since keeps them.
+            db
+              .update(clientBriefs)
+              .set(anonymisedClientBriefContactFields())
+              .where(
+                and(
+                  inArray(clientBriefs.id, briefIds),
+                  sameEmail(clientBriefs.email, input.email)
+                )
+              ),
+          ]
+        : []),
+    ]);
+  try {
+    await erasure(true);
+  } catch (error) {
+    // The prospection schema not installed (undefined_table): the failed
+    // batch wrote nothing; the erasure runs again without the hand-off.
+    if (!handOffInsert || postgresErrorCode(error) !== "42P01") throw error;
+    console.warn(PROSPECTION_SCHEMA_MISSING_LOG);
+    await erasure(false);
+    prospectionHandOff = "schema_missing";
+  }
   // Their patient emails still waiting have no address left; the queue would skip them anyway.
   await closeErasedPatientFulfillment(endedIds, now).catch(error =>
     console.error(
@@ -617,6 +679,7 @@ export async function erasePersonalData(input: {
     recruitmentApplications: applications.map(
       application => application.trackingId
     ),
+    ...(prospectionHandOff === null ? {} : { prospectionHandOff }),
   };
 }
 

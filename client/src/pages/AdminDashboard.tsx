@@ -17,6 +17,7 @@ import {
   Send,
   UsersRound,
   LogOut,
+  Radar,
 } from "lucide-react";
 import { toast } from "sonner";
 import { useLanguage } from "@/contexts/LanguageContext";
@@ -37,6 +38,7 @@ import {
   CandidateDocumentsAdminTab,
   EmployerBriefsTab,
   MailingTab,
+  ProspectionTab,
   RecruitmentTab,
   VivierTab,
 } from "./adminLazyTabs";
@@ -276,6 +278,7 @@ export default function AdminDashboard() {
     { id: "vivier" as Tab, label: "Vivier", icon: UsersRound },
     { id: "mailing" as Tab, label: "Mailing", icon: Send },
     { id: "employerBriefs" as Tab, label: "Missions", icon: BriefcaseBusiness },
+    { id: "prospection" as Tab, label: "Prospection", icon: Radar },
   ];
 
   return (
@@ -408,6 +411,9 @@ export default function AdminDashboard() {
             <InSiteLanguage>
               <EmployerBriefsTab key={reference} reference={reference} />
             </InSiteLanguage>
+          )}
+          {activeTab === "prospection" && (
+            <ProspectionTab key={reference} reference={reference} />
           )}
         </Suspense>
         {activeTab === "security" && (

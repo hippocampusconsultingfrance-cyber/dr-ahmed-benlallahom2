@@ -27,6 +27,7 @@ import { adminAttentionProcedure } from "./routers/admin/attention";
 import { adminTestimonialsRouter } from "./routers/admin/testimonials";
 import { adminBlogRouter } from "./routers/admin/blog";
 import { adminAvailabilityRouter } from "./routers/admin/availability";
+import { adminProspectionRouter } from "./routers/admin/prospection";
 
 export {
   BOOKING_RATE_LIMIT_MESSAGE,
@@ -87,6 +88,7 @@ export const appRouter = router({
     testimonials: adminTestimonialsRouter,
     blog: adminBlogRouter,
     availability: adminAvailabilityRouter,
+    prospection: adminProspectionRouter,
   }),
 });
 

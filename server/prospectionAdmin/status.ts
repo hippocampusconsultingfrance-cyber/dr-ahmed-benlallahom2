@@ -1,0 +1,120 @@
+import { eq, sql } from "drizzle-orm";
+import { prospSettings, prospStatus } from "../../drizzle/prospectionSchema";
+import {
+  parseSendWindow,
+  parseSequencerCampaigns,
+} from "../../shared/prospection/sequencerSettings";
+import type { getDb } from "../db";
+
+/**
+ * L'état de la prospection lu par l'administration (design § 8.1) :
+ * l'arrêt général, les plafonds et réglages, les dépenses du mois et du
+ * jour (heure de Paris, au montant réservé tant qu'un appel n'est pas
+ * soldé, comme reserve_ai_spend), et l'état précalculé par le robot
+ * (battement, passe quotidienne, tête du journal, constats).
+ */
+
+type Database = NonNullable<Awaited<ReturnType<typeof getDb>>>;
+
+const rowsOf = <Row>(result: unknown): Row[] =>
+  Array.isArray(result)
+    ? (result as Row[])
+    : (((result as { rows?: Row[] } | null)?.rows ?? []) as Row[]);
+
+/**
+ * La vérification du journal chaîné par la base : null quand la chaîne est
+ * intacte, sinon le premier rang faux (-1 : la tête ne désigne plus la
+ * dernière ligne).
+ */
+export async function verifyJournalChain(db: Database): Promise<number | null> {
+  const [row] = rowsOf<{ broken: string | number | null }>(
+    await db.execute(sql`SELECT prospection.verify_audit_chain() AS broken`)
+  );
+  return row?.broken === null || row?.broken === undefined
+    ? null
+    : Number(row.broken);
+}
+
+/** Les dépenses d'IA, en centimes : mois et jour de Paris. */
+export async function readSpend(
+  db: Database
+): Promise<{ monthCents: number; dayCents: number }> {
+  const [row] = rowsOf<{ month: string | number; day: string | number }>(
+    await db.execute(sql`
+      SELECT
+        coalesce(sum(spent), 0) AS month,
+        coalesce(sum(spent) FILTER (WHERE (reserved_at AT TIME ZONE 'Europe/Paris')::date
+          = (now() AT TIME ZONE 'Europe/Paris')::date), 0) AS day
+      FROM (SELECT reserved_at, CASE status WHEN 'released' THEN 0
+              WHEN 'completed' THEN coalesce(cost_cents, reserved_cents)
+              WHEN 'failed' THEN coalesce(cost_cents, reserved_cents)
+              ELSE reserved_cents END AS spent
+            FROM prospection.prosp_ai_calls
+            WHERE reserved_at >= (date_trunc('month', now() AT TIME ZONE 'Europe/Paris') AT TIME ZONE 'Europe/Paris')) a`)
+  );
+  return {
+    monthCents: Number(row?.month ?? 0),
+    dayCents: Number(row?.day ?? 0),
+  };
+}
+
+export type ProspectionStatus = Awaited<
+  ReturnType<typeof readProspectionStatus>
+>;
+
+/** L'état affiché en tête de l'onglet ; isOwner : le compte connecté est celui du propriétaire. */
+export async function readProspectionStatus(
+  db: Database,
+  options: { isOwner: boolean }
+) {
+  const [settings] = await db
+    .select()
+    .from(prospSettings)
+    .where(eq(prospSettings.id, 1))
+    .limit(1);
+  const [status] = await db
+    .select()
+    .from(prospStatus)
+    .where(eq(prospStatus.id, 1))
+    .limit(1);
+  if (!settings) throw new Error("prospection_settings_missing");
+  const spend = await readSpend(db);
+  return {
+    installed: true as const,
+    isOwner: options.isOwner,
+    stop: {
+      active: settings.generalStop,
+      reason: settings.stopReason,
+      by: settings.stoppedBy,
+      since: settings.stoppedAt,
+      liftedBy: settings.liftedBy,
+      liftedAt: settings.liftedAt,
+      liftReason: settings.liftReason,
+    },
+    caps: {
+      monthlyCapCents: settings.monthlyCapCents,
+      dailyCapCents: settings.dailyCapCents,
+      establishmentCapCents: settings.establishmentCapCents,
+      softCapPercent: settings.softCapPercent,
+    },
+    settings: {
+      infoDeadlineDays: settings.infoDeadlineDays,
+      day28WritesSuppression: settings.day28WritesSuppression,
+      maxPagesPerEstablishment: settings.maxPagesPerEstablishment,
+      dailyPushCap: settings.dailyPushCap,
+      silenceMarginMinutes: settings.silenceMarginMinutes,
+      extractionMinFillPercent: settings.extractionMinFillPercent,
+      senderSignature: settings.senderSignature,
+      rightsContactEmail: settings.rightsContactEmail,
+      sequencerCampaigns: parseSequencerCampaigns(settings.sequencerCampaigns),
+      sequencerSendWindow: parseSendWindow(settings.sequencerSendWindow),
+    },
+    spend,
+    robot: {
+      heartbeatAt: status?.heartbeatAt ?? null,
+      dailyAt: status?.dailyAt ?? null,
+      chainHead: status?.chainHead ?? null,
+      findings: Array.isArray(status?.findings) ? status.findings : [],
+    },
+  };
+}

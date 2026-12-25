@@ -291,6 +291,7 @@ describe("navigation de l’administration", () => {
       "Vivier",
       "Mailing",
       "Missions",
+      "Prospection",
     ]);
     const options = elements(render())
       .filter(element => element.type === "option")

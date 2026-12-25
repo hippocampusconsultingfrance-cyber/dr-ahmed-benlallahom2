@@ -21,7 +21,9 @@
     "emails:preview": "tsx scripts/emails-preview.mts",
     "validate:precheckpoint": "pnpm test:visual && pnpm vitest run client/src/components/visualRegressionHarness.test.ts client/src/components/graphicGovernance.test.ts && pnpm check",
     "check:performance": "pnpm build && node scripts/check-performance-budgets.mjs",
-    "db:generate": "drizzle-kit generate"
+    "db:generate": "drizzle-kit generate",
+    "build:robot": "esbuild server/robot/vercel/handlers.ts --platform=node --target=node22 --bundle --format=esm --external:pdf-parse --banner:js=\"import { createRequire } from 'node:module'; const require = createRequire(import.meta.url);\" --outfile=dist/robot/handlers.mjs",
+    "robot:dev": "tsx scripts/robot-dev.ts"
   },
   "dependencies": {
     "@clerk/express": "^2.1.63",

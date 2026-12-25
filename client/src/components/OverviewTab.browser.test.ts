@@ -54,6 +54,7 @@ const procedures: Record<string, Procedure> = {
     mfaVerified: true,
   }),
   "adminSecurity.status": () => ({ verified: true }),
+  "admin.prospection.attention": () => ({ installed: false }),
   "system.configurationStatus": () => ({
     ok: true,
     missing: [],
