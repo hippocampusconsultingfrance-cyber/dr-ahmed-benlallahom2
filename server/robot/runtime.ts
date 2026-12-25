@@ -20,17 +20,27 @@ import { verifyPepperCheck } from "./db/pepperCheck";
 import { recoverStaleJobs } from "./db/queue";
 import { checkRobotRole } from "./db/roleCheck";
 import { expireAiReservations } from "./db/spend";
-import { writeDailyMark, writeHeartbeat } from "./db/status";
+import { computeStatus, writeDailyMark, writeHeartbeat } from "./db/status";
 import {
   alertStaleInbox,
   drainSuppressionInbox,
   forwardFromInbox,
+  processRightsLookups,
 } from "./exclusion";
 import {
   IMPORT_JOB_TYPE,
   recoverStaleImports,
+  refuseFilesOfQuarantinedImports,
+  runDataImports,
   runOppositionImports,
 } from "./imports";
+import {
+  alertContactsNearDeadline,
+  cleanupJobs,
+  eraseUninformedContacts,
+  purgeExpiredContacts,
+  purgePages,
+} from "./retention";
 import { createSequencer } from "./sequencer";
 import { propagateStop } from "./sequencer/pause";
 import { pollSequencerEvents } from "./sequencer/poll";
@@ -177,6 +187,13 @@ export async function runTick(
       });
       return `recorded:${recorded},unreadable:${unreadable},failed:${failed}`;
     });
+    // « Droits des personnes » : la liste d'exclusion consultée pour une adresse scellée par le site.
+    await step(
+      steps,
+      "rights",
+      async () =>
+        `processed:${await processRightsLookups(db, { pepper, privateKey })}`
+    );
     // Un import resté « running » (instance coupée) est repris ici, jamais
     // mis en quarantaine, pas dans la passe de travail, que l'arrêt ou une
     // configuration incomplète retient.
@@ -271,15 +288,27 @@ export async function runWork(
     );
     return `retried:${retried},quarantined:${quarantined}`;
   });
+  // Établissements et contacts : seulement ici (porte complète, arrêt levé, fenêtre de collecte).
+  const pepper = state.config.exclusionPepper;
+  if (pepper)
+    await step(steps, "dataImports", async () => {
+      const result = await runDataImports(db, { pepper, now });
+      return `enqueued:${result.enqueued},done:${result.done},refused:${result.refused},pending:${result.pending},failed:${result.failed}${result.stopped ? ",stopped" : ""}`;
+    });
   return { pass: "work", outcome: "done", steps, gatedWork: true };
 }
 
 /**
- * Once a day: core gate only, never held by the stop. This version expires
- * the AI reservations left open and stamps the daily mark; reconciliation,
- * erasures and purges come with their lanes.
+ * Once a day: core gate only, never held by the stop (design § 3.4): day-28
+ * erasure, expired contacts, page texts, AI reservations left open, cleanup
+ * (finished jobs, processed rights lookups), the near-deadline alert, the
+ * daily mark, and last the precomputed status the site's daily summary
+ * reads. Reconciliation and compliance counters come with their lanes.
  */
-export async function runDaily(state: GateState): Promise<PassResult> {
+export async function runDaily(
+  state: GateState,
+  now: () => number = Date.now
+): Promise<PassResult> {
   if (!state.db)
     return {
       pass: "daily",
@@ -289,11 +318,35 @@ export async function runDaily(state: GateState): Promise<PassResult> {
     };
   const db = state.db;
   const steps: PassSteps = {};
+  await step(steps, "day28", async () => {
+    const result = await eraseUninformedContacts(db, { now });
+    return `erased:${result.erased},skipped_pushed:${result.skippedPushed},failed:${result.failed},control:${result.controlResult}`;
+  });
+  await step(steps, "purgeContacts", async () => {
+    const result = await purgeExpiredContacts(db, { now });
+    return `erased:${result.erased},failed:${result.failed},complete:${result.complete}`;
+  });
+  await step(steps, "purgePages", async () => `purged:${await purgePages(db)}`);
   await step(steps, "expireAiReservations", async () =>
     String(await expireAiReservations(db))
   );
+  await step(steps, "cleanup", async () => {
+    const { jobs, rightsLookups } = await cleanupJobs(db);
+    const files = await refuseFilesOfQuarantinedImports(db);
+    return `jobs:${jobs},rights_lookups:${rightsLookups},quarantined_files:${files}`;
+  });
+  await step(
+    steps,
+    "nearDeadline",
+    async () => `contacts:${await alertContactsNearDeadline(db, now)}`
+  );
   await step(steps, "dailyMark", async () =>
     (await writeDailyMark(db)) ? "ok" : "status_row_missing"
+  );
+  await step(
+    steps,
+    "status",
+    async () => `findings:${(await computeStatus(db)).length}`
   );
   return { pass: "daily", outcome: "done", steps, gatedWork: state.full.ok };
 }
@@ -465,7 +518,7 @@ export function createRobotRuntime(options: RobotRuntimeOptions): RobotRuntime {
         case "work":
           return runWork(state, now);
         case "daily":
-          return runDaily(state);
+          return runDaily(state, now);
       }
     },
   };

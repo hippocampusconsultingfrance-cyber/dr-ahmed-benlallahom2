@@ -1,3 +1,4 @@
+import { Suspense } from "react";
 import { trpc } from "@/lib/trpc";
 import {
   Calendar,
@@ -17,6 +18,7 @@ import {
 } from "lucide-react";
 import RecruitmentDashboardPanel from "@/components/RecruitmentDashboardPanel";
 import AdminAttentionPanel from "@/components/AdminAttentionPanel";
+import { ProspectionAttentionPanel } from "@/pages/adminLazyTabs";
 import PublicContentSkeleton from "@/components/PublicContentSkeleton";
 import { formatAdminAmount } from "@/components/adminAmount";
 import { formatGdprRequestDate } from "@/components/gdprRequestAdmin";
@@ -278,6 +280,10 @@ export default function OverviewTab({
       <AdminAttentionPanel
         onOpenAppointments={() => onNavigate("appointments")}
       />
+      {/* Chargé à la demande : la vue d'ensemble ne grossit que d'un appel. */}
+      <Suspense fallback={null}>
+        <ProspectionAttentionPanel />
+      </Suspense>
 
       {error ? (
         <div className="text-center py-8 text-red-400">

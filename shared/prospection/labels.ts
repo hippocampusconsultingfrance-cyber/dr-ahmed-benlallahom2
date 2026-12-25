@@ -1,9 +1,13 @@
 import type {
   AlertKind,
   AlertSeverity,
+  ContactKind,
   ContactStatus,
+  MessageEventType,
   MessageStatus,
   SendRefusalCode,
+  SourceKind,
+  StatusFindingCode,
 } from "./constants";
 
 /**
@@ -75,6 +79,61 @@ export const CONTACT_STATUS_LABELS: Readonly<Record<ContactStatus, string>> = {
   bounced: "Adresse en échec",
   do_not_contact: "Ne plus contacter",
   erased: "Effacé",
+};
+
+export const CONTACT_KIND_LABELS: Readonly<Record<ContactKind, string>> = {
+  person: "Personne",
+  generic_mailbox: "Adresse générique",
+};
+
+/** Les événements d'un message rapportés par le séquenceur. */
+export const MESSAGE_EVENT_LABELS: Readonly<Record<MessageEventType, string>> =
+  {
+    sent: "Envoyé",
+    delivered: "Remis",
+    bounced: "Rejeté par le serveur du destinataire",
+    complained: "Signalé comme indésirable",
+    unsubscribed: "Désinscription",
+    replied: "Réponse reçue",
+    failed: "Échec de l'envoi",
+    stopped: "Séquence arrêtée",
+  };
+
+export const SOURCE_KIND_LABELS: Readonly<Record<SourceKind, string>> = {
+  partner_list: "Liste d'un partenaire",
+  official_list: "Liste officielle",
+  open_data: "Données ouvertes",
+  event_list: "Liste d'un événement",
+  manual_list: "Liste constituée à la main",
+};
+
+/** Le motif d'une inscription dans la liste d'exclusion ou d'une transmission du site. */
+export const SUPPRESSION_REASON_LABELS: Readonly<Record<string, string>> = {
+  unsubscribe: "Désinscription",
+  opposition: "Opposition",
+  refusal: "Refus",
+  doubt: "Doute",
+  erasure: "Effacement",
+  limitation: "Limitation",
+  consent_withdrawal: "Retrait du consentement",
+  complaint: "Plainte",
+  manual: "Ajout manuel",
+  day28_erasure: "Effacement au 28e jour",
+};
+
+/** D'où vient une inscription dans la liste d'exclusion ou une transmission du site. */
+export const SUPPRESSION_ORIGIN_LABELS: Readonly<Record<string, string>> = {
+  site_erasure: "Effacement sur le site",
+  site_gdpr_request: "Demande RGPD du site",
+  site_contact_message: "Message de contact du site",
+  admin_manual: "Ajout par l'administration",
+  admin_override: "Ajout confirmé par le propriétaire",
+  admin_exclude: "Exclusion par l'administration",
+  rights_request: "Demande d'effacement (droits des personnes)",
+  sequencer: "Séquenceur",
+  import: "Import",
+  reconciliation: "Rapprochement",
+  robot: "Robot",
 };
 
 /** Pourquoi la base refuse d'approuver ou de mettre en file un message (send_refused:<code>). */
@@ -246,10 +305,24 @@ export const STATUS_UNREADABLE_FINDING =
 const plural = (count: number, singular: string, several: string) =>
   `${count} ${count > 1 ? several : singular}`;
 
-/** Le robot n'a plus battu depuis plus de 15 minutes, ou sa passe quotidienne manque depuis plus de 26 heures. */
+/**
+ * Le robot n'a plus battu depuis plus de 15 minutes, ou sa passe
+ * quotidienne manque depuis plus de 26 heures : en minutes sous une heure.
+ */
 export function robotSilentFinding(hours: number): string {
-  return `Prospection : robot silencieux depuis ${Math.max(0, Math.floor(hours))} h.`;
+  const safe = Math.max(0, hours);
+  return safe < 1
+    ? `Prospection : robot silencieux depuis ${Math.floor(safe * 60)} min.`
+    : `Prospection : robot silencieux depuis ${Math.floor(safe)} h.`;
 }
+
+/** Aucun battement ni passe quotidienne jamais écrits : le robot n'a encore jamais tourné sur cette base. */
+export const ROBOT_NEVER_SEEN_FINDING =
+  "Prospection : robot jamais vu sur cette base (aucun battement ni passe quotidienne).";
+
+/** Le robot bat, mais sa passe quotidienne n'a encore jamais été écrite. */
+export const DAILY_NEVER_RUN_FINDING =
+  "Prospection : passe quotidienne du robot jamais faite sur cette base.";
 
 /** Des oppositions transmises par le site attendent le robot depuis plus d'une heure ; urgent à partir de 7 jours. */
 export function pendingOppositionsFinding(
@@ -272,4 +345,149 @@ export function chainHeadFinding(head: string): string {
 /** L'arrêt général dure depuis cette date. */
 export function generalStopFinding(since: Date): string {
   return `Prospection : arrêt général depuis le ${since.toISOString().slice(0, 16).replace("T", " à ")} UTC.`;
+}
+
+/* Refus d'un fichier importé, en entier ou par ligne (design § 7.4). */
+
+export const IMPORT_REFUSAL_LABELS: Readonly<Record<string, string>> = {
+  csv_too_large: "Fichier trop volumineux (600 Ko au plus) : découpez-le",
+  csv_empty: "Fichier vide",
+  csv_unterminated_quote: "Guillemet non refermé dans le fichier",
+  csv_quote_misplaced: "Guillemet mal placé dans le fichier",
+  csv_missing: "Texte du fichier absent",
+  "csv_header_missing:source":
+    "Colonne « source » manquante : chaque ligne doit nommer la source du fichier",
+  source_unknown:
+    "Source inconnue : enregistrez-la d'abord dans le registre des sources",
+  source_terms_not_ok:
+    "Conditions de la source non vérifiées : lisez-les, puis cochez « conditions vérifiées »",
+  source_name_forbidden:
+    "Source refusée : aucune source de candidats, de CV ou LinkedIn",
+  cell_refused: "Cellule refusée : elle commencerait une formule de tableur",
+  source_mismatch: "Ligne d'une autre source que celle du fichier",
+  source_url_forbidden:
+    "Adresse de source ou site sur un réseau social ou un site de profils : refusée",
+  source_url_invalid:
+    "Adresse de la source illisible : une adresse de page web (https://…) ou rien",
+  website_invalid:
+    "Site de l'établissement illisible : une adresse de page web (https://…) ou rien",
+  name_missing: "Nom manquant",
+  type_not_legal_entity:
+    "Personne physique : seules les personnes morales sont importées",
+  type_invalid: "Type d'établissement inconnu",
+  jurisdiction_invalid: "Pays illisible",
+  domain_invalid: "Domaine illisible",
+  domain_webmail: "Domaine de messagerie publique",
+  domain_excluded: "Domaine exclu (opposition)",
+  duplicate_domain: "Domaine déjà connu : établissement en double",
+  duplicate_establishment: "Établissement déjà connu",
+  establishment_unknown: "Établissement inconnu : importez-le d'abord",
+  email_missing: "Adresse manquante",
+  email_invalid: "Adresse illisible",
+  email_webmail:
+    "Adresse de messagerie publique : seules les adresses professionnelles sont importées",
+  kind_invalid: "Type de contact inconnu (personne ou adresse générique)",
+  generic_with_names: "Adresse générique avec un nom : retirez le nom",
+  collected_at_missing: "Date de collecte manquante",
+  collected_at_invalid: "Date de collecte illisible",
+  collected_at_future: "Date de collecte dans le futur",
+  country_rule_missing: "Aucune règle pour ce pays",
+  country_not_active: "Le pays n'est pas ouvert",
+  country_rule_not_current: "La règle pays a changé pendant l'import",
+  names_not_allowed: "Le pays n'autorise pas l'enregistrement des noms",
+  contact_excluded: "Adresse ou domaine exclu (opposition)",
+  too_many_contacts: "Déjà deux contacts actifs pour cet établissement",
+  too_old_to_inform: "Collecté trop tôt pour être informé dans le délai",
+  duplicate_contact: "Contact déjà connu",
+  import_quarantined:
+    "Import abandonné après trois échecs : texte du fichier effacé. Pour le reprendre, déposez-le modifié (un fichier identique est refusé ; une ligne vide ajoutée à la fin suffit) : les lignes déjà importées y compteront comme doublons",
+};
+
+/** Le libellé d'un code de refus d'import ; une colonne manquante ou en double est nommée. */
+export function importRefusalLabel(code: string): string {
+  const own = ownLabel(IMPORT_REFUSAL_LABELS, code);
+  if (own) return own;
+  const [family, detail] = splitCode(code);
+  if (family === "csv_header_missing") return `Colonne « ${detail} » manquante`;
+  if (family === "csv_header_duplicate")
+    return `Colonne « ${detail} » en double`;
+  if (code.endsWith("_too_long")) return "Valeur trop longue";
+  return `Refus « ${code.replace(/[^a-z0-9_:.-]/g, "")} »`;
+}
+
+/* Constats précalculés par le robot dans prosp_status.findings (design § 8.4). */
+
+/**
+ * Un constat précalculé : un code, un nombre, une date, jamais une valeur
+ * personnelle. Le robot n'écrit que les codes de STATUS_FINDING_CODES ; le
+ * site lit la colonne telle qu'elle est (un code inconnu reste nommé).
+ */
+export type StatusFinding<Code extends string = string> = {
+  code: Code;
+  count?: number;
+  since?: string;
+  kind?: string;
+};
+
+/** Les constats que le robot écrit. */
+export type RobotStatusFinding = StatusFinding<StatusFindingCode>;
+
+const parisDate = (value: string | undefined) => {
+  const date = value ? new Date(value) : null;
+  return date && !Number.isNaN(date.getTime())
+    ? date.toLocaleString("fr-FR", {
+        timeZone: "Europe/Paris",
+        dateStyle: "short",
+        timeStyle: "short",
+      })
+    : null;
+};
+
+/**
+ * Un constat du robot en français, sans donnée personnelle (les constats
+ * ne portent que des codes, des nombres et des dates). Un code inconnu de
+ * cette version reste visible, nommé.
+ */
+export function statusFindingLabel(finding: StatusFinding): string {
+  const count = Math.max(0, Math.floor(Number(finding.count ?? 0)));
+  const since = parisDate(finding.since);
+  const from = since ? ` (depuis le ${since})` : "";
+  const kindLabel =
+    finding.kind && Object.hasOwn(ALERT_KIND_LABELS, finding.kind)
+      ? ALERT_KIND_LABELS[finding.kind as AlertKind]
+      : (finding.kind ?? "").replace(/[^a-z0-9_]/g, "");
+  switch (finding.code) {
+    case "general_stop":
+      return finding.since && since
+        ? generalStopFinding(new Date(finding.since))
+        : "Prospection : arrêt général.";
+    case "urgent_alert":
+      return `Prospection : URGENT ${plural(count, "alerte ouverte", "alertes ouvertes")} « ${kindLabel} ».`;
+    case "alerts_open":
+      return `Prospection : ${plural(count, "alerte ouverte", "alertes ouvertes")}.`;
+    case "spend_80":
+      return `Prospection : dépenses d'IA à ${count} % du plafond.`;
+    case "spend_100":
+      return "Prospection : plafond de dépenses d'IA atteint.";
+    case "reconciliation_stale":
+      return `Prospection : rapprochement avec le séquenceur manquant ou de plus de 26 h${from}.`;
+    case "approved_not_pushed":
+      return `Prospection : ${plural(count, "message approuvé", "messages approuvés")} pas encore poussé(s)${from}.`;
+    case "draft_waiting":
+      return `Prospection : ${plural(count, "brouillon", "brouillons")} à valider${since ? `, le plus ancien du ${since}` : ""}.`;
+    case "contacts_near_deadline":
+      return `Prospection : ${plural(count, "personne", "personnes")} à informer avant l'échéance du jour 28, sous 3 jours.`;
+    case "day28_incomplete":
+      return `Prospection : effacement du jour 28 incomplet (${plural(count, "personne restante", "personnes restantes")}).`;
+    case "pushed_not_sent":
+      return `Prospection : ${plural(count, "message poussé", "messages poussés")} non envoyé(s) à l'échéance du jour 28.`;
+    case "jobs_quarantined":
+      return `Prospection : ${plural(count, "tâche en quarantaine", "tâches en quarantaine")}.`;
+    case "chain_broken":
+      return `Prospection : URGENT journal chaîné rompu${count > 0 ? ` au rang ${count}` : ""}.`;
+    case "compliance_counter":
+      return `Prospection : URGENT contrôle de conformité « ${kindLabel} » : ${count}.`;
+    default:
+      return `Prospection : constat « ${finding.code.replace(/[^a-z0-9_:.-]/g, "")} ».`;
+  }
 }

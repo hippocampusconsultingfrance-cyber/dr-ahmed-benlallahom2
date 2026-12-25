@@ -576,3 +576,90 @@ export async function alertStaleInbox(
     });
   return stale;
 }
+
+/** Recherches de droits traitées par tick. */
+export const RIGHTS_LOOKUPS_PER_TICK = 20;
+
+export type RightsLookupResult = Array<{
+  reference: string;
+  /** `email` : l'adresse elle-même ; `domain` : le domaine de son établissement. */
+  scope: SuppressionScope;
+  reason: string;
+  origin: string;
+  created_at: string;
+}>;
+
+/**
+ * Les recherches « Droits des personnes » (design § 7.10), au tick, sans
+ * condition : l'adresse scellée par le site s'ouvre en mémoire, le temps
+ * d'en prendre les empreintes (adresse et domaine) ; le résultat ne garde
+ * que les références, portées (l'adresse, ou le domaine de son
+ * établissement), motifs, origines et dates des exclusions trouvées,
+ * l'adresse scellée est effacée et la recherche marquée traitée. Une
+ * adresse qui ne s'ouvre pas est traitée avec le résultat
+ * `{ "unreadable": true }`. Rend le nombre de recherches traitées.
+ */
+export async function processRightsLookups(
+  db: RobotDb,
+  deps: { pepper: Buffer; privateKey: KeyObject; limit?: number }
+): Promise<number> {
+  const pending = rowsOf<{ id: number | string; sealed_address: string }>(
+    await db.execute(sql`
+      SELECT id, sealed_address FROM prospection.prosp_rights_lookups
+      WHERE processed_at IS NULL AND sealed_address IS NOT NULL
+      ORDER BY id LIMIT ${deps.limit ?? RIGHTS_LOOKUPS_PER_TICK}`)
+  );
+  let processed = 0;
+  for (const row of pending) {
+    let result: RightsLookupResult | { unreadable: true };
+    try {
+      const email = normalizeEmail(
+        openSealed(
+          { sealed: row.sealed_address, scope: "email" },
+          deps.privateKey
+        )
+      );
+      const domain = email.slice(email.lastIndexOf("@") + 1);
+      const prints = [
+        sql`(scope = 'email' AND fingerprint = ${fingerprint(deps.pepper, "email", email)})`,
+        ...(isPublicWebmailDomain(domain)
+          ? []
+          : [
+              sql`(scope = 'domain' AND fingerprint = ${fingerprint(deps.pepper, "domain", domain)})`,
+            ]),
+      ];
+      result = rowsOf<{
+        reference: string;
+        scope: SuppressionScope;
+        reason: string;
+        origin: string;
+        created_at: string | Date;
+      }>(
+        await db.execute(sql`
+          SELECT reference, scope, reason, origin, created_at FROM prospection.prosp_suppressions
+          WHERE ${sql.join(prints, sql` OR `)}
+          ORDER BY id LIMIT 20`)
+      ).map(found => ({
+        reference: found.reference,
+        scope: found.scope,
+        reason: found.reason,
+        origin: found.origin,
+        created_at: new Date(found.created_at).toISOString(),
+      }));
+    } catch (error) {
+      if (
+        !(error instanceof HandoffError) &&
+        !(error instanceof ProspectionNormalizeError)
+      )
+        throw error;
+      result = { unreadable: true };
+    }
+    processed += mutationRowCount(
+      await db.execute(sql`
+        UPDATE prospection.prosp_rights_lookups
+        SET result = ${JSON.stringify(result)}::jsonb, sealed_address = NULL, processed_at = now()
+        WHERE id = ${Number(row.id)} AND processed_at IS NULL`)
+    );
+  }
+  return processed;
+}

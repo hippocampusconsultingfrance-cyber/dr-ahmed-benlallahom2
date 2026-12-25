@@ -1,0 +1,10 @@
+source;nom;type;pays;ville;domaine
+Liste officielle de test;Clinique des Tests;clinique;FR;Lyon;clinique-tests.fr
+Liste officielle de test;Centre Exemple;centre de dialyse;FR;Paris;centre-exemple.fr
+Liste officielle de test;Docteur Exemple;médecin;FR;Lille;docteur-exemple.fr
+Liste officielle de test;Doublon de domaine;clinique;FR;Lyon;clinique-tests.fr
+Autre liste;Clinique Autre;clinique;FR;Nice;clinique-autre.fr
+Liste officielle de test;Clinique Exclue;clinique;FR;Nantes;exclu.fr
+Liste officielle de test;Clinique Webmail;clinique;FR;Nantes;gmail.com
+Liste officielle de test;Clinique Dubai;clinique;AE;Dubaï;clinique-dubai.ae
+Liste officielle de test;Clinique Rabat;clinique;MA;Rabat;clinique-rabat.ma

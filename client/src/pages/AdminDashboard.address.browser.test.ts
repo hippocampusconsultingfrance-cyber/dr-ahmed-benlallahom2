@@ -15,7 +15,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
  * vivent dans l’adresse (/admin?tab=…&ref=…) ; le lien d’une notification
  * ouvre la section sur l’élément, une actualisation les garde, et le bouton
  * Retour revient à la section précédente. ADM-08 : sur un ordinateur, les
- * treize onglets passent à la ligne au lieu de sortir de l’écran. Le client est
+ * quatorze onglets passent à la ligne au lieu de sortir de l’écran. Le client est
  * servi par Vite, Clerk est remplacé par un administrateur déjà connecté et
  * chaque procédure tRPC répond par des données fictives. Ne tourne que si un
  * Chromium est disponible, comme AdminDashboard.gdpr.browser.test.ts :
@@ -247,7 +247,7 @@ describe.skipIf(!executablePath)(
     }, 60_000);
 
     for (const width of [1440, 1280, 1024, 768]) {
-      it(`à ${width} px, montre les treize onglets dans l’écran, sans défilement horizontal`, async () => {
+      it(`à ${width} px, montre les quatorze onglets dans l’écran, sans défilement horizontal`, async () => {
         const page = await openAdmin("/admin", {
           viewport: { width, height: 900 },
         });
@@ -272,7 +272,7 @@ describe.skipIf(!executablePath)(
           };
         });
         expect(layout).toEqual({
-          tabs: 13,
+          tabs: 14,
           outside: 0,
           barOverflows: false,
           pageOverflows: false,

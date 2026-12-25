@@ -3,22 +3,38 @@ import { sql, type SQL } from "drizzle-orm";
 import {
   IMPORT_CSV_MAX_BYTES,
   JOB_MAX_ATTEMPTS,
+  JURISDICTION_PATTERN,
   referencePattern,
   type SuppressionOrigin,
   type SuppressionReason,
   type SuppressionScope,
 } from "../../shared/prospection/constants";
 import {
+  collectedAtOf,
+  contactKindOf,
+  csvHeaderKey,
+  DATA_CSV_SPECS,
+  dataFileRefusal,
+  establishmentTypeOf,
   EXCLUSION_BACKUP_CSV_SPEC,
+  httpUrlOf,
   isSuppressionOrigin,
   isSuppressionReason,
+  isSocialNetworkUrl,
   isSuppressionScope,
   OPPOSITIONS_CSV_SPEC,
   oppositionReasonOf,
   oppositionScopeOf,
   readCsv,
+  sourceCellMatches,
+  type DataImportKind,
 } from "../../shared/prospection/csv";
-import { ProspectionNormalizeError } from "../../shared/prospection/normalize";
+import {
+  normalizeDomain,
+  normalizeEmail,
+  ProspectionNormalizeError,
+} from "../../shared/prospection/normalize";
+import { isPublicWebmailDomain } from "../../shared/prospection/webmailDomains";
 import { logError } from "../_core/logError";
 import { mutationRowCount } from "../dbMutation";
 import {
@@ -30,7 +46,15 @@ import {
 import { raiseAlert, raiseAlertQuery } from "./db/alerts";
 import { auditInsert } from "./db/audit";
 import { databaseError, newReference, rowsOf, type RobotDb } from "./db/client";
-import { claimJob, completeJob, enqueueJob, type ClaimedJob } from "./db/queue";
+import { readGuard, type GuardState } from "./db/guard";
+import {
+  claimJob,
+  completeJob,
+  enqueueJob,
+  failJob,
+  releaseJob,
+  type ClaimedJob,
+} from "./db/queue";
 import {
   addToSequencer,
   batchWithRetry,
@@ -1048,6 +1072,633 @@ export async function runOppositionImports(
       logError(`[Robot] import job:${job.id} failed`, error);
       result.failed += 1;
       await failImport(db, job, importErrorCode(error), deps.sequencer);
+    }
+  }
+  return result;
+}
+
+/* Imports de données : établissements et contacts (design § 7.4, passe de travail). */
+
+/**
+ * Les fichiers d'établissements et de contacts deviennent des tâches
+ * `import_data`, traitées par la passe de travail seulement : porte
+ * complète, arrêt général levé, fenêtre de collecte (une donnée de
+ * prospection n'entre jamais à l'arrêt). Le robot contrôle de nouveau le
+ * fichier entier (colonne de la source, source connue et vérifiée, aucun
+ * nom de source évoquant des candidats : un texte modifié après l'envoi
+ * est refusé de même), puis chaque ligne : refus par code (source d'une
+ * autre ligne, personne physique, date de collecte manquante, adresse
+ * générique avec un nom, domaine en double, adresse ou domaine exclu,
+ * troisième contact actif, noms interdits par le pays, collecte trop
+ * ancienne pour informer…), la base décidant en dernier (contacts_guard).
+ * Par paquets de 100, dans le temps de la passe ; la tâche note où le
+ * traitement en est et reprend là au passage suivant. À la fin, le texte
+ * du fichier est effacé (csv_text NULL) et seuls des comptes restent.
+ */
+export const DATA_IMPORT_JOB_TYPE = "import_data" as const;
+/** Le temps que la passe de travail (280 s) laisse aux imports de données. */
+export const DATA_IMPORT_BUDGET_MS = 120_000;
+const DATA_IMPORT_ACTOR = "robot:import";
+const ETAB_REFERENCE = new RegExp(referencePattern("ETAB-"));
+const JURISDICTION = new RegExp(JURISDICTION_PATTERN);
+/** Une date de collecte future de plus de 5 minutes (horloges) est refusée, comme par la base. */
+const CLOCK_SKEW_MS = 5 * 60_000;
+
+export async function enqueueDataImports(db: RobotDb): Promise<number> {
+  const files = rowsOf<{ reference: string }>(
+    await db.execute(sql`
+      SELECT reference FROM prospection.prosp_import_files
+      WHERE status IN ('uploaded', 'processing') AND kind IN ('establishments', 'contacts')
+      ORDER BY id`)
+  );
+  let enqueued = 0;
+  for (const file of files)
+    if (
+      (
+        await enqueueJob(db, {
+          jobType: DATA_IMPORT_JOB_TYPE,
+          dedupeKey: `import:${file.reference}`,
+          payload: { reference: file.reference },
+        })
+      ).enqueued
+    )
+      enqueued += 1;
+  return enqueued;
+}
+
+type DataFileRow = {
+  id: number | string;
+  kind: DataImportKind;
+  csv_text: string | null;
+  source_id: number | string | null;
+};
+
+type DataSource = {
+  id: number;
+  name: string;
+  reference: string;
+  termsOk: boolean;
+  publicLabel: string | null;
+};
+
+export type DataImportProgress = {
+  recorded: number;
+  accepted: number;
+  refusals: Record<string, number>;
+};
+
+export type DataImportDeps = {
+  pepper: Buffer;
+  now?: () => number;
+  deadline?: number;
+  /** La tâche du fichier, et où le traitement en était. */
+  job?: { id: number; progress: DataImportProgress };
+  /** L'arrêt général, relu avant chaque lot de lignes (échoue fermé) ; readGuard sauf dans un test. */
+  readGuard?: (db: RobotDb) => Promise<GuardState>;
+};
+
+/**
+ * La progression du fichier après une ligne acceptée, écrite dans le lot
+ * de son insertion : si le traitement s'interrompt ensuite, la reprise
+ * commence après cette ligne et ne la compte pas une seconde fois (comme
+ * doublon). La mise à jour ne vaut que si la ligne a bien été insérée.
+ */
+type ProgressAfterInsert = (
+  table: "establishments" | "contacts",
+  reference: string
+) => SQL;
+
+function progressAfterInsertQuery(
+  jobId: number,
+  progress: DataImportProgress
+): (table: "establishments" | "contacts", reference: string) => SQL {
+  return (table, reference) => sql`
+    UPDATE prospection.prosp_jobs
+    SET payload = payload || ${JSON.stringify(progress)}::jsonb
+    WHERE id = ${jobId} AND status = 'running'
+      AND EXISTS (SELECT 1 FROM ${
+        table === "contacts"
+          ? sql`prospection.prosp_contacts`
+          : sql`prospection.prosp_establishments`
+      } WHERE reference = ${reference})`;
+}
+
+/** L'insertion d'une ligne, seule ou avec la progression qui la suit (un lot : tout ou rien). */
+async function insertWithProgress(
+  db: RobotDb,
+  insert: SQL,
+  progress: { after?: ProgressAfterInsert },
+  table: "establishments" | "contacts",
+  reference: string
+): Promise<unknown> {
+  if (!progress.after) return db.execute(insert);
+  const [inserted] = await db.batch([
+    db.execute(insert),
+    db.execute(progress.after(table, reference)),
+  ]);
+  return inserted;
+}
+
+/** Le code d'un refus de la base pour une ligne (contacts_guard), ou null pour une autre erreur. */
+function rowRefusalOf(error: unknown): string | null {
+  const database = databaseError(error);
+  if (database?.code !== "P0001") return null;
+  if (database.message === "contact_excluded") return "contact_excluded";
+  const match = /^contact_refused:([a-z0-9_]+)$/.exec(database.message);
+  return match ? match[1]! : null;
+}
+
+async function importEstablishment(
+  db: RobotDb,
+  cells: Partial<Record<string, string>>,
+  context: {
+    source: DataSource;
+    fileId: number;
+    pepper: Buffer;
+    seenDomains: Set<string>;
+    after?: ProgressAfterInsert;
+  }
+): Promise<string | null> {
+  if (cells.name === undefined) return "name_missing";
+  const type = establishmentTypeOf(cells.type);
+  if (type === "type_not_legal_entity" || type === "type_invalid") return type;
+  const jurisdiction = (cells.jurisdiction ?? "").toUpperCase();
+  if (!JURISDICTION.test(jurisdiction)) return "jurisdiction_invalid";
+  // Un site présent est une adresse http(s), avec ou sans protocole, jamais un réseau social ;
+  // une cellule illisible refuse la ligne au lieu d'être perdue.
+  if (isSocialNetworkUrl(cells.website)) return "source_url_forbidden";
+  const websiteUrl = httpUrlOf(cells.website);
+  if (cells.website !== undefined && websiteUrl === null)
+    return "website_invalid";
+  const website = websiteUrl?.href ?? null;
+  const domainText = cells.domain ?? websiteUrl?.hostname.replace(/^www\./, "");
+  let domain: string | null = null;
+  if (domainText !== undefined) {
+    try {
+      domain = normalizeDomain(domainText).replace(/^www\./, "");
+    } catch {
+      return "domain_invalid";
+    }
+    if (isPublicWebmailDomain(domain)) return "domain_webmail";
+    if (context.seenDomains.has(domain)) return "duplicate_domain";
+  }
+  const domainPrint = domain
+    ? fingerprint(context.pepper, "domain", domain)
+    : null;
+  if (domainPrint) {
+    const [excluded] = rowsOf<{ id: number }>(
+      await db.execute(sql`
+        SELECT id FROM prospection.prosp_suppressions
+        WHERE scope = 'domain' AND fingerprint = ${domainPrint} LIMIT 1`)
+    );
+    if (excluded) return "domain_excluded";
+  }
+  const dedupeKey = (
+    domain
+      ? `${jurisdiction}:${domain}`
+      : `${jurisdiction}:${csvHeaderKey(cells.name)}:${csvHeaderKey(cells.city ?? "")}`
+  ).slice(0, 200);
+  const [known] = rowsOf<{ by_domain: boolean }>(
+    await db.execute(sql`
+      SELECT (primary_domain IS NOT DISTINCT FROM ${domain} AND ${domain}::text IS NOT NULL) AS by_domain
+      FROM prospection.prosp_establishments
+      WHERE (${domain}::text IS NOT NULL AND primary_domain = ${domain}) OR dedupe_key = ${dedupeKey}
+      LIMIT 1`)
+  );
+  if (known)
+    return known.by_domain ? "duplicate_domain" : "duplicate_establishment";
+  const reference = newReference("ETAB-");
+  const inserted = rowsOf<{ id: number }>(
+    await insertWithProgress(
+      db,
+      sql`
+      INSERT INTO prospection.prosp_establishments
+        (reference, name, establishment_type, jurisdiction, city, website_url, primary_domain,
+         domain_fingerprint, dedupe_key, source_id, import_file_id)
+      VALUES (${reference}, ${cells.name}, ${type}, ${jurisdiction}, ${cells.city ?? null},
+        ${website}, ${domain}, ${domainPrint}, ${dedupeKey}, ${context.source.id}, ${context.fileId})
+      ON CONFLICT DO NOTHING
+      RETURNING id`,
+      context,
+      "establishments",
+      reference
+    )
+  );
+  if (inserted.length === 0)
+    return domain ? "duplicate_domain" : "duplicate_establishment";
+  if (domain) context.seenDomains.add(domain);
+  return null;
+}
+
+async function importContact(
+  db: RobotDb,
+  cells: Partial<Record<string, string>>,
+  context: {
+    source: DataSource;
+    fileId: number;
+    pepper: Buffer;
+    now: number;
+    after?: ProgressAfterInsert;
+  }
+): Promise<string | null> {
+  if (cells.establishment === undefined) return "establishment_unknown";
+  if (cells.email === undefined) return "email_missing";
+  // L'adresse de la source (provenance, CONF-06) : présente, elle est lue ou la ligne est refusée.
+  if (isSocialNetworkUrl(cells.sourceUrl)) return "source_url_forbidden";
+  const sourceUrl = httpUrlOf(cells.sourceUrl);
+  if (cells.sourceUrl !== undefined && sourceUrl === null)
+    return "source_url_invalid";
+  let email: string;
+  try {
+    email = normalizeEmail(cells.email);
+  } catch {
+    return "email_invalid";
+  }
+  const domain = email.slice(email.lastIndexOf("@") + 1);
+  if (isPublicWebmailDomain(domain)) return "email_webmail";
+  const kind = contactKindOf(cells.kind);
+  if (kind === null) return "kind_invalid";
+  if (
+    kind === "generic_mailbox" &&
+    (cells.firstName !== undefined || cells.lastName !== undefined)
+  )
+    return "generic_with_names";
+  if (cells.collectedAt === undefined) return "collected_at_missing";
+  const collectedAt = collectedAtOf(cells.collectedAt);
+  if (collectedAt === null) return "collected_at_invalid";
+  if (collectedAt.getTime() > context.now + CLOCK_SKEW_MS)
+    return "collected_at_future";
+  let establishmentDomain: string | null = null;
+  if (!ETAB_REFERENCE.test(cells.establishment))
+    try {
+      establishmentDomain = normalizeDomain(cells.establishment).replace(
+        /^www\./,
+        ""
+      );
+    } catch {
+      return "establishment_unknown";
+    }
+  const [establishment] = rowsOf<{ id: number; rule_id: number | null }>(
+    await db.execute(sql`
+      SELECT e.id, r.id AS rule_id
+      FROM prospection.prosp_establishments e
+      LEFT JOIN prospection.v_current_country_rules r ON r.jurisdiction = e.jurisdiction
+      WHERE ${
+        establishmentDomain === null
+          ? sql`e.reference = ${cells.establishment}`
+          : sql`e.primary_domain = ${establishmentDomain}`
+      }
+      LIMIT 1`)
+  );
+  if (!establishment) return "establishment_unknown";
+  if (establishment.rule_id === null) return "country_rule_missing";
+  const emailPrint = fingerprint(context.pepper, "email", email);
+  const [duplicate] = rowsOf<{ id: number }>(
+    await db.execute(sql`
+      SELECT id FROM prospection.prosp_contacts
+      WHERE email_fingerprint = ${emailPrint} AND status <> 'erased' LIMIT 1`)
+  );
+  if (duplicate) return "duplicate_contact";
+  const person = kind === "person";
+  const reference = newReference("CTC-");
+  try {
+    await insertWithProgress(
+      db,
+      sql`
+      INSERT INTO prospection.prosp_contacts
+        (reference, establishment_id, kind, first_name, last_name, job_title, email, email_fingerprint,
+         domain_fingerprint, source_id, import_file_id, source_url, collected_at, country_rule_id,
+         retention_until)
+      VALUES (${reference}, ${Number(establishment.id)}, ${kind},
+        ${person ? (cells.firstName ?? null) : null}, ${person ? (cells.lastName ?? null) : null},
+        ${cells.jobTitle ?? null}, ${email}, ${emailPrint}, ${fingerprint(context.pepper, "domain", domain)},
+        ${context.source.id}, ${context.fileId}, ${sourceUrl?.href ?? null},
+        ${collectedAt.toISOString()}::timestamptz, ${Number(establishment.rule_id)},
+        ${collectedAt.toISOString()}::timestamptz + interval '3 years')`,
+      context,
+      "contacts",
+      reference
+    );
+  } catch (error) {
+    const refusal = rowRefusalOf(error);
+    if (refusal) return refusal;
+    throw error;
+  }
+  return null;
+}
+
+async function saveDataProgress(
+  db: RobotDb,
+  jobId: number,
+  progress: DataImportProgress
+): Promise<void> {
+  await db.execute(sql`
+    UPDATE prospection.prosp_jobs
+    SET payload = payload || ${JSON.stringify(progress)}::jsonb
+    WHERE id = ${jobId} AND status = 'running'`);
+}
+
+export type DataImportOutcome = "done" | "refused" | "missing" | "interrupted";
+
+/** Traite un fichier d'établissements ou de contacts ; rejouable jusqu'à sa fin. */
+export async function processDataImport(
+  db: RobotDb,
+  reference: string,
+  deps: DataImportDeps
+): Promise<DataImportOutcome> {
+  const now = deps.now ?? Date.now;
+  const [file] = rowsOf<DataFileRow>(
+    await db.execute(sql`
+      UPDATE prospection.prosp_import_files SET status = 'processing'
+      WHERE reference = ${reference} AND kind IN ('establishments', 'contacts')
+        AND status IN ('uploaded', 'processing')
+      RETURNING id, kind, csv_text, source_id`)
+  );
+  if (!file) return "missing";
+  const [sourceRow] =
+    file.source_id === null
+      ? []
+      : rowsOf<{
+          id: number;
+          name: string;
+          reference: string;
+          terms_ok: boolean;
+          public_label: string | null;
+        }>(
+          await db.execute(sql`
+            SELECT id, name, reference, terms_ok, public_label FROM prospection.prosp_sources
+            WHERE id = ${Number(file.source_id)}`)
+        );
+  const source: DataSource | null = sourceRow
+    ? {
+        id: Number(sourceRow.id),
+        name: sourceRow.name,
+        reference: sourceRow.reference,
+        termsOk: sourceRow.terms_ok,
+        publicLabel: sourceRow.public_label,
+      }
+    : null;
+  const refusal =
+    file.csv_text === null
+      ? "csv_missing"
+      : dataFileRefusal(file.csv_text, file.kind, source);
+  const read =
+    refusal === null && file.csv_text !== null
+      ? readCsv(file.csv_text, DATA_CSV_SPECS[file.kind])
+      : null;
+  if (refusal !== null || source === null || read === null || !read.ok) {
+    const code = refusal ?? (read && !read.ok ? read.code : "csv_missing");
+    await db.batch([
+      db.execute(sql`
+        UPDATE prospection.prosp_import_files
+        SET status = 'refused', csv_text = NULL, row_count = 0, accepted_count = 0, refused_count = 0,
+            refusal_summary = ${JSON.stringify({ [code]: 1 })}::jsonb, processed_at = now()
+        WHERE id = ${Number(file.id)}`),
+      raiseAlertQuery(db, {
+        kind: "import_refused",
+        dedupeKey: `import_refused:${reference}`,
+        entityRef: reference,
+        details: { code },
+      }),
+      auditInsert(db, {
+        actorKind: "robot",
+        actorRef: DATA_IMPORT_ACTOR,
+        action: "import_refused",
+        entityType: "import",
+        entityRef: reference,
+        metadata: { kind: file.kind, code },
+      }),
+    ]);
+    return "refused";
+  }
+  const progress: DataImportProgress = deps.job?.progress ?? {
+    recorded: 0,
+    accepted: 0,
+    refusals: {},
+  };
+  const rows = read.rows;
+  const resumed = Math.min(progress.recorded, rows.length);
+  const context = {
+    source,
+    fileId: Number(file.id),
+    pepper: deps.pepper,
+    seenDomains: new Set<string>(),
+  };
+  const guard = deps.readGuard ?? readGuard;
+  for (let start = resumed; start < rows.length; start += CHUNK) {
+    // Une donnée de prospection n'entre jamais à l'arrêt : l'arrêt est relu
+    // avant chaque lot de 100 lignes (illisible, il vaut un arrêt).
+    if (
+      (start > resumed &&
+        deps.deadline !== undefined &&
+        now() > deps.deadline) ||
+      (await guard(db)).stopped
+    ) {
+      if (deps.job) await saveDataProgress(db, deps.job.id, progress);
+      return "interrupted";
+    }
+    const end = Math.min(start + CHUNK, rows.length);
+    for (let index = start; index < end; index += 1) {
+      const row = rows[index]!;
+      const after = deps.job
+        ? progressAfterInsertQuery(deps.job.id, {
+            recorded: index + 1,
+            accepted: progress.accepted + 1,
+            refusals: progress.refusals,
+          })
+        : undefined;
+      const code =
+        row.refusal ??
+        (!sourceCellMatches(row.cells.source, source)
+          ? "source_mismatch"
+          : file.kind === "establishments"
+            ? await importEstablishment(db, row.cells, { ...context, after })
+            : await importContact(db, row.cells, {
+                ...context,
+                now: now(),
+                after,
+              }));
+      if (code === null) progress.accepted += 1;
+      else progress.refusals[code] = (progress.refusals[code] ?? 0) + 1;
+      progress.recorded = index + 1;
+    }
+    if (deps.job) await saveDataProgress(db, deps.job.id, progress);
+  }
+  const refused = Object.values(progress.refusals).reduce((a, b) => a + b, 0);
+  await db.batch([
+    db.execute(sql`
+      UPDATE prospection.prosp_import_files
+      SET status = 'done', csv_text = NULL, row_count = ${rows.length}, accepted_count = ${progress.accepted},
+          refused_count = ${refused}, refusal_summary = ${JSON.stringify(progress.refusals)}::jsonb,
+          processed_at = now()
+      WHERE id = ${Number(file.id)}`),
+    auditInsert(db, {
+      actorKind: "robot",
+      actorRef: DATA_IMPORT_ACTOR,
+      action: "import_processed",
+      entityType: "import",
+      entityRef: reference,
+      metadata: {
+        kind: file.kind,
+        rows: rows.length,
+        accepted: progress.accepted,
+        refused,
+      },
+    }),
+  ]);
+  return "done";
+}
+
+function progressOf(payload: Record<string, unknown>): DataImportProgress {
+  const refusals: Record<string, number> = {};
+  if (payload.refusals && typeof payload.refusals === "object")
+    for (const [code, value] of Object.entries(payload.refusals))
+      refusals[code] = counter(value);
+  return {
+    recorded: counter(payload.recorded),
+    accepted: counter(payload.accepted),
+    refusals,
+  };
+}
+
+export type DataImportsResult = {
+  enqueued: number;
+  done: number;
+  refused: number;
+  pending: number;
+  failed: number;
+  /** L'arrêt général a été posé pendant la passe : les fichiers restants attendent la levée. */
+  stopped: boolean;
+};
+
+/** Le code de refus d'un fichier dont la tâche a échoué trois fois (mise en quarantaine). */
+export const DATA_IMPORT_QUARANTINED_CODE = "import_quarantined";
+
+/**
+ * La tâche d'un fichier est en quarantaine : le fichier est refusé et son
+ * texte (noms, adresses) effacé dans le même lot, avec l'alerte et la
+ * ligne de journal du refus. Les lignes déjà importées restent ; pour
+ * reprendre l'import, le propriétaire dépose le fichier modifié (le site
+ * refuse un fichier identique, refusé compris : une ligne vide ajoutée,
+ * que la lecture ignore, suffit), et les lignes déjà connues y seront
+ * comptées comme doublons.
+ */
+async function refuseQuarantinedFile(
+  db: RobotDb,
+  reference: string,
+  errorCode: string
+): Promise<void> {
+  const [file] = rowsOf<{ id: number; kind: string }>(
+    await db.execute(sql`
+      SELECT id, kind FROM prospection.prosp_import_files
+      WHERE reference = ${reference} AND kind IN ('establishments', 'contacts')
+        AND status IN ('uploaded', 'processing')`)
+  );
+  if (!file) return;
+  await db.batch([
+    db.execute(sql`
+      UPDATE prospection.prosp_import_files
+      SET status = 'refused', csv_text = NULL,
+          refusal_summary = ${JSON.stringify({ [DATA_IMPORT_QUARANTINED_CODE]: 1 })}::jsonb,
+          processed_at = now()
+      WHERE id = ${Number(file.id)} AND status IN ('uploaded', 'processing')`),
+    raiseAlertQuery(db, {
+      kind: "import_refused",
+      dedupeKey: `import_refused:${reference}`,
+      entityRef: reference,
+      details: { code: DATA_IMPORT_QUARANTINED_CODE, error: errorCode },
+    }),
+    auditInsert(db, {
+      actorKind: "robot",
+      actorRef: DATA_IMPORT_ACTOR,
+      action: "import_refused",
+      entityType: "import",
+      entityRef: reference,
+      metadata: { kind: file.kind, code: DATA_IMPORT_QUARANTINED_CODE },
+    }),
+  ]);
+}
+
+/**
+ * Les fichiers dont la tâche a été mise en quarantaine hors de la passe de
+ * travail (tâche restée « running », reprise par recoverStaleJobs) :
+ * refusés et leur texte effacé par la passe quotidienne, que l'arrêt ne
+ * retient pas. Rend leur nombre.
+ */
+export async function refuseFilesOfQuarantinedImports(
+  db: RobotDb
+): Promise<number> {
+  const files = rowsOf<{ reference: string; last_error: string | null }>(
+    await db.execute(sql`
+      SELECT f.reference, j.last_error
+      FROM prospection.prosp_import_files f
+      JOIN prospection.prosp_jobs j
+        ON j.job_type = ${DATA_IMPORT_JOB_TYPE} AND j.dedupe_key = 'import:' || f.reference
+       AND j.status = 'quarantined'
+      WHERE f.status IN ('uploaded', 'processing') AND f.kind IN ('establishments', 'contacts')`)
+  );
+  for (const file of files)
+    await refuseQuarantinedFile(db, file.reference, file.last_error ?? "error");
+  return files.length;
+}
+
+/**
+ * L'étape de la passe de travail : nouvelles tâches, puis les fichiers dans
+ * DATA_IMPORT_BUDGET_MS. Un fichier interrompu revient au passage suivant,
+ * sa tentative rendue ; une erreur suit la file (nouvel essai, quarantaine
+ * au 3e échec).
+ */
+export async function runDataImports(
+  db: RobotDb,
+  deps: DataImportDeps
+): Promise<DataImportsResult> {
+  const now = deps.now ?? Date.now;
+  const deadline = deps.deadline ?? now() + DATA_IMPORT_BUDGET_MS;
+  const guard = deps.readGuard ?? readGuard;
+  const result: DataImportsResult = {
+    enqueued: await enqueueDataImports(db),
+    done: 0,
+    refused: 0,
+    pending: 0,
+    failed: 0,
+    stopped: false,
+  };
+  while (now() <= deadline) {
+    if ((await guard(db)).stopped) {
+      result.stopped = true;
+      break;
+    }
+    const job = await claimJob(db, [DATA_IMPORT_JOB_TYPE]);
+    if (!job) break;
+    const reference = job.payload.reference;
+    try {
+      const outcome =
+        typeof reference === "string"
+          ? await processDataImport(db, reference, {
+              ...deps,
+              deadline,
+              job: { id: job.id, progress: progressOf(job.payload) },
+            })
+          : "missing";
+      if (outcome === "interrupted") {
+        result.pending += 1;
+        await releaseJob(db, job);
+        // Interrompu par l'arrêt (et non par le budget de temps) : dit dans l'étape.
+        result.stopped = (await guard(db)).stopped;
+        break;
+      }
+      if (outcome === "done") result.done += 1;
+      if (outcome === "refused") result.refused += 1;
+      await completeJob(db, job);
+    } catch (error) {
+      logError(`[Robot] data import job:${job.id} failed`, error);
+      result.failed += 1;
+      const code = importErrorCode(error);
+      if (
+        (await failJob(db, job, code)) === "quarantined" &&
+        typeof reference === "string"
+      )
+        await refuseQuarantinedFile(db, reference, code);
     }
   }
   return result;

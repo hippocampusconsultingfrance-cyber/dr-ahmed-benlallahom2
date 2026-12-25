@@ -446,7 +446,14 @@ export async function runCandidateDocumentProcessingWorker(options: {
   };
 }
 
-export async function runSecurityPostureReview(now = new Date()) {
+/**
+ * `extraFindings` : les constats de la prospection, lus avant la revue
+ * (server/prospectionAdmin/summary.ts), ajoutés à la fin du bilan.
+ */
+export async function runSecurityPostureReview(
+  now = new Date(),
+  extraFindings: readonly string[] = []
+) {
   const db = await getDb();
   if (!db) return { available: false as const };
   const cleanupBefore = new Date(now.getTime() - 48 * HOUR_MS);
@@ -512,6 +519,7 @@ export async function runSecurityPostureReview(now = new Date()) {
         ]
       : []),
     ...(integrityFinding ? [integrityFinding] : []),
+    ...extraFindings,
   ];
   if (findings.length > 0)
     await notifyOwner({

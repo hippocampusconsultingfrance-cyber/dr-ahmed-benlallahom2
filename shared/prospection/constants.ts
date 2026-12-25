@@ -651,3 +651,26 @@ export type AuditEntityType = (typeof AUDIT_ENTITY_TYPES)[number];
 /** opposition_override keeps the owner's written reason, at most this long and without `@`. */
 export const AUDIT_OVERRIDE_REASON_MAX_CHARS = 200;
 export const AUDIT_METADATA_MAX_BYTES = 2048;
+
+/**
+ * The codes of the findings the robot precomputes in prosp_status.findings
+ * (design § 8.4). Each has its French wording in statusFindingLabel
+ * (shared/prospection/labels.ts); the robot can emit no other code.
+ */
+export const STATUS_FINDING_CODES = [
+  "general_stop",
+  "urgent_alert",
+  "alerts_open",
+  "spend_80",
+  "spend_100",
+  "reconciliation_stale",
+  "approved_not_pushed",
+  "draft_waiting",
+  "contacts_near_deadline",
+  "day28_incomplete",
+  "pushed_not_sent",
+  "jobs_quarantined",
+  "chain_broken",
+  "compliance_counter",
+] as const;
+export type StatusFindingCode = (typeof STATUS_FINDING_CODES)[number];

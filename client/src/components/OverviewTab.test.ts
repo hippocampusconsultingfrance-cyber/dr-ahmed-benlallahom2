@@ -23,6 +23,9 @@ vi.mock("@/components/AdminAttentionPanel", () => ({
 vi.mock("@/components/RecruitmentDashboardPanel", () => ({
   default: () => null,
 }));
+vi.mock("@/components/ProspectionAttentionPanel", () => ({
+  default: () => null,
+}));
 vi.mock("@/lib/trpc", () => ({
   trpc: {
     admin: {

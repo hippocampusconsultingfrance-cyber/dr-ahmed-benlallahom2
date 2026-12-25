@@ -1,0 +1,289 @@
+import { sql } from "drizzle-orm";
+import { mutationRowCount } from "../dbMutation";
+import { raiseAlert } from "./db/alerts";
+import { appendAudit } from "./db/audit";
+import { rowsOf, type RobotDb } from "./db/client";
+
+/**
+ * Les effacements et purges de la passe quotidienne (design § 3.4, § 7.8,
+ * décision 17 point 8), jamais retenus par l'arrêt général :
+ *  - jour 28 : une personne qui n'a pas reçu l'information dans le délai
+ *    est effacée par erase_contact('day28'), que la base revérifie
+ *    (personne, non informée, échéance passée, aucun message en file ou
+ *    poussé), avec l'empreinte gardée dans la liste d'exclusion quand le
+ *    réglage day28_writes_suppression le demande ; une personne dont un
+ *    message est en file ou poussé est laissée (alerte
+ *    pushed_not_sent_at_deadline) ; journal purge_day28 avec la requête de
+ *    contrôle et son résultat (0 attendu) ;
+ *  - conservation : un contact au-delà de sa date de conservation est
+ *    effacé (erase_contact('retention')), par lots dans un budget de
+ *    temps, un refus n'arrêtant pas les autres, journal purge_contacts ;
+ *  - pages : le texte d'une page lue est purgé à son échéance, journal
+ *    purge_pages ;
+ *  - ménage : tâches finies et recherches de droits traitées de plus de
+ *    30 jours ; alerte contacts_near_deadline pour les personnes à informer
+ *    sous 3 jours.
+ */
+
+export const DAY28_BATCH = 200;
+export const DAY28_BUDGET_MS = 20_000;
+const DAILY_ACTOR = "robot:daily";
+/** La requête de contrôle du jour 28, nommée au journal (jamais son résultat détaillé). */
+export const DAY28_CONTROL_QUERY =
+  "uninformed_persons_due_without_live_message";
+const CLEANUP_DAYS = 30;
+
+const dueCondition = sql`c.kind = 'person' AND c.status <> 'erased' AND c.info_notice_sent_at IS NULL
+  AND c.info_deadline_at <= now()`;
+const liveMessage = sql`EXISTS (SELECT 1 FROM prospection.prosp_messages m
+  WHERE m.contact_id = c.id AND m.status IN ('queued', 'pushed'))`;
+
+export type Day28Result = {
+  erased: number;
+  skippedPushed: number;
+  failed: number;
+  controlResult: number;
+  complete: boolean;
+};
+
+export async function eraseUninformedContacts(
+  db: RobotDb,
+  options: { now?: () => number; budgetMs?: number; batch?: number } = {}
+): Promise<Day28Result> {
+  const now = options.now ?? Date.now;
+  const deadline = now() + (options.budgetMs ?? DAY28_BUDGET_MS);
+  const [settings] = rowsOf<{ day28_writes_suppression: boolean }>(
+    await db.execute(sql`
+      SELECT day28_writes_suppression FROM prospection.prosp_settings WHERE id = 1`)
+  );
+  const suppression =
+    settings?.day28_writes_suppression === false ? null : "day28_erasure";
+  const result: Day28Result = {
+    erased: 0,
+    skippedPushed: 0,
+    failed: 0,
+    controlResult: 0,
+    complete: true,
+  };
+  const skipped = new Set<number>();
+  for (;;) {
+    if (now() > deadline) {
+      result.complete = false;
+      break;
+    }
+    const due = rowsOf<{
+      id: number | string;
+      reference: string;
+      live: boolean;
+    }>(
+      await db.execute(sql`
+        SELECT c.id, c.reference, ${liveMessage} AS live
+        FROM prospection.prosp_contacts c
+        WHERE ${dueCondition}
+          ${
+            skipped.size > 0
+              ? sql`AND c.id NOT IN (${sql.join(
+                  [...skipped].map(id => sql`${id}`),
+                  sql`, `
+                )})`
+              : sql``
+          }
+        ORDER BY c.info_deadline_at, c.id
+        LIMIT ${options.batch ?? DAY28_BATCH}`)
+    );
+    if (due.length === 0) break;
+    for (const contact of due) {
+      const id = Number(contact.id);
+      if (now() > deadline) {
+        result.complete = false;
+        break;
+      }
+      if (contact.live) {
+        // Un message en file ou poussé : le séquenceur peut encore l'envoyer ; l'effacer ici perdrait le lien.
+        skipped.add(id);
+        result.skippedPushed += 1;
+        await raiseAlert(db, {
+          kind: "pushed_not_sent_at_deadline",
+          dedupeKey: `pushed_not_sent_at_deadline:${contact.reference}`,
+          entityRef: contact.reference,
+        });
+        continue;
+      }
+      try {
+        await db.execute(
+          sql`SELECT prospection.erase_contact(${id}, 'day28', ${DAILY_ACTOR}, ${suppression}) AS erased`
+        );
+        result.erased += 1;
+      } catch (error) {
+        // La base a refusé (message poussé entre-temps, contact informé) : laissé pour le prochain passage.
+        console.warn(
+          `[Robot] day28 ${contact.reference} refused`,
+          error instanceof Error ? error.message : ""
+        );
+        skipped.add(id);
+        result.failed += 1;
+      }
+    }
+    if (!result.complete) break;
+  }
+  const [control] = rowsOf<{ count: number | string }>(
+    await db.execute(sql`
+      SELECT count(*) AS count FROM prospection.prosp_contacts c
+      WHERE ${dueCondition} AND NOT ${liveMessage}`)
+  );
+  result.controlResult = Number(control?.count ?? 0);
+  if (result.controlResult > 0)
+    await raiseAlert(db, {
+      kind: "day28_incomplete",
+      dedupeKey: `day28_incomplete:${new Date(now()).toISOString().slice(0, 10)}`,
+      details: { remaining: result.controlResult },
+    });
+  await appendAudit(db, {
+    actorKind: "robot",
+    actorRef: DAILY_ACTOR,
+    action: "purge_day28",
+    entityType: "contact",
+    metadata: {
+      rows: result.erased,
+      skipped_pushed: result.skippedPushed,
+      failed: result.failed,
+      control_query: DAY28_CONTROL_QUERY,
+      control_result: result.controlResult,
+      complete: result.complete && result.controlResult === 0,
+      suppression: suppression !== null,
+    },
+  });
+  return result;
+}
+
+export type RetentionPurgeResult = {
+  erased: number;
+  failed: number;
+  complete: boolean;
+};
+
+/**
+ * Les contacts au-delà de leur date de conservation (trois ans après la
+ * collecte ou le dernier message reçu), par lots de 200 dans le même
+ * budget de temps que le jour 28. Un effacement refusé est compté et
+ * laissé pour le passage suivant, sans retenir les autres ; la ligne de
+ * journal purge_contacts est toujours écrite.
+ */
+export async function purgeExpiredContacts(
+  db: RobotDb,
+  options: { now?: () => number; budgetMs?: number; batch?: number } = {}
+): Promise<RetentionPurgeResult> {
+  const now = options.now ?? Date.now;
+  const deadline = now() + (options.budgetMs ?? DAY28_BUDGET_MS);
+  const result: RetentionPurgeResult = { erased: 0, failed: 0, complete: true };
+  const skipped = new Set<number>();
+  for (;;) {
+    if (now() > deadline) {
+      result.complete = false;
+      break;
+    }
+    const expired = rowsOf<{ id: number | string; reference: string }>(
+      await db.execute(sql`
+        SELECT id, reference FROM prospection.prosp_contacts
+        WHERE status <> 'erased' AND retention_until < now()
+          ${
+            skipped.size > 0
+              ? sql`AND id NOT IN (${sql.join(
+                  [...skipped].map(id => sql`${id}`),
+                  sql`, `
+                )})`
+              : sql``
+          }
+        ORDER BY retention_until, id LIMIT ${options.batch ?? DAY28_BATCH}`)
+    );
+    if (expired.length === 0) break;
+    for (const contact of expired) {
+      if (now() > deadline) {
+        result.complete = false;
+        break;
+      }
+      const id = Number(contact.id);
+      try {
+        await db.execute(
+          sql`SELECT prospection.erase_contact(${id}, 'retention', ${DAILY_ACTOR}, NULL)`
+        );
+        result.erased += 1;
+      } catch (error) {
+        console.warn(
+          `[Robot] retention ${contact.reference} refused`,
+          error instanceof Error ? error.message : ""
+        );
+        skipped.add(id);
+        result.failed += 1;
+      }
+    }
+    if (!result.complete) break;
+  }
+  await appendAudit(db, {
+    actorKind: "robot",
+    actorRef: DAILY_ACTOR,
+    action: "purge_contacts",
+    entityType: "contact",
+    metadata: {
+      rows: result.erased,
+      failed: result.failed,
+      complete: result.complete && result.failed === 0,
+    },
+  });
+  return result;
+}
+
+/** Le texte des pages lues, purgé à son échéance (90 jours au plus). */
+export async function purgePages(db: RobotDb): Promise<number> {
+  const purged = mutationRowCount(
+    await db.execute(sql`
+      UPDATE prospection.prosp_documents SET text = NULL, text_purged_at = now()
+      WHERE text IS NOT NULL AND text_purge_at <= now()`)
+  );
+  await appendAudit(db, {
+    actorKind: "robot",
+    actorRef: DAILY_ACTOR,
+    action: "purge_pages",
+    entityType: "document",
+    metadata: { rows: purged },
+  });
+  return purged;
+}
+
+/** Le ménage : tâches finies et recherches de droits traitées depuis plus de 30 jours. */
+export async function cleanupJobs(
+  db: RobotDb
+): Promise<{ jobs: number; rightsLookups: number }> {
+  const jobs = mutationRowCount(
+    await db.execute(sql`
+      DELETE FROM prospection.prosp_jobs
+      WHERE status = 'done' AND finished_at < now() - make_interval(days => ${CLEANUP_DAYS})`)
+  );
+  const rightsLookups = mutationRowCount(
+    await db.execute(sql`
+      DELETE FROM prospection.prosp_rights_lookups
+      WHERE processed_at IS NOT NULL AND processed_at < now() - make_interval(days => ${CLEANUP_DAYS})`)
+  );
+  return { jobs, rightsLookups };
+}
+
+/** L'alerte des personnes à informer sous 3 jours (une par jour) ; rend leur nombre. */
+export async function alertContactsNearDeadline(
+  db: RobotDb,
+  now: () => number = Date.now
+): Promise<number> {
+  const [row] = rowsOf<{ count: number | string }>(
+    await db.execute(sql`
+      SELECT count(*) AS count FROM prospection.prosp_contacts c
+      WHERE c.kind = 'person' AND c.status <> 'erased' AND c.info_notice_sent_at IS NULL
+        AND c.info_deadline_at > now() AND c.info_deadline_at <= now() + interval '3 days'`)
+  );
+  const count = Number(row?.count ?? 0);
+  if (count > 0)
+    await raiseAlert(db, {
+      kind: "contacts_near_deadline",
+      dedupeKey: `contacts_near_deadline:${new Date(now()).toISOString().slice(0, 10)}`,
+      details: { count },
+    });
+  return count;
+}
