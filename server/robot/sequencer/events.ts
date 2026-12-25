@@ -15,6 +15,13 @@ import { auditSelect, fingerprint } from "../exclusion";
 import { SEQUENCER_EVENT_ID, type SequencerEvent } from "./port";
 
 /**
+ * Préfixe des événements posés par la règle de silence (silence.ts) : jamais
+ * une relance. Un événement du webhook ou du relevé qui le porte est mal
+ * formé (« skipped ») : seul le robot écrit ce préfixe.
+ */
+export const SILENCE_EVENT_PREFIX = "robot-silence:";
+
+/**
  * Les événements du séquenceur (design § 7.6.1), reçus par webhook ou
  * relevés : chacun s'applique une fois (provider_event_id unique), dans un
  * lot.
@@ -24,8 +31,13 @@ import { SEQUENCER_EVENT_ID, type SequencerEvent } from "./port";
  *    message encore poussé (`stopped` : annulé, journal message_cancelled).
  *    Les dates ne se posent qu'une fois (coalesce) ; followups_seen compte
  *    les envois au-delà du premier.
+ *  - Premier envoi : la personne est informée (info_notice_sent_at, une
+ *    fois : le pied du message porte l'information de l'article 14).
  *  - Réponse : contact « replied », date du dernier message reçu, alerte
- *    reply_received. Rebond : adresse et contact « bounced ».
+ *    reply_received ; les brouillons et messages approuvés des autres
+ *    contacts du même établissement sont annulés (journal
+ *    message_cancelled), et l'alerte other_contact_active signale un autre
+ *    contact encore actif. Rebond : adresse et contact « bounced ».
  *  - Désinscription ou plainte : l'adresse (en mémoire seulement) devient
  *    une empreinte, exclusion d'origine `sequencer` ; l'adresse du contact
  *    du message, si elle diffère (alias, variante chez le séquenceur), est
@@ -121,17 +133,24 @@ async function withDeadlockRetry<T>(run: () => Promise<T>): Promise<T> {
   }
 }
 
-/** Applique des événements du séquenceur ; un doublon n'a aucun effet, un événement mal formé seulement sa part « opposition ». */
+/**
+ * Applique des événements du séquenceur ; un doublon n'a aucun effet, un
+ * événement mal formé seulement sa part « opposition ». `silenceRule` : les
+ * événements viennent de la règle de silence, seuls à porter
+ * SILENCE_EVENT_PREFIX.
+ */
 export async function applySequencerEvents(
   db: RobotDb,
   events: readonly SequencerEvent[],
-  deps: { via: MessageEventChannel; pepper: Buffer }
+  deps: { via: MessageEventChannel; pepper: Buffer; silenceRule?: boolean }
 ): Promise<ApplyResult> {
   const result: ApplyResult = { applied: 0, duplicates: 0, skipped: 0 };
   for (const event of events) {
     if (
       typeof event.id !== "string" ||
       !SEQUENCER_EVENT_ID.test(event.id) ||
+      event.id.startsWith(SILENCE_EVENT_PREFIX) !==
+        (deps.silenceRule === true) ||
       !(MESSAGE_EVENT_TYPES as readonly string[]).includes(event.type) ||
       !(event.occurredAt instanceof Date) ||
       Number.isNaN(event.occurredAt.getTime()) ||
@@ -402,7 +421,8 @@ async function applyOne(
           sent_at = coalesce(m.sent_at, ${occurred}),
           followups_seen = greatest(m.followups_seen, (
             SELECT count(*) - 1 FROM prospection.prosp_message_events e
-            WHERE e.message_id = m.id AND e.event_type = 'sent')),
+            WHERE e.message_id = m.id AND e.event_type = 'sent'
+              AND e.provider_event_id NOT LIKE ${`${SILENCE_EVENT_PREFIX}%`})),
           replied_at = CASE WHEN ${event.type} = 'replied' THEN coalesce(m.replied_at, ${occurred}) ELSE m.replied_at END,
           bounced_at = CASE WHEN ${event.type} = 'bounced' THEN coalesce(m.bounced_at, ${occurred}) ELSE m.bounced_at END,
           unsubscribed_at = CASE WHEN ${event.type} = 'unsubscribed'
@@ -411,6 +431,11 @@ async function applyOne(
       push(sql`
         UPDATE prospection.prosp_contacts SET status = 'in_sequence'
         WHERE id = ${contactId} AND status = 'new' AND ${fresh}`);
+      // Le premier message porte l'information de l'article 14 (son pied) : la personne est informée, une fois.
+      push(sql`
+        UPDATE prospection.prosp_contacts SET info_notice_sent_at = least(${occurred}, now())
+        WHERE id = ${contactId} AND kind = 'person' AND status <> 'erased'
+          AND info_notice_sent_at IS NULL AND ${fresh}`);
     }
     if (event.type === "failed")
       push(sql`
@@ -439,6 +464,27 @@ async function applyOne(
           details: { via: deps.via },
         })
       );
+      // Une seule conversation par établissement : les autres contacts encore actifs le signalent,
+      // et leurs brouillons ou messages approuvés (pas encore transmis) sont annulés.
+      const others = sql`FROM prospection.prosp_messages o
+        WHERE o.establishment_id = (SELECT establishment_id FROM prospection.prosp_messages WHERE id = ${messageId})
+          AND o.contact_id <> ${contactId}`;
+      statements.push(
+        raiseAlertQuery(db, {
+          kind: "other_contact_active",
+          dedupeKey: `other_contact_active:${message!.reference}`,
+          entityRef: message!.reference,
+          details: { via: deps.via },
+          when: sql`${fresh} AND EXISTS (SELECT 1 ${others}
+            AND o.status IN ('draft', 'approved', 'queued', 'pushed', 'sent'))`,
+        })
+      );
+      push(sql`
+        WITH cancelled AS (
+          UPDATE prospection.prosp_messages SET status = 'cancelled'
+          WHERE id IN (SELECT o.id ${others} AND o.status IN ('draft', 'approved')) AND ${fresh}
+          RETURNING reference)
+        ${journal("message_cancelled", { cause: "other_contact_replied", via: deps.via }, sql`FROM cancelled`, sql`cancelled.reference`)}`);
     }
     if (event.type === "bounced")
       push(sql`

@@ -28,6 +28,8 @@ export type GapKind = (typeof GAP_KINDS)[number];
 
 /** A gap's entity: a reference (`MSG-…`, `OPP-…`), a campaign or a Paris day (`2027-02-03`). */
 const ENTITY_REF = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,39}$/;
+/** The state seen for that entity: a short digest or a count (`n4`, `5-4`, `3f9a…`). */
+const GAP_STATE = /^[a-z0-9-]{1,32}$/;
 
 export const GAP_KEY_MAX_LENGTH = 160;
 
@@ -37,15 +39,26 @@ export function isAckableGapKind(kind: string): kind is AckableGapKind {
 }
 
 /**
- * The stable key of a gap, the same from one run to the next, so that an
- * acknowledgement excludes it from every later run:
- * `sends_to_suppressed:MSG-…`, `count_mismatch:2027-02-03`.
+ * The key of a gap: its kind, its entity and, for the kinds whose state can
+ * change later, the state that was seen (the digest of the lead's text, the
+ * number of sends, the two daily counts). The key is the same from one run
+ * to the next while that state holds, so an acknowledgement excludes it
+ * from every later run; a new change (the lead's text edited again, one
+ * more send) makes a new key, which the acknowledgement does not cover:
+ * `missing_at_sequencer:MSG-…`, `text_mismatch:MSG-…:3f9a…`,
+ * `sends_to_suppressed:MSG-…:n2`, `count_mismatch:2027-02-03:5-4`.
  */
-export function gapKey(kind: GapKind, entityRef: string): string {
+export function gapKey(
+  kind: GapKind,
+  entityRef: string,
+  state?: string
+): string {
   if (!(GAP_KINDS as readonly string[]).includes(kind))
     throw new Error("unknown_gap_kind");
   if (!ENTITY_REF.test(entityRef)) throw new Error("invalid_gap_entity");
-  return `${kind}:${entityRef}`;
+  if (state === undefined) return `${kind}:${entityRef}`;
+  if (!GAP_STATE.test(state)) throw new Error("invalid_gap_state");
+  return `${kind}:${entityRef}:${state}`;
 }
 
 export type ReconciliationGap = {
@@ -57,7 +70,12 @@ export type ReconciliationGap = {
 /** A gap as a run stores it (prosp_reconciliation_runs.gaps). */
 export function reconciliationGap(
   kind: GapKind,
-  entityRef: string
+  entityRef: string,
+  state?: string
 ): ReconciliationGap {
-  return { kind, entity_ref: entityRef, gap_key: gapKey(kind, entityRef) };
+  return {
+    kind,
+    entity_ref: entityRef,
+    gap_key: gapKey(kind, entityRef, state),
+  };
 }

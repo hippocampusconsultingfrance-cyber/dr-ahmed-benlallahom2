@@ -34,10 +34,12 @@ import {
   runDataImports,
   runOppositionImports,
 } from "./imports";
+import { runComplianceChecks } from "./compliance";
 import {
   alertContactsNearDeadline,
   cleanupJobs,
   eraseUninformedContacts,
+  outdateFacts,
   purgeExpiredContacts,
   purgePages,
 } from "./retention";
@@ -45,6 +47,13 @@ import { createSequencer } from "./sequencer";
 import { propagateStop } from "./sequencer/pause";
 import { pollSequencerEvents } from "./sequencer/poll";
 import type { SequencerPort } from "./sequencer/port";
+import { pushApprovedMessages, recoverQueuedMessages } from "./sequencer/push";
+import {
+  RECONCILE_DAILY_BUDGET_MS,
+  reconcileWithSequencer,
+  runRequestedReconciliation,
+} from "./sequencer/reconcile";
+import { checkSilence, type SilenceOutcome } from "./sequencer/silence";
 import { createUrgentChannel, type UrgentChannel } from "./urgentChannel";
 
 /**
@@ -145,15 +154,24 @@ export type TickDeps = {
   now: () => number;
 };
 
+/** The tick's own budget (design § 3.4), under the function's 60 s limit. */
+export const TICK_BUDGET_MS = 50_000;
+/** What the tick keeps, after the owner's reconciliation, for the steps that follow it. */
+const TICK_TAIL_MS = 5_000;
+
 /**
  * Every minute. The ungated steps (U) need only the core gate: never the
  * stop, the caps, a country rule nor a full-gate variable (decision 21),
  * and none reads the stop (readGuard) or reserves AI spend. This version
  * runs the opposition lane of § 3.4: heartbeat, sealed inbox, opposition
  * imports (with their own stale-job recovery, never quarantined, within
- * IMPORT_TICK_BUDGET_MS), forwarding, sequencer poll,
- * stop propagation, urgent alerts and the inbox staleness alert. The gated
- * steps come with their lanes.
+ * IMPORT_TICK_BUDGET_MS), forwarding, sequencer poll, the reconciliation
+ * the owner requested (in what remains of TICK_BUDGET_MS, at most
+ * RECONCILE_TICK_BUDGET_MS; with too little left it waits for the next
+ * tick), recovery of messages left queued, the per-message silence rule,
+ * stop propagation, urgent alerts and the inbox staleness alert. The one
+ * gated step is the push of approved messages (design § 6.2): full gate
+ * only, and the push itself reads the stop and the daily push cap.
  */
 export async function runTick(
   state: GateState,
@@ -174,6 +192,7 @@ export async function runTick(
   const { exclusionPepper: pepper, handoffPrivateKey: privateKey } =
     state.config;
   const steps: PassSteps = {};
+  const deadline = deps.now() + TICK_BUDGET_MS;
   await step(steps, "heartbeat", async () =>
     (await writeHeartbeat(db)) ? "ok" : "status_row_missing"
   );
@@ -227,6 +246,40 @@ export async function runTick(
         ? `applied:${outcome.applied},duplicates:${outcome.duplicates}`
         : outcome.reason;
     });
+    await step(steps, "requestedReconciliation", async () => {
+      const result = await runRequestedReconciliation(db, deps.sequencer, {
+        pepper,
+        now: deps.now,
+        budgetMs: deadline - TICK_TAIL_MS - deps.now(),
+      });
+      if (result === null) return "none";
+      return result === "deferred"
+        ? "deferred"
+        : `${result.outcome}:${result.gaps}`;
+    });
+    await step(steps, "recoverQueued", async () => {
+      const result = await recoverQueuedMessages(db, deps.sequencer, {
+        pepper,
+        now: deps.now,
+      });
+      return `pushed:${result.pushed},requeued:${result.requeued},failed:${result.failed},waiting:${result.waiting}`;
+    });
+    await step(steps, "silence", async () =>
+      silenceSummary(
+        await checkSilence(db, deps.sequencer, { pepper, now: deps.now })
+      )
+    );
+    // Le seul pas sous la porte complète : la transmission relit l'arrêt et le plafond du jour.
+    if (state.full.ok)
+      await step(steps, "push", async () => {
+        const result = await pushApprovedMessages(db, deps.sequencer, {
+          pepper,
+          now: deps.now,
+        });
+        return "skipped" in result
+          ? result.skipped
+          : `pushed:${result.pushed},cancelled:${result.cancelled},held:${result.held},failed:${result.failed}`;
+      });
   }
   await step(steps, "pause", () => propagateStop(db, deps.sequencer));
   await step(steps, "urgentAlerts", async () => {
@@ -237,6 +290,13 @@ export async function runTick(
     String(await alertStaleInbox(db, deps.now))
   );
   return { pass: "tick", outcome: "done", steps, gatedWork: state.full.ok };
+}
+
+/** The silence rule's outcome, as a pass step reads. */
+function silenceSummary(result: SilenceOutcome): string {
+  return result.stopped
+    ? "general_stop"
+    : `checked:${result.checked},sent:${result.sent},cancelled:${result.cancelled},rescheduled:${result.rescheduled},not_sent:${result.notSent}`;
 }
 
 /** Every 10 minutes: collection and extraction, full gate and collection window only. */
@@ -302,12 +362,15 @@ export async function runWork(
  * Once a day: core gate only, never held by the stop (design § 3.4): day-28
  * erasure, expired contacts, page texts, AI reservations left open, cleanup
  * (finished jobs, processed rights lookups), the near-deadline alert, the
- * daily mark, and last the precomputed status the site's daily summary
- * reads. Reconciliation and compliance counters come with their lanes.
+ * reconciliation with the sequencer, the messages the silence rule already
+ * reported (asked once a day), the compliance counters, facts older
+ * than 12 months marked outdated, the daily mark, and last the precomputed
+ * status the site's daily summary reads.
  */
 export async function runDaily(
   state: GateState,
-  now: () => number = Date.now
+  now: () => number = Date.now,
+  sequencer: SequencerPort | null = null
 ): Promise<PassResult> {
   if (!state.db)
     return {
@@ -339,6 +402,35 @@ export async function runDaily(
     steps,
     "nearDeadline",
     async () => `contacts:${await alertContactsNearDeadline(db, now)}`
+  );
+  const pepper = state.config.exclusionPepper;
+  if (pepper)
+    await step(steps, "reconcile", async () => {
+      const result = await reconcileWithSequencer(db, sequencer, {
+        trigger: "daily",
+        pepper,
+        now,
+        budgetMs: RECONCILE_DAILY_BUDGET_MS,
+      });
+      return `${result.outcome}:gaps:${result.gaps},acknowledged:${result.acknowledged}`;
+    });
+  // Les messages déjà signalés par la règle de silence : demandés une fois par jour.
+  if (pepper)
+    await step(steps, "silenceReported", async () =>
+      silenceSummary(
+        await checkSilence(db, sequencer, { pepper, now, reported: true })
+      )
+    );
+  await step(steps, "compliance", async () => {
+    const counts = await runComplianceChecks(db);
+    return Object.entries(counts)
+      .map(([name, count]) => `${name}:${count}`)
+      .join(",");
+  });
+  await step(
+    steps,
+    "outdateFacts",
+    async () => `outdated:${await outdateFacts(db)}`
   );
   await step(steps, "dailyMark", async () =>
     (await writeDailyMark(db)) ? "ok" : "status_row_missing"
@@ -518,7 +610,7 @@ export function createRobotRuntime(options: RobotRuntimeOptions): RobotRuntime {
         case "work":
           return runWork(state, now);
         case "daily":
-          return runDaily(state, now);
+          return runDaily(state, now, sequencer(state));
       }
     },
   };

@@ -1,4 +1,4 @@
-import { sql } from "drizzle-orm";
+import { sql, type SQL } from "drizzle-orm";
 import {
   URGENT_ALERT_KINDS,
   type AlertKind,
@@ -23,6 +23,8 @@ export type AlertInput = {
   dedupeKey: string;
   entityRef?: string | null;
   details?: AlertDetails;
+  /** Une condition SQL : l'alerte n'est levée que si elle tient au moment du lot. */
+  when?: SQL;
 };
 
 export function isUrgentAlertKind(kind: AlertKind): kind is UrgentAlertKind {
@@ -41,9 +43,10 @@ export function raiseAlertQuery(db: RobotDb, alert: AlertInput) {
     throw new Error("alert_refused:address");
   return db.execute(sql`
     INSERT INTO prospection.prosp_alerts (reference, kind, severity, dedupe_key, entity_ref, details)
-    VALUES (${newReference("ALR-")}, ${alert.kind},
+    SELECT ${newReference("ALR-")}, ${alert.kind},
       ${isUrgentAlertKind(alert.kind) ? "urgent" : "warning"}, ${alert.dedupeKey},
-      ${alert.entityRef ?? null}, ${details}::jsonb)
+      ${alert.entityRef ?? null}, ${details}::jsonb
+    WHERE ${alert.when ?? sql`TRUE`}
     ON CONFLICT (dedupe_key) WHERE resolved_at IS NULL
     DO UPDATE SET occurrences = prospection.prosp_alerts.occurrences + 1, last_seen_at = now()`);
 }

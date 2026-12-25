@@ -162,6 +162,37 @@ export function runSequencerContract(
     );
   });
 
+  it("reconciliationSnapshot rend chaque lead poussé tel quel, ses envois, les campagnes et la liste d'exclusion", async () => {
+    const context = await subject();
+    const { port } = context;
+    const pushed = lead("MSG-CONTRAT00007");
+    const added = await port.addLead(pushed);
+    await context.emitEvent({ ref: "MSG-CONTRAT00007", type: "sent" });
+    await port.addSuppression({ scope: "domain", value: "exclu.test" });
+    const snapshot = await port.reconciliationSnapshot();
+    const found = snapshot.leads.find(entry => entry.leadRef === added.leadRef);
+    assert.ok(found);
+    // Le texte tel qu'il a été poussé : le robot en compare l'empreinte.
+    assert.equal(found.ref, "MSG-CONTRAT00007");
+    assert.equal(found.subject, pushed.subject);
+    assert.equal(found.text, pushed.text);
+    assert.equal(found.email, pushed.email);
+    assert.equal(found.campaignRef, pushed.campaignRef);
+    assert.equal(found.sentAt.length, 1);
+    assert.ok(found.sentAt[0] instanceof Date);
+    const campaign = snapshot.campaigns.find(
+      entry => entry.ref === pushed.campaignRef
+    );
+    assert.ok(campaign);
+    assert.equal(typeof campaign.openTracking, "boolean");
+    assert.equal(typeof campaign.linkTracking, "boolean");
+    assert.ok(
+      snapshot.suppressions.some(
+        entry => entry.scope === "domain" && entry.value === "exclu.test"
+      )
+    );
+  });
+
   it("pauseAll met tout en pause et peut être rappelé", async () => {
     const context = await subject();
     await context.port.pauseAll();

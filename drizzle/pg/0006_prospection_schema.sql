@@ -78,7 +78,7 @@ CREATE TABLE "prospection"."prosp_audit_logs" (
 	"row_hash" char(64) NOT NULL,
 	CONSTRAINT "prosp_audit_logs_chain_seq_unique" UNIQUE("chain_seq"),
 	CONSTRAINT "prosp_audit_logs_actor_kind_check" CHECK ("actor_kind" IN ('robot', 'system', 'admin')),
-	CONSTRAINT "prosp_audit_logs_action_check" CHECK ("action" IN ('stop_triggered', 'stop_lifted', 'settings_changed', 'caps_changed', 'country_rule_added', 'country_closed', 'pepper_check_written', 'source_created', 'source_terms_reviewed', 'import_uploaded', 'import_processed', 'import_refused', 'job_quarantined', 'page_read', 'facts_extracted', 'fact_confirmed', 'fact_rejected', 'message_drafted', 'message_corrected', 'message_approved', 'message_rejected', 'message_queued', 'message_pushed', 'message_cancelled', 'message_failed', 'message_event', 'contact_excluded', 'contact_erased', 'opposition_recorded', 'opposition_forwarded', 'opposition_handed_off', 'opposition_override', 'sequencer_paused', 'reconciliation_run', 'reconciliation_requested', 'reconciliation_gap_acknowledged', 'rights_lookup', 'rights_exported', 'rights_erasure_requested', 'purge_day28', 'purge_contacts', 'purge_pages', 'alert_resolved', 'journal_exported', 'compliance_check')),
+	CONSTRAINT "prosp_audit_logs_action_check" CHECK ("action" IN ('stop_triggered', 'stop_lifted', 'settings_changed', 'caps_changed', 'country_rule_added', 'country_closed', 'pepper_check_written', 'source_created', 'source_terms_reviewed', 'import_uploaded', 'import_processed', 'import_refused', 'job_quarantined', 'job_retried', 'page_read', 'facts_extracted', 'fact_confirmed', 'fact_rejected', 'facts_outdated', 'message_drafted', 'message_corrected', 'message_approved', 'message_rejected', 'message_queued', 'message_pushed', 'message_cancelled', 'message_failed', 'message_event', 'contact_excluded', 'contact_erased', 'opposition_recorded', 'opposition_forwarded', 'opposition_handed_off', 'opposition_override', 'sequencer_paused', 'reconciliation_run', 'reconciliation_requested', 'reconciliation_gap_acknowledged', 'rights_lookup', 'rights_exported', 'rights_erasure_requested', 'purge_day28', 'purge_contacts', 'purge_pages', 'alert_resolved', 'journal_exported', 'exclusions_exported', 'compliance_check')),
 	CONSTRAINT "prosp_audit_logs_entity_type_check" CHECK ("entity_type" IS NULL OR "entity_type" IN ('settings', 'country_rule', 'source', 'import', 'job', 'establishment', 'contact', 'document', 'evidence', 'message', 'suppression', 'handoff', 'rights_lookup', 'reconciliation', 'alert', 'ai_call', 'journal')),
 	CONSTRAINT "prosp_audit_logs_refs_check" CHECK ("actor_ref" !~ '@' AND ("entity_ref" IS NULL OR "entity_ref" !~ '@')),
 	CONSTRAINT "prosp_audit_logs_metadata_check" CHECK (pg_column_size("metadata") <= 2048 AND "metadata"::text !~ '@'),
@@ -421,7 +421,7 @@ CREATE TABLE "prospection"."prosp_settings" (
 	"info_deadline_days" smallint DEFAULT 28 NOT NULL,
 	"day28_writes_suppression" boolean DEFAULT true NOT NULL,
 	"max_pages_per_establishment" smallint DEFAULT 10 NOT NULL,
-	"daily_push_cap" smallint DEFAULT 10 NOT NULL,
+	"daily_push_cap" smallint DEFAULT 0 NOT NULL,
 	"sequencer_send_window" jsonb DEFAULT '{"days":[1,2,3,4,5],"start":"08:00","end":"19:00"}'::jsonb NOT NULL,
 	"silence_margin_minutes" smallint DEFAULT 240 NOT NULL,
 	"extraction_min_fill_percent" smallint DEFAULT 30 NOT NULL,
@@ -562,6 +562,7 @@ CREATE INDEX "prosp_ai_calls_reserved_idx" ON "prospection"."prosp_ai_calls" USI
 CREATE INDEX "prosp_ai_calls_establishment_idx" ON "prospection"."prosp_ai_calls" USING btree ("establishment_id");--> statement-breakpoint
 CREATE UNIQUE INDEX "prosp_alerts_open_dedupe_unique" ON "prospection"."prosp_alerts" USING btree ("dedupe_key") WHERE "resolved_at" IS NULL;--> statement-breakpoint
 CREATE INDEX "prosp_alerts_open_idx" ON "prospection"."prosp_alerts" USING btree ("severity","urgent_sent_at");--> statement-breakpoint
+CREATE INDEX "prosp_audit_logs_entity_action_idx" ON "prospection"."prosp_audit_logs" USING btree ("entity_ref","action");--> statement-breakpoint
 CREATE INDEX "prosp_contacts_establishment_idx" ON "prospection"."prosp_contacts" USING btree ("establishment_id");--> statement-breakpoint
 CREATE INDEX "prosp_contacts_email_idx" ON "prospection"."prosp_contacts" USING btree ("email") WHERE "email" IS NOT NULL;--> statement-breakpoint
 CREATE INDEX "prosp_contacts_email_fingerprint_idx" ON "prospection"."prosp_contacts" USING btree ("email_fingerprint");--> statement-breakpoint

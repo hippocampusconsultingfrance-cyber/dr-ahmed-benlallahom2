@@ -38,12 +38,15 @@ export type FakeSequencerOperation =
   | "findLeadByRef"
   | "addSuppression"
   | "listEvents"
-  | "pauseAll";
+  | "pauseAll"
+  | "reconciliationSnapshot";
 
 type FakeLead = SequencerLead & {
   leadRef: string;
   state: LeadStateName;
   scheduledFor: Date;
+  /** Les envois de ce lead (événements `sent`). */
+  sentAt: Date[];
 };
 
 export type FakeSequencer = SequencerPort & {
@@ -64,6 +67,20 @@ export type FakeSequencer = SequencerPort & {
     id?: string;
   }): SequencerEvent;
   setLeadState(ref: string, state: LeadStateName, scheduledFor?: Date): void;
+  /** Change ce que le séquenceur tient d'un lead (texte retouché chez lui, par exemple). */
+  alterLead(
+    ref: string,
+    change: Partial<Pick<SequencerLead, "subject" | "text" | "campaignRef">>
+  ): void;
+  /** Le lead disparaît du séquenceur (supprimé à la main chez lui). */
+  dropLead(ref: string): void;
+  /** Une exclusion disparaît de la liste du séquenceur. */
+  dropSuppression(entry: { scope: SuppressionScope; value: string }): void;
+  /** Une campagne du compte et son suivi d'ouverture ou de clics. */
+  setCampaign(
+    ref: string,
+    tracking?: { openTracking?: boolean; linkTracking?: boolean }
+  ): void;
   /** Les `times` prochains appels de l'opération échouent avec ce code. */
   failNext(
     operation: FakeSequencerOperation,
@@ -124,7 +141,12 @@ export function createFakeSequencer(
     addSuppression: 0,
     listEvents: 0,
     pauseAll: 0,
+    reconciliationSnapshot: 0,
   };
+  const campaigns = new Map<
+    string,
+    { openTracking: boolean; linkTracking: boolean }
+  >();
   let paused = false;
   let leadCount = 0;
   let eventCount = 0;
@@ -160,8 +182,14 @@ export function createFakeSequencer(
         leadRef: `fake_lead_${leadCount}`,
         state: "scheduled",
         scheduledFor: new Date(now() + scheduleDelayMs),
+        sentAt: [],
       };
       leads.set(lead.ref, created);
+      if (!campaigns.has(lead.campaignRef))
+        campaigns.set(lead.campaignRef, {
+          openTracking: false,
+          linkTracking: false,
+        });
       return { leadRef: created.leadRef, scheduledFor: created.scheduledFor };
     },
 
@@ -203,6 +231,32 @@ export function createFakeSequencer(
       paused = true;
     },
 
+    async reconciliationSnapshot() {
+      enter("reconciliationSnapshot");
+      return {
+        leads: [...leads.values()].map(lead => ({
+          ref: lead.ref,
+          leadRef: lead.leadRef,
+          campaignRef: lead.campaignRef,
+          email: lead.email,
+          subject: lead.subject,
+          text: lead.text,
+          sentAt: [...lead.sentAt],
+        })),
+        campaigns: [...campaigns].map(([ref, tracking]) => ({
+          ref,
+          ...tracking,
+        })),
+        suppressions: [...suppressions].map(entry => {
+          const at = entry.indexOf(":");
+          return {
+            scope: entry.slice(0, at) as SuppressionScope,
+            value: entry.slice(at + 1),
+          };
+        }),
+      };
+    },
+
     emit(event) {
       eventCount += 1;
       const recorded: SequencerEvent = {
@@ -214,7 +268,10 @@ export function createFakeSequencer(
       };
       journal.push(recorded);
       const lead = leadOf(event.ref);
-      if (lead && event.type === "sent") lead.state = "sent";
+      if (lead && event.type === "sent") {
+        lead.state = "sent";
+        lead.sentAt.push(recorded.occurredAt);
+      }
       if (lead && event.type === "stopped") lead.state = "stopped";
       return recorded;
     },
@@ -224,6 +281,28 @@ export function createFakeSequencer(
       if (!lead) throw new Error("fake_sequencer_unknown_lead");
       lead.state = state;
       if (scheduledFor) lead.scheduledFor = scheduledFor;
+    },
+
+    alterLead(ref, change) {
+      const lead = leadOf(ref);
+      if (!lead) throw new Error("fake_sequencer_unknown_lead");
+      Object.assign(lead, change);
+    },
+
+    dropLead(ref) {
+      const lead = leadOf(ref);
+      if (lead) leads.delete(lead.ref);
+    },
+
+    dropSuppression({ scope, value }) {
+      suppressions.delete(`${scope}:${value}`);
+    },
+
+    setCampaign(ref, tracking = {}) {
+      campaigns.set(ref, {
+        openTracking: tracking.openTracking ?? false,
+        linkTracking: tracking.linkTracking ?? false,
+      });
     },
 
     failNext(operation, failure = {}) {

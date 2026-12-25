@@ -147,7 +147,8 @@ DECLARE
     'country_closed', 'source_created', 'source_terms_reviewed', 'import_uploaded', 'fact_confirmed', 'fact_rejected',
     'message_drafted', 'message_corrected', 'message_approved', 'message_rejected', 'opposition_handed_off',
     'opposition_override', 'reconciliation_requested', 'reconciliation_gap_acknowledged', 'rights_lookup',
-    'rights_exported', 'rights_erasure_requested', 'alert_resolved', 'journal_exported'];
+    'rights_exported', 'rights_erasure_requested', 'alert_resolved', 'journal_exported', 'job_retried',
+    'exclusions_exported'];
   v_robot_only constant text[] := ARRAY['pepper_check_written', 'import_processed', 'page_read', 'message_queued',
     'message_pushed', 'message_failed', 'message_event', 'contact_erased', 'opposition_recorded',
     'opposition_forwarded', 'sequencer_paused', 'reconciliation_run', 'purge_day28', 'purge_contacts', 'purge_pages'];
@@ -672,6 +673,17 @@ BEGIN
     RAISE EXCEPTION 'message_refused:pushed_at_write_once';
   END IF;
   IF OLD.queued_at IS NOT NULL AND NEW.queued_at IS NULL THEN RAISE EXCEPTION 'message_refused:queued_at'; END IF;
+  -- Les compteurs de conformité mesurent un envoi à ces dates : elles ne changent qu'à l'entrée
+  -- dans « queued » et dans « pushed », où ce déclencheur les pose lui-même ; aucun rôle ne les
+  -- réécrit autrement.
+  IF NEW.queued_at IS DISTINCT FROM OLD.queued_at
+     AND NOT (NEW.status = 'queued' AND OLD.status IS DISTINCT FROM 'queued') THEN
+    RAISE EXCEPTION 'message_refused:queued_at';
+  END IF;
+  IF NEW.pushed_at IS DISTINCT FROM OLD.pushed_at
+     AND NOT (NEW.status = 'pushed' AND OLD.status IS DISTINCT FROM 'pushed') THEN
+    RAISE EXCEPTION 'message_refused:pushed_at';
+  END IF;
 
   IF NEW.status IS DISTINCT FROM OLD.status THEN
     IF NOT ((v_actor || ':' || OLD.status || '>' || NEW.status) = ANY (v_transitions)) THEN

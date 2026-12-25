@@ -5095,7 +5095,29 @@
           "notNull": true
         }
       },
-      "indexes": {},
+      "indexes": {
+        "prosp_audit_logs_entity_action_idx": {
+          "name": "prosp_audit_logs_entity_action_idx",
+          "columns": [
+            {
+              "expression": "entity_ref",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "action",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
       "foreignKeys": {},
       "compositePrimaryKeys": {},
       "uniqueConstraints": {
@@ -5115,7 +5137,7 @@
         },
         "prosp_audit_logs_action_check": {
           "name": "prosp_audit_logs_action_check",
-          "value": "\"action\" IN ('stop_triggered', 'stop_lifted', 'settings_changed', 'caps_changed', 'country_rule_added', 'country_closed', 'pepper_check_written', 'source_created', 'source_terms_reviewed', 'import_uploaded', 'import_processed', 'import_refused', 'job_quarantined', 'page_read', 'facts_extracted', 'fact_confirmed', 'fact_rejected', 'message_drafted', 'message_corrected', 'message_approved', 'message_rejected', 'message_queued', 'message_pushed', 'message_cancelled', 'message_failed', 'message_event', 'contact_excluded', 'contact_erased', 'opposition_recorded', 'opposition_forwarded', 'opposition_handed_off', 'opposition_override', 'sequencer_paused', 'reconciliation_run', 'reconciliation_requested', 'reconciliation_gap_acknowledged', 'rights_lookup', 'rights_exported', 'rights_erasure_requested', 'purge_day28', 'purge_contacts', 'purge_pages', 'alert_resolved', 'journal_exported', 'compliance_check')"
+          "value": "\"action\" IN ('stop_triggered', 'stop_lifted', 'settings_changed', 'caps_changed', 'country_rule_added', 'country_closed', 'pepper_check_written', 'source_created', 'source_terms_reviewed', 'import_uploaded', 'import_processed', 'import_refused', 'job_quarantined', 'job_retried', 'page_read', 'facts_extracted', 'fact_confirmed', 'fact_rejected', 'facts_outdated', 'message_drafted', 'message_corrected', 'message_approved', 'message_rejected', 'message_queued', 'message_pushed', 'message_cancelled', 'message_failed', 'message_event', 'contact_excluded', 'contact_erased', 'opposition_recorded', 'opposition_forwarded', 'opposition_handed_off', 'opposition_override', 'sequencer_paused', 'reconciliation_run', 'reconciliation_requested', 'reconciliation_gap_acknowledged', 'rights_lookup', 'rights_exported', 'rights_erasure_requested', 'purge_day28', 'purge_contacts', 'purge_pages', 'alert_resolved', 'journal_exported', 'exclusions_exported', 'compliance_check')"
         },
         "prosp_audit_logs_entity_type_check": {
           "name": "prosp_audit_logs_entity_type_check",
@@ -7128,7 +7150,7 @@
         },
         "prosp_messages_content_erased_check": {
           "name": "prosp_messages_content_erased_check",
-          "value": "\"content_erased_at\" IS NULL OR (\"subject\" = '[contenu effacé]' AND \"body\" = '[contenu effacé]')"
+          "value": "\"content_erased_at\" IS NULL OR (\"subject\" = '[contenu effac\u00e9]' AND \"body\" = '[contenu effac\u00e9]')"
         }
       },
       "isRLSEnabled": false
@@ -7541,7 +7563,7 @@
           "type": "smallint",
           "primaryKey": false,
           "notNull": true,
-          "default": 10
+          "default": 0
         },
         "sequencer_send_window": {
           "name": "sequencer_send_window",

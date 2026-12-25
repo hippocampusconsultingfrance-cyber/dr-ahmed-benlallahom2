@@ -1,5 +1,9 @@
 import { eq, sql } from "drizzle-orm";
 import { prospSettings, prospStatus } from "../../drizzle/prospectionSchema";
+import {
+  parseSendWindow,
+  parseSequencerCampaigns,
+} from "../../shared/prospection/sequencerSettings";
 import type { getDb } from "../db";
 
 /**
@@ -102,6 +106,8 @@ export async function readProspectionStatus(
       extractionMinFillPercent: settings.extractionMinFillPercent,
       senderSignature: settings.senderSignature,
       rightsContactEmail: settings.rightsContactEmail,
+      sequencerCampaigns: parseSequencerCampaigns(settings.sequencerCampaigns),
+      sequencerSendWindow: parseSendWindow(settings.sequencerSendWindow),
     },
     spend,
     robot: {

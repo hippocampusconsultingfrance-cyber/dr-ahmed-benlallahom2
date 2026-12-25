@@ -182,7 +182,8 @@ export const prospSettings = prospection.table(
     maxPagesPerEstablishment: smallint("max_pages_per_establishment")
       .notNull()
       .default(10),
-    dailyPushCap: smallint("daily_push_cap").notNull().default(10),
+    // Robot dormant à l'installation : aucun envoi tant que le propriétaire ne l'a pas réglé.
+    dailyPushCap: smallint("daily_push_cap").notNull().default(0),
     // Europe/Paris.
     sequencerSendWindow: jsonb("sequencer_send_window")
       .notNull()
@@ -1229,7 +1230,12 @@ export const prospAuditLogs = prospection.table(
     prevHash: char("prev_hash", { length: 64 }),
     rowHash: char("row_hash", { length: 64 }).notNull(),
   },
-  () => [
+  table => [
+    // « Déjà transmise » (server/prospectionAdmin/handoff.ts) : une référence et ses actions.
+    index("prosp_audit_logs_entity_action_idx").on(
+      table.entityRef,
+      table.action
+    ),
     listCheck("prosp_audit_logs", "actor_kind", AUDIT_ACTOR_KINDS),
     listCheck("prosp_audit_logs", "action", AUDIT_ACTIONS),
     listCheck("prosp_audit_logs", "entity_type", AUDIT_ENTITY_TYPES, {

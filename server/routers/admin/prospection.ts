@@ -3,13 +3,21 @@ import { z } from "zod";
 import {
   B2B_EMAIL_REGIMES,
   COUNTRY_RULE_STATUSES,
+  EVIDENCE_EXCERPT_MAX_CHARS,
+  EVIDENCE_FIELDS,
   HANDOFF_REASONS,
   IMPORT_CSV_MAX_BYTES,
   IMPORT_KINDS,
   JURISDICTION_PATTERN,
+  MESSAGE_BODY_MAX_CHARS,
+  MESSAGE_LANGUAGES,
+  MESSAGE_SUBJECT_MAX_CHARS,
+  REJECTION_REASONS,
   SOURCE_KINDS,
   SUPPRESSION_SCOPES,
 } from "../../../shared/prospection/constants";
+import { GAP_KEY_MAX_LENGTH } from "../../../shared/prospection/reconciliation";
+import { SEQUENCER_CAMPAIGN_REF_PATTERN } from "../../../shared/prospection/sequencerSettings";
 import { isConfiguredAdminOpenId } from "../../_core/env";
 import { adminProcedure, router } from "../../_core/trpc";
 import { readProspectionAttention } from "../../prospectionAdmin/attention";
@@ -27,7 +35,11 @@ import {
   closeCountry,
   listCountryRules,
 } from "../../prospectionAdmin/countries";
-import { exportExclusions } from "../../prospectionAdmin/exclusions";
+import {
+  excludeContact,
+  exportExclusions,
+} from "../../prospectionAdmin/exclusions";
+import { addFact, decideFact } from "../../prospectionAdmin/facts";
 import {
   IMPORT_TOO_LARGE_MESSAGE,
   listImports,
@@ -44,6 +56,21 @@ import {
   OVERRIDE_REASON_MIN_CHARS,
   recentOppositions,
 } from "../../prospectionAdmin/oppositions";
+import {
+  approveMessage,
+  correctDraft,
+  createDraft,
+  listDraftCandidates,
+  listQueue,
+  previewMessage,
+  rejectMessage,
+} from "../../prospectionAdmin/queue";
+import {
+  ACK_REASON_MIN_CHARS,
+  acknowledgeGaps,
+  listReconciliationRuns,
+  requestReconciliation,
+} from "../../prospectionAdmin/reconciliation";
 import {
   eraseRights,
   exportRights,
@@ -96,6 +123,30 @@ const ownerOverride = z.object({
   reason: reasonText(OVERRIDE_REASON_MIN_CHARS),
 });
 const emailText = z.string().trim().min(3).max(320);
+const sha256 = z
+  .string()
+  .regex(/^[0-9a-f]{64}$/, "Empreinte du texte invalide.");
+const subjectText = z
+  .string()
+  .trim()
+  .min(1, "Objet obligatoire.")
+  .max(MESSAGE_SUBJECT_MAX_CHARS);
+const bodyText = z
+  .string()
+  .max(MESSAGE_BODY_MAX_CHARS)
+  .transform(value => value.trimEnd())
+  .refine(value => value.trim().length > 0, "Texte obligatoire.");
+const campaignRef = z
+  .string()
+  .trim()
+  .regex(
+    new RegExp(SEQUENCER_CAMPAIGN_REF_PATTERN),
+    "Référence de campagne invalide."
+  )
+  .nullable();
+const clockTime = z
+  .string()
+  .regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Heure invalide.");
 
 const isOwner = (openId: string) => isConfiguredAdminOpenId(openId);
 
@@ -148,6 +199,20 @@ const controlRouter = router({
         extractionMinFillPercent: z.number().int().min(0).max(100).optional(),
         senderSignature: z.string().trim().max(500).nullable().optional(),
         rightsContactEmail: z.string().trim().max(320).nullable().optional(),
+        sequencerCampaigns: z
+          .object({ fr: campaignRef, en: campaignRef })
+          .optional(),
+        sequencerSendWindow: z
+          .object({
+            days: z.array(z.number().int().min(1).max(7)).min(1).max(7),
+            start: clockTime,
+            end: clockTime,
+          })
+          .refine(
+            window => window.start < window.end,
+            "Fenêtre d'envoi invalide."
+          )
+          .optional(),
       })
     )
     .mutation(({ ctx, input }) =>
@@ -389,15 +454,180 @@ export const adminProspectionRouter = router({
     ),
     retry: adminProcedure
       .input(z.object({ id: z.number().int().positive() }))
-      .mutation(({ input }) => withProspection(db => retryJob(db, input))),
+      .mutation(({ ctx, input }) =>
+        withProspection(db =>
+          retryJob(db, { ...input, openId: ctx.user.openId })
+        )
+      ),
+  }),
+  queue: router({
+    /** Les brouillons à relire et les messages approuvés ou en route (50 de chaque au plus). */
+    list: adminProcedure.query(() => withProspection(listQueue)),
+    /** Les contacts à qui un premier message peut être rédigé. */
+    candidates: adminProcedure.query(() =>
+      withProspection(listDraftCandidates)
+    ),
+    preview: adminProcedure
+      .input(z.object({ reference: reference("MSG-") }))
+      .query(({ input }) => withProspection(db => previewMessage(db, input))),
+  }),
+  facts: router({
+    add: adminProcedure
+      .input(
+        z.object({
+          establishment: reference("ETAB-"),
+          contact: reference("CTC-").nullable().optional(),
+          field: z.enum(EVIDENCE_FIELDS),
+          value: z.string().trim().min(1).max(500),
+          excerpt: z.string().trim().min(1).max(EVIDENCE_EXCERPT_MAX_CHARS),
+          source: reference("SRC-"),
+        })
+      )
+      .mutation(({ ctx, input }) =>
+        withProspection(db =>
+          addFact(db, { ...input, openId: ctx.user.openId })
+        )
+      ),
+    confirm: adminProcedure
+      .input(z.object({ reference: reference("EVD-") }))
+      .mutation(({ ctx, input }) =>
+        withProspection(db =>
+          decideFact(db, {
+            ...input,
+            decision: "confirm",
+            openId: ctx.user.openId,
+          })
+        )
+      ),
+    reject: adminProcedure
+      .input(z.object({ reference: reference("EVD-") }))
+      .mutation(({ ctx, input }) =>
+        withProspection(db =>
+          decideFact(db, {
+            ...input,
+            decision: "reject",
+            openId: ctx.user.openId,
+          })
+        )
+      ),
+  }),
+  drafts: router({
+    create: adminProcedure
+      .input(
+        z.object({
+          contact: reference("CTC-"),
+          language: z.enum(MESSAGE_LANGUAGES),
+          subject: subjectText,
+          body: bodyText,
+          evidence: z.array(reference("EVD-")).max(20).default([]),
+          requestId: z
+            .string()
+            .regex(/^[A-Za-z0-9_-]{8,24}$/)
+            .optional(),
+        })
+      )
+      .mutation(({ ctx, input }) =>
+        withProspection(db =>
+          createDraft(db, { ...input, openId: ctx.user.openId })
+        )
+      ),
+    /** Corriger le texte affiché (son empreinte revient avec la correction). */
+    correct: adminProcedure
+      .input(
+        z.object({
+          reference: reference("MSG-"),
+          bodySha256: sha256,
+          subject: subjectText,
+          body: bodyText,
+          evidence: z.array(reference("EVD-")).max(20).optional(),
+        })
+      )
+      .mutation(({ ctx, input }) =>
+        withProspection(db =>
+          correctDraft(db, { ...input, openId: ctx.user.openId })
+        )
+      ),
+  }),
+  /** Approuver le texte affiché (et le pied affiché) : la base lie le destinataire et revérifie tout. */
+  approve: adminProcedure
+    .input(
+      z.object({
+        reference: reference("MSG-"),
+        bodySha256: sha256,
+        outgoingSha256: sha256.optional(),
+      })
+    )
+    .mutation(({ ctx, input }) =>
+      withProspection(db =>
+        approveMessage(db, { ...input, openId: ctx.user.openId })
+      )
+    ),
+  reject: adminProcedure
+    .input(
+      z.object({
+        reference: reference("MSG-"),
+        reason: z.enum(REJECTION_REASONS, {
+          message: "Motif de rejet obligatoire.",
+        }),
+      })
+    )
+    .mutation(({ ctx, input }) =>
+      withProspection(db =>
+        rejectMessage(db, { ...input, openId: ctx.user.openId })
+      )
+    ),
+  contacts: router({
+    /** « Exclure ce contact » : son adresse part scellée vers le robot ; ses brouillons sont annulés. */
+    exclude: adminProcedure
+      .input(
+        z.object({
+          contact: reference("CTC-"),
+          reason: z.enum(HANDOFF_REASONS).default("manual"),
+        })
+      )
+      .mutation(({ ctx, input }) =>
+        withProspection(db =>
+          excludeContact(db, { ...input, openId: ctx.user.openId })
+        )
+      ),
+  }),
+  reconciliation: router({
+    list: adminProcedure.query(() => withProspection(listReconciliationRuns)),
+    /** Acquitter des écarts historiques : propriétaire seul, motif de 20 caractères au moins. */
+    acknowledge: adminProcedure
+      .input(
+        z.object({
+          runReference: reference("REC-"),
+          gapKeys: z
+            .array(z.string().min(1).max(GAP_KEY_MAX_LENGTH))
+            .min(1)
+            .max(200),
+          reason: reasonText(ACK_REASON_MIN_CHARS),
+        })
+      )
+      .mutation(({ ctx, input }) =>
+        withProspection(db =>
+          acknowledgeGaps(db, {
+            ...input,
+            openId: ctx.user.openId,
+            isOwner: isOwner(ctx.user.openId),
+          })
+        )
+      ),
+    /** Un nouveau passage au tick suivant du robot. */
+    rerun: adminProcedure.mutation(({ ctx }) =>
+      withProspection(db =>
+        requestReconciliation(db, { openId: ctx.user.openId })
+      )
+    ),
   }),
   oppositions: oppositionsRouter,
   rights: rightsRouter,
   sources: sourcesRouter,
   imports: importsRouter,
   exclusions: router({
-    export: adminProcedure.mutation(() =>
-      withProspection(db => exportExclusions(db))
+    export: adminProcedure.mutation(({ ctx }) =>
+      withProspection(db => exportExclusions(db, { openId: ctx.user.openId }))
     ),
   }),
   journal: router({

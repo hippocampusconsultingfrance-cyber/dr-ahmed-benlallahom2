@@ -1,15 +1,21 @@
 import type {
   AlertKind,
   AlertSeverity,
+  ComplianceCounter,
   ContactKind,
   ContactStatus,
+  EvidenceField,
+  EvidenceStatus,
   MessageEventType,
   MessageStatus,
   ProspectionHandOff,
+  ReconciliationOutcome,
+  RejectionReason,
   SendRefusalCode,
   SourceKind,
   StatusFindingCode,
 } from "./constants";
+import type { GapKind } from "./reconciliation";
 
 /**
  * Les libellés français du robot de prospection (design § 8) : alertes,
@@ -212,6 +218,19 @@ export const DATABASE_REFUSAL_LABELS: Readonly<Record<string, string>> = {
   "inbox_refused:not_recorded":
     "Une opposition transmise ne se clôt qu'une fois inscrite dans la liste d'exclusion",
   "erase_refused:robot_only": "Seul le robot efface un contact",
+  "approval_refused:not_draft": "Seul un brouillon s'approuve",
+  "approval_refused:country_rule":
+    "La règle pays du message n'est plus celle en vigueur : rédigez-le de nouveau",
+  "approval_refused:message_missing": "Message introuvable",
+  "ack_refused:gap_not_in_run":
+    "Cet écart ne figure pas dans le rapprochement cité",
+  "message_refused:country_rule_not_current":
+    "La règle pays n'est plus la règle en vigueur",
+  "message_refused:establishment_mismatch":
+    "Le message doit viser l'établissement du contact",
+  "message_refused:rejection_reason":
+    "Un motif de rejet ne se pose qu'en rejetant un brouillon",
+  "evidence_refused:immutable": "Un fait ne se modifie pas, sauf son statut",
 };
 
 const DATABASE_REFUSAL_FAMILIES: Readonly<Record<string, string>> = {
@@ -416,6 +435,79 @@ export function importRefusalLabel(code: string): string {
   return `Refus « ${code.replace(/[^a-z0-9_:.-]/g, "")} »`;
 }
 
+/* File de validation, faits, rapprochement et conformité (design § 7.6, § 7.7, § 7.9). */
+
+export const REJECTION_REASON_LABELS: Readonly<
+  Record<RejectionReason, string>
+> = {
+  fait_faux: "Fait faux ou non vérifié",
+  ton: "Ton inadapté",
+  mauvaise_personne: "Mauvaise personne",
+  juridique: "Question juridique",
+  autre: "Autre motif",
+};
+
+export const EVIDENCE_STATUS_LABELS: Readonly<Record<EvidenceStatus, string>> =
+  {
+    extracted: "À vérifier",
+    confirmed: "Confirmé",
+    rejected: "Rejeté",
+    outdated: "Plus de 12 mois : à revérifier",
+  };
+
+export const EVIDENCE_FIELD_LABELS: Readonly<Record<EvidenceField, string>> = {
+  establishment_name: "Nom de l'établissement",
+  establishment_type: "Type d'établissement",
+  specialty: "Spécialité",
+  bed_count: "Nombre de lits",
+  accreditation: "Accréditation",
+  working_language: "Langue de travail",
+  address: "Adresse",
+  switchboard_phone: "Standard",
+  website: "Site",
+  contact_name: "Nom du contact",
+  contact_job_title: "Fonction du contact",
+  contact_email: "Adresse du contact",
+  recruitment_need: "Besoin de recrutement",
+};
+
+export const GAP_KIND_LABELS: Readonly<Record<GapKind, string>> = {
+  unknown_at_sequencer: "Lead inconnu du robot chez le séquenceur",
+  missing_at_sequencer: "Message transmis absent du séquenceur",
+  text_mismatch: "Texte différent de celui transmis",
+  count_mismatch: "Nombre d'envois différent ce jour-là",
+  sends_to_suppressed: "Envoi à une adresse exclue",
+  followups_over_limit: "Plus de trois messages pour un destinataire",
+  sends_after_reply_or_unsubscribe:
+    "Envoi après une réponse ou une désinscription",
+  tracking_on: "Suivi des ouvertures ou des clics actif sur une campagne",
+  foreign_campaigns: "Campagne hors de la liste autorisée",
+  suppressions_missing_at_sequencer:
+    "Exclusion transmise absente de la liste du séquenceur",
+};
+
+export const RECONCILIATION_OUTCOME_LABELS: Readonly<
+  Record<ReconciliationOutcome, string>
+> = {
+  running: "En cours",
+  ok: "Sans écart",
+  gap: "Écarts trouvés",
+  unavailable: "Séquenceur injoignable",
+  not_applicable: "Sans objet (aucun séquenceur, rien de transmis)",
+};
+
+export const COMPLIANCE_COUNTER_LABELS: Readonly<
+  Record<ComplianceCounter, string>
+> = {
+  sent_without_matching_approval:
+    "Messages transmis sans approbation du même texte et du même destinataire",
+  sent_to_suppressed: "Messages transmis à une adresse déjà exclue",
+  sent_to_blocked_country:
+    "Messages transmis alors que le pays n'était pas ouvert",
+  uninformed_over_one_month: "Personnes non informées après 30 jours",
+  kept_past_retention: "Contacts gardés au-delà de leur conservation",
+};
+
 /* Constats précalculés par le robot dans prosp_status.findings (design § 8.4). */
 
 /**
@@ -456,7 +548,9 @@ export function statusFindingLabel(finding: StatusFinding): string {
   const kindLabel =
     finding.kind && Object.hasOwn(ALERT_KIND_LABELS, finding.kind)
       ? ALERT_KIND_LABELS[finding.kind as AlertKind]
-      : (finding.kind ?? "").replace(/[^a-z0-9_]/g, "");
+      : finding.kind && Object.hasOwn(COMPLIANCE_COUNTER_LABELS, finding.kind)
+        ? COMPLIANCE_COUNTER_LABELS[finding.kind as ComplianceCounter]
+        : (finding.kind ?? "").replace(/[^a-z0-9_]/g, "");
   switch (finding.code) {
     case "general_stop":
       return finding.since && since

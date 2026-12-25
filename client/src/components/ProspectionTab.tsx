@@ -15,12 +15,17 @@ const SourcesImportsSection = lazy(
   () => import("./prospection/SourcesImportsSection")
 );
 const JournalSection = lazy(() => import("./prospection/JournalSection"));
+const ValidationQueue = lazy(() => import("./prospection/ValidationQueue"));
+const ReconciliationSection = lazy(
+  () => import("./prospection/ReconciliationSection")
+);
 
 /**
  * L'onglet « Prospection » (design § 8.2) : arrêt général, plafonds et
- * réglages, pays, oppositions (dont celles reçues par le site), droits des
- * personnes, sources et imports CSV contrôlés, journal et sauvegarde des
- * exclusions. `reference` : l'alerte ou la demande que l'adresse nomme.
+ * réglages, file de validation des messages, rapprochement avec le
+ * séquenceur, pays, oppositions (dont celles reçues par le site), droits
+ * des personnes, sources et imports CSV contrôlés, journal et sauvegarde
+ * des exclusions. `reference` : l'alerte ou la demande que l'adresse nomme.
  */
 export default function ProspectionTab({ reference }: { reference: string }) {
   const status = trpc.admin.prospection.status.useQuery();
@@ -53,6 +58,8 @@ export default function ProspectionTab({ reference }: { reference: string }) {
         fallback={<PublicContentSkeleton label="Chargement de la section" />}
       >
         <ControlSection status={data} reference={reference} />
+        <ValidationQueue />
+        <ReconciliationSection isOwner={data.isOwner} />
         <CountriesSection isOwner={data.isOwner} />
         <OppositionsSection isOwner={data.isOwner} reference={reference} />
         <RightsSection isOwner={data.isOwner} />

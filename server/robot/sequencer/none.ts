@@ -6,7 +6,7 @@ import { SequencerError, type SequencerPort } from "./port";
  * Pousser ou transmettre une opposition échoue avec `sequencer_unconfigured`
  * (la transmission compte alors ses essais et finit par arrêter le robot) ;
  * le relevé ne rend aucun événement ; la pause n'a rien à suspendre ; aucun
- * webhook n'est reçu.
+ * webhook n'est reçu ; le rapprochement n'a rien à lire (sequencer_unconfigured).
  */
 export function createNoneSequencer(): SequencerPort {
   return {
@@ -24,6 +24,9 @@ export function createNoneSequencer(): SequencerPort {
       return { events: [], cursor, hasMore: false };
     },
     async pauseAll() {},
+    async reconciliationSnapshot() {
+      throw new SequencerError("sequencer_unconfigured");
+    },
     webhook: null,
   };
 }

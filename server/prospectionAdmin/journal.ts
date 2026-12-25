@@ -1,5 +1,5 @@
 import { TRPCError } from "@trpc/server";
-import { and, asc, desc, gt, lte, sql } from "drizzle-orm";
+import { and, asc, desc, gt, lte, sql, type SQL } from "drizzle-orm";
 import { prospAuditLogs } from "../../drizzle/prospectionSchema";
 import { csvSafeRow } from "../../shared/csvSafe";
 import {
@@ -130,6 +130,11 @@ export type AdminAuditEntry = {
   entityRef?: string | null;
   ruleVersion?: string | null;
   metadata?: AdminAuditMetadata;
+  /**
+   * Une condition SQL : la ligne n'est écrite que si elle tient, au moment
+   * où le lot l'exécute (un changement fait par ce lot-ci, par exemple).
+   */
+  when?: SQL;
 };
 
 const ENTITY_REF = /^[A-Za-z0-9_.:-]{1,40}$/;
@@ -163,11 +168,25 @@ export function adminAuditInsert(db: ProspectionDb, entry: AdminAuditEntry) {
       reason.length > AUDIT_OVERRIDE_REASON_MAX_CHARS)
   )
     throw new Error("audit_refused:metadata_reason");
+  if (entry.when)
+    return db.execute(sql`
+      INSERT INTO "prospection"."prosp_audit_logs"
+        ("actor_kind", "actor_ref", "action", "entity_type", "entity_ref", "rule_version", "metadata")
+      SELECT 'admin', ${adminActorRef(entry.openId)}, ${entry.action}, ${entry.entityType ?? null},
+        ${entry.entityRef ?? null}, ${entry.ruleVersion ?? null}, ${metadata}::jsonb
+      WHERE ${entry.when}`);
   return db.execute(sql`
     INSERT INTO "prospection"."prosp_audit_logs"
       ("actor_kind", "actor_ref", "action", "entity_type", "entity_ref", "rule_version", "metadata")
     VALUES ('admin', ${adminActorRef(entry.openId)}, ${entry.action}, ${entry.entityType ?? null},
       ${entry.entityRef ?? null}, ${entry.ruleVersion ?? null}, ${metadata})`);
+}
+
+/** Vrai pour une ligne de la table changée par la transaction en cours (condition d'une ligne de journal). */
+export function changedByThisBatch(table: string, id: number): SQL {
+  if (!/^prosp_[a-z_]+$/.test(table)) throw new Error("table_refused");
+  return sql`EXISTS (SELECT 1 FROM ${sql.raw(`"prospection"."${table}"`)} t
+    WHERE t.id = ${id} AND t.xmin = pg_current_xact_id()::xid)`;
 }
 
 /**

@@ -71,9 +71,9 @@
             }
           ],
           "isUnique": false,
-          "with": {},
+          "concurrently": false,
           "method": "btree",
-          "concurrently": false
+          "with": {}
         }
       },
       "foreignKeys": {},
@@ -143,9 +143,9 @@
             }
           ],
           "isUnique": false,
-          "with": {},
+          "concurrently": false,
           "method": "btree",
-          "concurrently": false
+          "with": {}
         }
       },
       "foreignKeys": {},
@@ -153,10 +153,10 @@
       "uniqueConstraints": {
         "admin_mfa_sessions_token_hash_unique": {
           "name": "admin_mfa_sessions_token_hash_unique",
+          "nullsNotDistinct": false,
           "columns": [
             "token_hash"
-          ],
-          "nullsNotDistinct": false
+          ]
         }
       },
       "policies": {},
@@ -264,9 +264,9 @@
             }
           ],
           "isUnique": true,
-          "with": {},
+          "concurrently": false,
           "method": "btree",
-          "concurrently": false
+          "with": {}
         },
         "appointment_fulfillment_due_idx": {
           "name": "appointment_fulfillment_due_idx",
@@ -285,9 +285,9 @@
             }
           ],
           "isUnique": false,
-          "with": {},
+          "concurrently": false,
           "method": "btree",
-          "concurrently": false
+          "with": {}
         }
       },
       "foreignKeys": {},
@@ -363,9 +363,9 @@
             }
           ],
           "isUnique": true,
-          "with": {},
+          "concurrently": false,
           "method": "btree",
-          "concurrently": false
+          "with": {}
         },
         "appointment_invoices_number_unique": {
           "name": "appointment_invoices_number_unique",
@@ -378,9 +378,9 @@
             }
           ],
           "isUnique": true,
-          "with": {},
+          "concurrently": false,
           "method": "btree",
-          "concurrently": false
+          "with": {}
         },
         "appointment_invoices_series_sequence_unique": {
           "name": "appointment_invoices_series_sequence_unique",
@@ -399,9 +399,9 @@
             }
           ],
           "isUnique": true,
-          "with": {},
+          "concurrently": false,
           "method": "btree",
-          "concurrently": false
+          "with": {}
         }
       },
       "foreignKeys": {},
@@ -613,9 +613,9 @@
             }
           ],
           "isUnique": true,
-          "with": {},
+          "concurrently": false,
           "method": "btree",
-          "concurrently": false
+          "with": {}
         },
         "appointments_hold_expiry_idx": {
           "name": "appointments_hold_expiry_idx",
@@ -640,9 +640,9 @@
             }
           ],
           "isUnique": false,
-          "with": {},
+          "concurrently": false,
           "method": "btree",
-          "concurrently": false
+          "with": {}
         }
       },
       "foreignKeys": {},
@@ -650,10 +650,10 @@
       "uniqueConstraints": {
         "appointments_tracking_id_unique": {
           "name": "appointments_tracking_id_unique",
+          "nullsNotDistinct": false,
           "columns": [
             "tracking_id"
-          ],
-          "nullsNotDistinct": false
+          ]
         }
       },
       "policies": {},
@@ -852,10 +852,10 @@
       "uniqueConstraints": {
         "blog_posts_slug_unique": {
           "name": "blog_posts_slug_unique",
+          "nullsNotDistinct": false,
           "columns": [
             "slug"
-          ],
-          "nullsNotDistinct": false
+          ]
         }
       },
       "policies": {},
@@ -1010,9 +1010,9 @@
             }
           ],
           "isUnique": false,
-          "with": {},
+          "concurrently": false,
           "method": "btree",
-          "concurrently": false
+          "with": {}
         },
         "candidate_accounts_application_idx": {
           "name": "candidate_accounts_application_idx",
@@ -1025,9 +1025,9 @@
             }
           ],
           "isUnique": false,
-          "with": {},
+          "concurrently": false,
           "method": "btree",
-          "concurrently": false
+          "with": {}
         }
       },
       "foreignKeys": {},
@@ -1035,10 +1035,10 @@
       "uniqueConstraints": {
         "candidate_accounts_email_unique": {
           "name": "candidate_accounts_email_unique",
+          "nullsNotDistinct": false,
           "columns": [
             "email"
-          ],
-          "nullsNotDistinct": false
+          ]
         }
       },
       "policies": {},
@@ -1117,9 +1117,9 @@
             }
           ],
           "isUnique": false,
-          "with": {},
+          "concurrently": false,
           "method": "btree",
-          "concurrently": false
+          "with": {}
         },
         "candidate_document_audit_candidate_created_idx": {
           "name": "candidate_document_audit_candidate_created_idx",
@@ -1138,9 +1138,9 @@
             }
           ],
           "isUnique": false,
-          "with": {},
+          "concurrently": false,
           "method": "btree",
-          "concurrently": false
+          "with": {}
         }
       },
       "foreignKeys": {},
@@ -1245,9 +1245,9 @@
             }
           ],
           "isUnique": false,
-          "with": {},
+          "concurrently": false,
           "method": "btree",
-          "concurrently": false
+          "with": {}
         },
         "candidate_document_jobs_document_idx": {
           "name": "candidate_document_jobs_document_idx",
@@ -1260,9 +1260,9 @@
             }
           ],
           "isUnique": false,
-          "with": {},
+          "concurrently": false,
           "method": "btree",
-          "concurrently": false
+          "with": {}
         }
       },
       "foreignKeys": {},
@@ -1512,9 +1512,9 @@
             }
           ],
           "isUnique": false,
-          "with": {},
+          "concurrently": false,
           "method": "btree",
-          "concurrently": false
+          "with": {}
         },
         "candidate_documents_review_queue_idx": {
           "name": "candidate_documents_review_queue_idx",
@@ -1533,9 +1533,9 @@
             }
           ],
           "isUnique": false,
-          "with": {},
+          "concurrently": false,
           "method": "btree",
-          "concurrently": false
+          "with": {}
         },
         "candidate_documents_application_idx": {
           "name": "candidate_documents_application_idx",
@@ -1548,24 +1548,24 @@
             }
           ],
           "isUnique": false,
-          "with": {},
+          "concurrently": false,
           "method": "btree",
-          "concurrently": false
+          "with": {}
         }
       },
       "foreignKeys": {
         "candidate_documents_candidate_id_fk": {
           "name": "candidate_documents_candidate_id_fk",
           "tableFrom": "candidate_documents",
+          "tableTo": "candidate_accounts",
           "columnsFrom": [
             "candidate_id"
           ],
-          "tableTo": "candidate_accounts",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "restrict"
+          "onDelete": "restrict",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
@@ -1641,9 +1641,9 @@
             }
           ],
           "isUnique": true,
-          "with": {},
+          "concurrently": false,
           "method": "btree",
-          "concurrently": false
+          "with": {}
         },
         "candidate_security_rate_limit_blocked_idx": {
           "name": "candidate_security_rate_limit_blocked_idx",
@@ -1656,9 +1656,9 @@
             }
           ],
           "isUnique": false,
-          "with": {},
+          "concurrently": false,
           "method": "btree",
-          "concurrently": false
+          "with": {}
         }
       },
       "foreignKeys": {},
@@ -1747,9 +1747,9 @@
             }
           ],
           "isUnique": false,
-          "with": {},
+          "concurrently": false,
           "method": "btree",
-          "concurrently": false
+          "with": {}
         }
       },
       "foreignKeys": {},
@@ -1757,10 +1757,10 @@
       "uniqueConstraints": {
         "candidate_sessions_token_hash_unique": {
           "name": "candidate_sessions_token_hash_unique",
+          "nullsNotDistinct": false,
           "columns": [
             "token_hash"
-          ],
-          "nullsNotDistinct": false
+          ]
         }
       },
       "policies": {},
@@ -1847,9 +1847,9 @@
             }
           ],
           "isUnique": false,
-          "with": {},
+          "concurrently": false,
           "method": "btree",
-          "concurrently": false
+          "with": {}
         },
         "client_brief_candidates_application_idx": {
           "name": "client_brief_candidates_application_idx",
@@ -1862,9 +1862,9 @@
             }
           ],
           "isUnique": false,
-          "with": {},
+          "concurrently": false,
           "method": "btree",
-          "concurrently": false
+          "with": {}
         },
         "client_brief_candidates_pair_unique": {
           "name": "client_brief_candidates_pair_unique",
@@ -1883,9 +1883,9 @@
             }
           ],
           "isUnique": true,
-          "with": {},
+          "concurrently": false,
           "method": "btree",
-          "concurrently": false
+          "with": {}
         }
       },
       "foreignKeys": {},
@@ -2028,10 +2028,10 @@
       "uniqueConstraints": {
         "client_briefs_brief_id_unique": {
           "name": "client_briefs_brief_id_unique",
+          "nullsNotDistinct": false,
           "columns": [
             "brief_id"
-          ],
-          "nullsNotDistinct": false
+          ]
         }
       },
       "policies": {},
@@ -2106,10 +2106,10 @@
       "uniqueConstraints": {
         "contact_messages_tracking_id_unique": {
           "name": "contact_messages_tracking_id_unique",
+          "nullsNotDistinct": false,
           "columns": [
             "tracking_id"
-          ],
-          "nullsNotDistinct": false
+          ]
         }
       },
       "policies": {},
@@ -2508,14 +2508,14 @@
           "columns": [
             {
               "expression": "lower(\"email\")",
-              "isExpression": true,
               "asc": true,
+              "isExpression": true,
               "nulls": "last"
             },
             {
               "expression": "lower(\"specialty\")",
-              "isExpression": true,
               "asc": true,
+              "isExpression": true,
               "nulls": "last"
             },
             {
@@ -2526,16 +2526,16 @@
             },
             {
               "expression": "md5(\"target_countries\")",
-              "isExpression": true,
               "asc": true,
+              "isExpression": true,
               "nulls": "last"
             }
           ],
           "isUnique": true,
-          "with": {},
-          "method": "btree",
           "where": "\"cv_applications\".\"file_checksum\" IS NOT NULL",
-          "concurrently": false
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
         }
       },
       "foreignKeys": {},
@@ -2543,10 +2543,10 @@
       "uniqueConstraints": {
         "cv_applications_tracking_id_unique": {
           "name": "cv_applications_tracking_id_unique",
+          "nullsNotDistinct": false,
           "columns": [
             "tracking_id"
-          ],
-          "nullsNotDistinct": false
+          ]
         }
       },
       "policies": {},
@@ -2632,9 +2632,9 @@
             }
           ],
           "isUnique": false,
-          "with": {},
+          "concurrently": false,
           "method": "btree",
-          "concurrently": false
+          "with": {}
         },
         "cv_candidate_certifications_name_idx": {
           "name": "cv_candidate_certifications_name_idx",
@@ -2647,9 +2647,9 @@
             }
           ],
           "isUnique": false,
-          "with": {},
+          "concurrently": false,
           "method": "btree",
-          "concurrently": false
+          "with": {}
         }
       },
       "foreignKeys": {},
@@ -2750,9 +2750,9 @@
             }
           ],
           "isUnique": false,
-          "with": {},
+          "concurrently": false,
           "method": "btree",
-          "concurrently": false
+          "with": {}
         },
         "cv_candidate_experiences_specialty_idx": {
           "name": "cv_candidate_experiences_specialty_idx",
@@ -2765,9 +2765,9 @@
             }
           ],
           "isUnique": false,
-          "with": {},
+          "concurrently": false,
           "method": "btree",
-          "concurrently": false
+          "with": {}
         }
       },
       "foreignKeys": {},
@@ -2839,9 +2839,9 @@
             }
           ],
           "isUnique": false,
-          "with": {},
+          "concurrently": false,
           "method": "btree",
-          "concurrently": false
+          "with": {}
         },
         "cv_candidate_languages_language_idx": {
           "name": "cv_candidate_languages_language_idx",
@@ -2854,9 +2854,9 @@
             }
           ],
           "isUnique": false,
-          "with": {},
+          "concurrently": false,
           "method": "btree",
-          "concurrently": false
+          "with": {}
         }
       },
       "foreignKeys": {},
@@ -2973,9 +2973,9 @@
             }
           ],
           "isUnique": false,
-          "with": {},
+          "concurrently": false,
           "method": "btree",
-          "concurrently": false
+          "with": {}
         }
       },
       "foreignKeys": {},
@@ -2983,10 +2983,10 @@
       "uniqueConstraints": {
         "cv_google_drive_export_jobs_application_id_unique": {
           "name": "cv_google_drive_export_jobs_application_id_unique",
+          "nullsNotDistinct": false,
           "columns": [
             "application_id"
-          ],
-          "nullsNotDistinct": false
+          ]
         }
       },
       "policies": {},
@@ -3095,9 +3095,9 @@
             }
           ],
           "isUnique": false,
-          "with": {},
+          "concurrently": false,
           "method": "btree",
-          "concurrently": false
+          "with": {}
         },
         "cv_processing_jobs_application_idx": {
           "name": "cv_processing_jobs_application_idx",
@@ -3110,9 +3110,9 @@
             }
           ],
           "isUnique": false,
-          "with": {},
+          "concurrently": false,
           "method": "btree",
-          "concurrently": false
+          "with": {}
         }
       },
       "foreignKeys": {},
@@ -3215,10 +3215,10 @@
       "uniqueConstraints": {
         "gdpr_requests_tracking_id_unique": {
           "name": "gdpr_requests_tracking_id_unique",
+          "nullsNotDistinct": false,
           "columns": [
             "tracking_id"
-          ],
-          "nullsNotDistinct": false
+          ]
         }
       },
       "policies": {},
@@ -3310,10 +3310,10 @@
       "uniqueConstraints": {
         "google_drive_connections_connection_key_unique": {
           "name": "google_drive_connections_connection_key_unique",
+          "nullsNotDistinct": false,
           "columns": [
             "connection_key"
-          ],
-          "nullsNotDistinct": false
+          ]
         }
       },
       "policies": {},
@@ -3380,9 +3380,9 @@
             }
           ],
           "isUnique": false,
-          "with": {},
+          "concurrently": false,
           "method": "btree",
-          "concurrently": false
+          "with": {}
         }
       },
       "foreignKeys": {},
@@ -3542,9 +3542,9 @@
             }
           ],
           "isUnique": false,
-          "with": {},
+          "concurrently": false,
           "method": "btree",
-          "concurrently": false
+          "with": {}
         },
         "medical_questions_publication_idx": {
           "name": "medical_questions_publication_idx",
@@ -3563,9 +3563,9 @@
             }
           ],
           "isUnique": false,
-          "with": {},
+          "concurrently": false,
           "method": "btree",
-          "concurrently": false
+          "with": {}
         }
       },
       "foreignKeys": {},
@@ -3573,10 +3573,10 @@
       "uniqueConstraints": {
         "medical_questions_tracking_id_unique": {
           "name": "medical_questions_tracking_id_unique",
+          "nullsNotDistinct": false,
           "columns": [
             "tracking_id"
-          ],
-          "nullsNotDistinct": false
+          ]
         }
       },
       "policies": {},
@@ -3637,9 +3637,9 @@
             }
           ],
           "isUnique": false,
-          "with": {},
+          "concurrently": false,
           "method": "btree",
-          "concurrently": false
+          "with": {}
         },
         "recruitment_audit_created_idx": {
           "name": "recruitment_audit_created_idx",
@@ -3652,9 +3652,9 @@
             }
           ],
           "isUnique": false,
-          "with": {},
+          "concurrently": false,
           "method": "btree",
-          "concurrently": false
+          "with": {}
         }
       },
       "foreignKeys": {},
@@ -3749,9 +3749,9 @@
             }
           ],
           "isUnique": false,
-          "with": {},
+          "concurrently": false,
           "method": "btree",
-          "concurrently": false
+          "with": {}
         },
         "recruitment_campaign_recipients_application_idx": {
           "name": "recruitment_campaign_recipients_application_idx",
@@ -3764,9 +3764,9 @@
             }
           ],
           "isUnique": false,
-          "with": {},
+          "concurrently": false,
           "method": "btree",
-          "concurrently": false
+          "with": {}
         }
       },
       "foreignKeys": {},
@@ -3875,9 +3875,9 @@
             }
           ],
           "isUnique": false,
-          "with": {},
+          "concurrently": false,
           "method": "btree",
-          "concurrently": false
+          "with": {}
         }
       },
       "foreignKeys": {},
@@ -3965,9 +3965,9 @@
             }
           ],
           "isUnique": false,
-          "with": {},
+          "concurrently": false,
           "method": "btree",
-          "concurrently": false
+          "with": {}
         },
         "recruitment_email_events_application_idx": {
           "name": "recruitment_email_events_application_idx",
@@ -3980,9 +3980,9 @@
             }
           ],
           "isUnique": false,
-          "with": {},
+          "concurrently": false,
           "method": "btree",
-          "concurrently": false
+          "with": {}
         }
       },
       "foreignKeys": {},
@@ -3990,10 +3990,10 @@
       "uniqueConstraints": {
         "recruitment_email_events_provider_event_id_unique": {
           "name": "recruitment_email_events_provider_event_id_unique",
+          "nullsNotDistinct": false,
           "columns": [
             "provider_event_id"
-          ],
-          "nullsNotDistinct": false
+          ]
         }
       },
       "policies": {},
@@ -4098,9 +4098,9 @@
             }
           ],
           "isUnique": false,
-          "with": {},
+          "concurrently": false,
           "method": "btree",
-          "concurrently": false
+          "with": {}
         },
         "recruitment_follow_up_tasks_campaign_idx": {
           "name": "recruitment_follow_up_tasks_campaign_idx",
@@ -4113,9 +4113,9 @@
             }
           ],
           "isUnique": false,
-          "with": {},
+          "concurrently": false,
           "method": "btree",
-          "concurrently": false
+          "with": {}
         }
       },
       "foreignKeys": {},
@@ -4290,9 +4290,9 @@
             }
           ],
           "isUnique": false,
-          "with": {},
+          "concurrently": false,
           "method": "btree",
-          "concurrently": false
+          "with": {}
         }
       },
       "foreignKeys": {},
@@ -4375,9 +4375,9 @@
             }
           ],
           "isUnique": false,
-          "with": {},
+          "concurrently": false,
           "method": "btree",
-          "concurrently": false
+          "with": {}
         },
         "security_events_actor_created_idx": {
           "name": "security_events_actor_created_idx",
@@ -4402,9 +4402,9 @@
             }
           ],
           "isUnique": false,
-          "with": {},
+          "concurrently": false,
           "method": "btree",
-          "concurrently": false
+          "with": {}
         },
         "security_events_severity_created_idx": {
           "name": "security_events_severity_created_idx",
@@ -4423,9 +4423,9 @@
             }
           ],
           "isUnique": false,
-          "with": {},
+          "concurrently": false,
           "method": "btree",
-          "concurrently": false
+          "with": {}
         }
       },
       "foreignKeys": {},
@@ -4595,10 +4595,10 @@
       "uniqueConstraints": {
         "users_openId_unique": {
           "name": "users_openId_unique",
+          "nullsNotDistinct": false,
           "columns": [
             "openId"
-          ],
-          "nullsNotDistinct": false
+          ]
         }
       },
       "policies": {},
@@ -4720,9 +4720,9 @@
             }
           ],
           "isUnique": false,
-          "with": {},
+          "concurrently": false,
           "method": "btree",
-          "concurrently": false
+          "with": {}
         },
         "prosp_ai_calls_establishment_idx": {
           "name": "prosp_ai_calls_establishment_idx",
@@ -4735,42 +4735,42 @@
             }
           ],
           "isUnique": false,
-          "with": {},
+          "concurrently": false,
           "method": "btree",
-          "concurrently": false
+          "with": {}
         }
       },
       "foreignKeys": {
         "prosp_ai_calls_establishment_id_fk": {
           "name": "prosp_ai_calls_establishment_id_fk",
           "tableFrom": "prosp_ai_calls",
+          "tableTo": "prosp_establishments",
+          "schemaTo": "prospection",
           "columnsFrom": [
             "establishment_id"
           ],
-          "tableTo": "prosp_establishments",
-          "schemaTo": "prospection",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {
         "prosp_ai_calls_reference_unique": {
           "name": "prosp_ai_calls_reference_unique",
+          "nullsNotDistinct": false,
           "columns": [
             "reference"
-          ],
-          "nullsNotDistinct": false
+          ]
         },
         "prosp_ai_calls_generation_id_unique": {
           "name": "prosp_ai_calls_generation_id_unique",
+          "nullsNotDistinct": false,
           "columns": [
             "generation_id"
-          ],
-          "nullsNotDistinct": false
+          ]
         }
       },
       "policies": {},
@@ -4901,10 +4901,10 @@
             }
           ],
           "isUnique": true,
-          "with": {},
-          "method": "btree",
           "where": "\"resolved_at\" IS NULL",
-          "concurrently": false
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
         },
         "prosp_alerts_open_idx": {
           "name": "prosp_alerts_open_idx",
@@ -4923,9 +4923,9 @@
             }
           ],
           "isUnique": false,
-          "with": {},
+          "concurrently": false,
           "method": "btree",
-          "concurrently": false
+          "with": {}
         }
       },
       "foreignKeys": {},
@@ -4933,10 +4933,10 @@
       "uniqueConstraints": {
         "prosp_alerts_reference_unique": {
           "name": "prosp_alerts_reference_unique",
+          "nullsNotDistinct": false,
           "columns": [
             "reference"
-          ],
-          "nullsNotDistinct": false
+          ]
         }
       },
       "policies": {},
@@ -5095,16 +5095,38 @@
           "notNull": true
         }
       },
-      "indexes": {},
+      "indexes": {
+        "prosp_audit_logs_entity_action_idx": {
+          "name": "prosp_audit_logs_entity_action_idx",
+          "columns": [
+            {
+              "expression": "entity_ref",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "action",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
       "foreignKeys": {},
       "compositePrimaryKeys": {},
       "uniqueConstraints": {
         "prosp_audit_logs_chain_seq_unique": {
           "name": "prosp_audit_logs_chain_seq_unique",
+          "nullsNotDistinct": false,
           "columns": [
             "chain_seq"
-          ],
-          "nullsNotDistinct": false
+          ]
         }
       },
       "policies": {},
@@ -5115,7 +5137,7 @@
         },
         "prosp_audit_logs_action_check": {
           "name": "prosp_audit_logs_action_check",
-          "value": "\"action\" IN ('stop_triggered', 'stop_lifted', 'settings_changed', 'caps_changed', 'country_rule_added', 'country_closed', 'pepper_check_written', 'source_created', 'source_terms_reviewed', 'import_uploaded', 'import_processed', 'import_refused', 'job_quarantined', 'page_read', 'facts_extracted', 'fact_confirmed', 'fact_rejected', 'message_drafted', 'message_corrected', 'message_approved', 'message_rejected', 'message_queued', 'message_pushed', 'message_cancelled', 'message_failed', 'message_event', 'contact_excluded', 'contact_erased', 'opposition_recorded', 'opposition_forwarded', 'opposition_handed_off', 'opposition_override', 'sequencer_paused', 'reconciliation_run', 'reconciliation_requested', 'reconciliation_gap_acknowledged', 'rights_lookup', 'rights_exported', 'rights_erasure_requested', 'purge_day28', 'purge_contacts', 'purge_pages', 'alert_resolved', 'journal_exported', 'compliance_check')"
+          "value": "\"action\" IN ('stop_triggered', 'stop_lifted', 'settings_changed', 'caps_changed', 'country_rule_added', 'country_closed', 'pepper_check_written', 'source_created', 'source_terms_reviewed', 'import_uploaded', 'import_processed', 'import_refused', 'job_quarantined', 'job_retried', 'page_read', 'facts_extracted', 'fact_confirmed', 'fact_rejected', 'facts_outdated', 'message_drafted', 'message_corrected', 'message_approved', 'message_rejected', 'message_queued', 'message_pushed', 'message_cancelled', 'message_failed', 'message_event', 'contact_excluded', 'contact_erased', 'opposition_recorded', 'opposition_forwarded', 'opposition_handed_off', 'opposition_override', 'sequencer_paused', 'reconciliation_run', 'reconciliation_requested', 'reconciliation_gap_acknowledged', 'rights_lookup', 'rights_exported', 'rights_erasure_requested', 'purge_day28', 'purge_contacts', 'purge_pages', 'alert_resolved', 'journal_exported', 'exclusions_exported', 'compliance_check')"
         },
         "prosp_audit_logs_entity_type_check": {
           "name": "prosp_audit_logs_entity_type_check",
@@ -5305,9 +5327,9 @@
             }
           ],
           "isUnique": false,
-          "with": {},
+          "concurrently": false,
           "method": "btree",
-          "concurrently": false
+          "with": {}
         },
         "prosp_contacts_email_idx": {
           "name": "prosp_contacts_email_idx",
@@ -5320,10 +5342,10 @@
             }
           ],
           "isUnique": false,
-          "with": {},
-          "method": "btree",
           "where": "\"email\" IS NOT NULL",
-          "concurrently": false
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
         },
         "prosp_contacts_email_fingerprint_idx": {
           "name": "prosp_contacts_email_fingerprint_idx",
@@ -5336,9 +5358,9 @@
             }
           ],
           "isUnique": false,
-          "with": {},
+          "concurrently": false,
           "method": "btree",
-          "concurrently": false
+          "with": {}
         },
         "prosp_contacts_deadline_idx": {
           "name": "prosp_contacts_deadline_idx",
@@ -5357,77 +5379,77 @@
             }
           ],
           "isUnique": false,
-          "with": {},
+          "concurrently": false,
           "method": "btree",
-          "concurrently": false
+          "with": {}
         }
       },
       "foreignKeys": {
         "prosp_contacts_establishment_id_fk": {
           "name": "prosp_contacts_establishment_id_fk",
           "tableFrom": "prosp_contacts",
+          "tableTo": "prosp_establishments",
+          "schemaTo": "prospection",
           "columnsFrom": [
             "establishment_id"
           ],
-          "tableTo": "prosp_establishments",
-          "schemaTo": "prospection",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "prosp_contacts_source_id_fk": {
           "name": "prosp_contacts_source_id_fk",
           "tableFrom": "prosp_contacts",
+          "tableTo": "prosp_sources",
+          "schemaTo": "prospection",
           "columnsFrom": [
             "source_id"
           ],
-          "tableTo": "prosp_sources",
-          "schemaTo": "prospection",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "prosp_contacts_import_file_id_fk": {
           "name": "prosp_contacts_import_file_id_fk",
           "tableFrom": "prosp_contacts",
+          "tableTo": "prosp_import_files",
+          "schemaTo": "prospection",
           "columnsFrom": [
             "import_file_id"
           ],
-          "tableTo": "prosp_import_files",
-          "schemaTo": "prospection",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "prosp_contacts_country_rule_id_fk": {
           "name": "prosp_contacts_country_rule_id_fk",
           "tableFrom": "prosp_contacts",
+          "tableTo": "prosp_country_rules",
+          "schemaTo": "prospection",
           "columnsFrom": [
             "country_rule_id"
           ],
-          "tableTo": "prosp_country_rules",
-          "schemaTo": "prospection",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {
         "prosp_contacts_reference_unique": {
           "name": "prosp_contacts_reference_unique",
+          "nullsNotDistinct": false,
           "columns": [
             "reference"
-          ],
-          "nullsNotDistinct": false
+          ]
         }
       },
       "policies": {},
@@ -5565,11 +5587,11 @@
       "uniqueConstraints": {
         "prosp_country_rules_version_unique": {
           "name": "prosp_country_rules_version_unique",
+          "nullsNotDistinct": false,
           "columns": [
             "jurisdiction",
             "version"
-          ],
-          "nullsNotDistinct": false
+          ]
         }
       },
       "policies": {},
@@ -5708,9 +5730,9 @@
             }
           ],
           "isUnique": false,
-          "with": {},
+          "concurrently": false,
           "method": "btree",
-          "concurrently": false
+          "with": {}
         },
         "prosp_documents_purge_idx": {
           "name": "prosp_documents_purge_idx",
@@ -5723,25 +5745,25 @@
             }
           ],
           "isUnique": false,
-          "with": {},
+          "concurrently": false,
           "method": "btree",
-          "concurrently": false
+          "with": {}
         }
       },
       "foreignKeys": {
         "prosp_documents_establishment_id_fk": {
           "name": "prosp_documents_establishment_id_fk",
           "tableFrom": "prosp_documents",
+          "tableTo": "prosp_establishments",
+          "schemaTo": "prospection",
           "columnsFrom": [
             "establishment_id"
           ],
-          "tableTo": "prosp_establishments",
-          "schemaTo": "prospection",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
@@ -5880,54 +5902,54 @@
         "prosp_establishments_source_id_fk": {
           "name": "prosp_establishments_source_id_fk",
           "tableFrom": "prosp_establishments",
+          "tableTo": "prosp_sources",
+          "schemaTo": "prospection",
           "columnsFrom": [
             "source_id"
           ],
-          "tableTo": "prosp_sources",
-          "schemaTo": "prospection",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "prosp_establishments_import_file_id_fk": {
           "name": "prosp_establishments_import_file_id_fk",
           "tableFrom": "prosp_establishments",
+          "tableTo": "prosp_import_files",
+          "schemaTo": "prospection",
           "columnsFrom": [
             "import_file_id"
           ],
-          "tableTo": "prosp_import_files",
-          "schemaTo": "prospection",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {
         "prosp_establishments_reference_unique": {
           "name": "prosp_establishments_reference_unique",
+          "nullsNotDistinct": false,
           "columns": [
             "reference"
-          ],
-          "nullsNotDistinct": false
+          ]
         },
         "prosp_establishments_primary_domain_unique": {
           "name": "prosp_establishments_primary_domain_unique",
+          "nullsNotDistinct": false,
           "columns": [
             "primary_domain"
-          ],
-          "nullsNotDistinct": false
+          ]
         },
         "prosp_establishments_dedupe_key_unique": {
           "name": "prosp_establishments_dedupe_key_unique",
+          "nullsNotDistinct": false,
           "columns": [
             "dedupe_key"
-          ],
-          "nullsNotDistinct": false
+          ]
         }
       },
       "policies": {},
@@ -6104,91 +6126,91 @@
             }
           ],
           "isUnique": false,
-          "with": {},
+          "concurrently": false,
           "method": "btree",
-          "concurrently": false
+          "with": {}
         }
       },
       "foreignKeys": {
         "prosp_evidence_establishment_id_fk": {
           "name": "prosp_evidence_establishment_id_fk",
           "tableFrom": "prosp_evidence",
+          "tableTo": "prosp_establishments",
+          "schemaTo": "prospection",
           "columnsFrom": [
             "establishment_id"
           ],
-          "tableTo": "prosp_establishments",
-          "schemaTo": "prospection",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "prosp_evidence_contact_id_fk": {
           "name": "prosp_evidence_contact_id_fk",
           "tableFrom": "prosp_evidence",
+          "tableTo": "prosp_contacts",
+          "schemaTo": "prospection",
           "columnsFrom": [
             "contact_id"
           ],
-          "tableTo": "prosp_contacts",
-          "schemaTo": "prospection",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "prosp_evidence_document_id_fk": {
           "name": "prosp_evidence_document_id_fk",
           "tableFrom": "prosp_evidence",
+          "tableTo": "prosp_documents",
+          "schemaTo": "prospection",
           "columnsFrom": [
             "document_id"
           ],
-          "tableTo": "prosp_documents",
-          "schemaTo": "prospection",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "prosp_evidence_source_id_fk": {
           "name": "prosp_evidence_source_id_fk",
           "tableFrom": "prosp_evidence",
+          "tableTo": "prosp_sources",
+          "schemaTo": "prospection",
           "columnsFrom": [
             "source_id"
           ],
-          "tableTo": "prosp_sources",
-          "schemaTo": "prospection",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "prosp_evidence_ai_call_id_fk": {
           "name": "prosp_evidence_ai_call_id_fk",
           "tableFrom": "prosp_evidence",
+          "tableTo": "prosp_ai_calls",
+          "schemaTo": "prospection",
           "columnsFrom": [
             "ai_call_id"
           ],
-          "tableTo": "prosp_ai_calls",
-          "schemaTo": "prospection",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {
         "prosp_evidence_reference_unique": {
           "name": "prosp_evidence_reference_unique",
+          "nullsNotDistinct": false,
           "columns": [
             "reference"
-          ],
-          "nullsNotDistinct": false
+          ]
         }
       },
       "policies": {},
@@ -6329,34 +6351,34 @@
         "prosp_import_files_source_id_fk": {
           "name": "prosp_import_files_source_id_fk",
           "tableFrom": "prosp_import_files",
+          "tableTo": "prosp_sources",
+          "schemaTo": "prospection",
           "columnsFrom": [
             "source_id"
           ],
-          "tableTo": "prosp_sources",
-          "schemaTo": "prospection",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {
         "prosp_import_files_reference_unique": {
           "name": "prosp_import_files_reference_unique",
+          "nullsNotDistinct": false,
           "columns": [
             "reference"
-          ],
-          "nullsNotDistinct": false
+          ]
         },
         "prosp_import_files_file_unique": {
           "name": "prosp_import_files_file_unique",
+          "nullsNotDistinct": false,
           "columns": [
             "kind",
             "file_sha256"
-          ],
-          "nullsNotDistinct": false
+          ]
         }
       },
       "policies": {},
@@ -6500,9 +6522,9 @@
             }
           ],
           "isUnique": false,
-          "with": {},
+          "concurrently": false,
           "method": "btree",
-          "concurrently": false
+          "with": {}
         }
       },
       "foreignKeys": {},
@@ -6510,10 +6532,10 @@
       "uniqueConstraints": {
         "prosp_jobs_dedupe_key_unique": {
           "name": "prosp_jobs_dedupe_key_unique",
+          "nullsNotDistinct": false,
           "columns": [
             "dedupe_key"
-          ],
-          "nullsNotDistinct": false
+          ]
         }
       },
       "policies": {},
@@ -6604,40 +6626,40 @@
         "prosp_message_approvals_message_id_fk": {
           "name": "prosp_message_approvals_message_id_fk",
           "tableFrom": "prosp_message_approvals",
+          "tableTo": "prosp_messages",
+          "schemaTo": "prospection",
           "columnsFrom": [
             "message_id"
           ],
-          "tableTo": "prosp_messages",
-          "schemaTo": "prospection",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "prosp_message_approvals_country_rule_id_fk": {
           "name": "prosp_message_approvals_country_rule_id_fk",
           "tableFrom": "prosp_message_approvals",
+          "tableTo": "prosp_country_rules",
+          "schemaTo": "prospection",
           "columnsFrom": [
             "country_rule_id"
           ],
-          "tableTo": "prosp_country_rules",
-          "schemaTo": "prospection",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {
         "prosp_message_approvals_message_id_unique": {
           "name": "prosp_message_approvals_message_id_unique",
+          "nullsNotDistinct": false,
           "columns": [
             "message_id"
-          ],
-          "nullsNotDistinct": false
+          ]
         }
       },
       "policies": {},
@@ -6713,35 +6735,35 @@
             }
           ],
           "isUnique": false,
-          "with": {},
+          "concurrently": false,
           "method": "btree",
-          "concurrently": false
+          "with": {}
         }
       },
       "foreignKeys": {
         "prosp_message_events_message_id_fk": {
           "name": "prosp_message_events_message_id_fk",
           "tableFrom": "prosp_message_events",
+          "tableTo": "prosp_messages",
+          "schemaTo": "prospection",
           "columnsFrom": [
             "message_id"
           ],
-          "tableTo": "prosp_messages",
-          "schemaTo": "prospection",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {
         "prosp_message_events_provider_event_id_unique": {
           "name": "prosp_message_events_provider_event_id_unique",
+          "nullsNotDistinct": false,
           "columns": [
             "provider_event_id"
-          ],
-          "nullsNotDistinct": false
+          ]
         }
       },
       "policies": {},
@@ -6997,10 +7019,10 @@
             }
           ],
           "isUnique": true,
-          "with": {},
-          "method": "btree",
           "where": "\"status\" NOT IN ('rejected', 'cancelled', 'failed')",
-          "concurrently": false
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
         },
         "prosp_messages_status_idx": {
           "name": "prosp_messages_status_idx",
@@ -7019,77 +7041,77 @@
             }
           ],
           "isUnique": false,
-          "with": {},
+          "concurrently": false,
           "method": "btree",
-          "concurrently": false
+          "with": {}
         }
       },
       "foreignKeys": {
         "prosp_messages_contact_id_fk": {
           "name": "prosp_messages_contact_id_fk",
           "tableFrom": "prosp_messages",
+          "tableTo": "prosp_contacts",
+          "schemaTo": "prospection",
           "columnsFrom": [
             "contact_id"
           ],
-          "tableTo": "prosp_contacts",
-          "schemaTo": "prospection",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "prosp_messages_establishment_id_fk": {
           "name": "prosp_messages_establishment_id_fk",
           "tableFrom": "prosp_messages",
+          "tableTo": "prosp_establishments",
+          "schemaTo": "prospection",
           "columnsFrom": [
             "establishment_id"
           ],
-          "tableTo": "prosp_establishments",
-          "schemaTo": "prospection",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "prosp_messages_country_rule_id_fk": {
           "name": "prosp_messages_country_rule_id_fk",
           "tableFrom": "prosp_messages",
+          "tableTo": "prosp_country_rules",
+          "schemaTo": "prospection",
           "columnsFrom": [
             "country_rule_id"
           ],
-          "tableTo": "prosp_country_rules",
-          "schemaTo": "prospection",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {
         "prosp_messages_reference_unique": {
           "name": "prosp_messages_reference_unique",
+          "nullsNotDistinct": false,
           "columns": [
             "reference"
-          ],
-          "nullsNotDistinct": false
+          ]
         },
         "prosp_messages_idempotency_key_unique": {
           "name": "prosp_messages_idempotency_key_unique",
+          "nullsNotDistinct": false,
           "columns": [
             "idempotency_key"
-          ],
-          "nullsNotDistinct": false
+          ]
         },
         "prosp_messages_sequencer_lead_ref_unique": {
           "name": "prosp_messages_sequencer_lead_ref_unique",
+          "nullsNotDistinct": false,
           "columns": [
             "sequencer_lead_ref"
-          ],
-          "nullsNotDistinct": false
+          ]
         }
       },
       "policies": {},
@@ -7128,7 +7150,7 @@
         },
         "prosp_messages_content_erased_check": {
           "name": "prosp_messages_content_erased_check",
-          "value": "\"content_erased_at\" IS NULL OR (\"subject\" = '[contenu effacé]' AND \"body\" = '[contenu effacé]')"
+          "value": "\"content_erased_at\" IS NULL OR (\"subject\" = '[contenu effac\u00e9]' AND \"body\" = '[contenu effac\u00e9]')"
         }
       },
       "isRLSEnabled": false
@@ -7192,26 +7214,26 @@
         "prosp_reconciliation_acks_run_id_fk": {
           "name": "prosp_reconciliation_acks_run_id_fk",
           "tableFrom": "prosp_reconciliation_acks",
+          "tableTo": "prosp_reconciliation_runs",
+          "schemaTo": "prospection",
           "columnsFrom": [
             "run_id"
           ],
-          "tableTo": "prosp_reconciliation_runs",
-          "schemaTo": "prospection",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {
         "prosp_reconciliation_acks_gap_key_unique": {
           "name": "prosp_reconciliation_acks_gap_key_unique",
+          "nullsNotDistinct": false,
           "columns": [
             "gap_key"
-          ],
-          "nullsNotDistinct": false
+          ]
         }
       },
       "policies": {},
@@ -7303,9 +7325,9 @@
             }
           ],
           "isUnique": false,
-          "with": {},
+          "concurrently": false,
           "method": "btree",
-          "concurrently": false
+          "with": {}
         }
       },
       "foreignKeys": {},
@@ -7313,10 +7335,10 @@
       "uniqueConstraints": {
         "prosp_reconciliation_runs_reference_unique": {
           "name": "prosp_reconciliation_runs_reference_unique",
+          "nullsNotDistinct": false,
           "columns": [
             "reference"
-          ],
-          "nullsNotDistinct": false
+          ]
         }
       },
       "policies": {},
@@ -7402,10 +7424,10 @@
       "uniqueConstraints": {
         "prosp_rights_lookups_reference_unique": {
           "name": "prosp_rights_lookups_reference_unique",
+          "nullsNotDistinct": false,
           "columns": [
             "reference"
-          ],
-          "nullsNotDistinct": false
+          ]
         }
       },
       "policies": {},
@@ -7541,7 +7563,7 @@
           "type": "smallint",
           "primaryKey": false,
           "notNull": true,
-          "default": 10
+          "default": 0
         },
         "sequencer_send_window": {
           "name": "sequencer_send_window",
@@ -7788,17 +7810,17 @@
       "uniqueConstraints": {
         "prosp_sources_reference_unique": {
           "name": "prosp_sources_reference_unique",
+          "nullsNotDistinct": false,
           "columns": [
             "reference"
-          ],
-          "nullsNotDistinct": false
+          ]
         },
         "prosp_sources_name_unique": {
           "name": "prosp_sources_name_unique",
+          "nullsNotDistinct": false,
           "columns": [
             "name"
-          ],
-          "nullsNotDistinct": false
+          ]
         }
       },
       "policies": {},
@@ -8019,25 +8041,25 @@
             }
           ],
           "isUnique": false,
-          "with": {},
+          "concurrently": false,
           "method": "btree",
-          "concurrently": false
+          "with": {}
         }
       },
       "foreignKeys": {
         "prosp_suppression_inbox_suppression_id_fk": {
           "name": "prosp_suppression_inbox_suppression_id_fk",
           "tableFrom": "prosp_suppression_inbox",
+          "tableTo": "prosp_suppressions",
+          "schemaTo": "prospection",
           "columnsFrom": [
             "suppression_id"
           ],
-          "tableTo": "prosp_suppressions",
-          "schemaTo": "prospection",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
@@ -8160,10 +8182,10 @@
             }
           ],
           "isUnique": false,
-          "with": {},
-          "method": "btree",
           "where": "\"source_ref\" IS NOT NULL",
-          "concurrently": false
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
         }
       },
       "foreignKeys": {},
@@ -8171,18 +8193,18 @@
       "uniqueConstraints": {
         "prosp_suppressions_reference_unique": {
           "name": "prosp_suppressions_reference_unique",
+          "nullsNotDistinct": false,
           "columns": [
             "reference"
-          ],
-          "nullsNotDistinct": false
+          ]
         },
         "prosp_suppressions_fingerprint_unique": {
           "name": "prosp_suppressions_fingerprint_unique",
+          "nullsNotDistinct": false,
           "columns": [
             "scope",
             "fingerprint"
-          ],
-          "nullsNotDistinct": false
+          ]
         }
       },
       "policies": {},
@@ -8223,10 +8245,10 @@
   "schemas": {
     "prospection": "prospection"
   },
-  "views": {},
   "sequences": {},
   "roles": {},
   "policies": {},
+  "views": {},
   "_meta": {
     "columns": {},
     "schemas": {},

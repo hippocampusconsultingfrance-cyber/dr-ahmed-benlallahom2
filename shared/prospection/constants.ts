@@ -545,10 +545,12 @@ export const AUDIT_ACTIONS = [
   "import_processed",
   "import_refused",
   "job_quarantined",
+  "job_retried",
   "page_read",
   "facts_extracted",
   "fact_confirmed",
   "fact_rejected",
+  "facts_outdated",
   "message_drafted",
   "message_corrected",
   "message_approved",
@@ -576,6 +578,7 @@ export const AUDIT_ACTIONS = [
   "purge_pages",
   "alert_resolved",
   "journal_exported",
+  "exclusions_exported",
   "compliance_check",
 ] as const;
 export type AuditAction = (typeof AUDIT_ACTIONS)[number];
@@ -608,6 +611,8 @@ export const SITE_ONLY_AUDIT_ACTIONS = [
   "rights_erasure_requested",
   "alert_resolved",
   "journal_exported",
+  "job_retried",
+  "exclusions_exported",
 ] as const satisfies readonly AuditAction[];
 export const ROBOT_ONLY_AUDIT_ACTIONS = [
   "pepper_check_written",
@@ -674,6 +679,29 @@ export const STATUS_FINDING_CODES = [
   "compliance_counter",
 ] as const;
 export type StatusFindingCode = (typeof STATUS_FINDING_CODES)[number];
+
+/**
+ * The daily compliance counters (design § 7.9), written by the robot in
+ * prosp_status.compliance and shown by the site. A message newly counted
+ * by one of the sending counters stops the robot, once per message (it
+ * also reveals a disabled trigger); the counts cover the whole history.
+ */
+export const COMPLIANCE_COUNTERS = [
+  "sent_without_matching_approval",
+  "sent_to_suppressed",
+  "sent_to_blocked_country",
+  "uninformed_over_one_month",
+  "kept_past_retention",
+] as const;
+export type ComplianceCounter = (typeof COMPLIANCE_COUNTERS)[number];
+export const STOPPING_COMPLIANCE_COUNTERS = [
+  "sent_without_matching_approval",
+  "sent_to_suppressed",
+  "sent_to_blocked_country",
+] as const satisfies readonly ComplianceCounter[];
+
+/** At most one first message and two follow-ups per sequence (EX-M11-03). */
+export const MAX_AUTOMATED_MESSAGES_PER_SEQUENCE = 3;
 
 /**
  * Ce que l'effacement RGPD du site a fait de la transmission scellée au

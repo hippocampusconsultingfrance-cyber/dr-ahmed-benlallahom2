@@ -268,6 +268,17 @@ function CapsForm({ status }: { status: ProspectionStatus }) {
   );
 }
 
+/** Les jours ISO de la fenêtre d'envoi (1 = lundi). */
+const SEND_DAYS: ReadonlyArray<readonly [number, string]> = [
+  [1, "lundi"],
+  [2, "mardi"],
+  [3, "mercredi"],
+  [4, "jeudi"],
+  [5, "vendredi"],
+  [6, "samedi"],
+  [7, "dimanche"],
+];
+
 function SettingsForm({ status }: { status: ProspectionStatus }) {
   const utils = trpc.useUtils();
   const current = status.settings;
@@ -293,6 +304,15 @@ function SettingsForm({ status }: { status: ProspectionStatus }) {
   const [rightsContact, setRightsContact] = useState(
     current.rightsContactEmail ?? ""
   );
+  const [campaignFr, setCampaignFr] = useState(
+    current.sequencerCampaigns.fr ?? ""
+  );
+  const [campaignEn, setCampaignEn] = useState(
+    current.sequencerCampaigns.en ?? ""
+  );
+  const [sendDays, setSendDays] = useState(current.sequencerSendWindow.days);
+  const [sendStart, setSendStart] = useState(current.sequencerSendWindow.start);
+  const [sendEnd, setSendEnd] = useState(current.sequencerSendWindow.end);
   const save = trpc.admin.prospection.control.setSettings.useMutation({
     onSuccess: () => {
       toast.success("Réglages enregistrés.");
@@ -320,6 +340,11 @@ function SettingsForm({ status }: { status: ProspectionStatus }) {
       day28WritesSuppression,
       senderSignature: signature.trim() || null,
       rightsContactEmail: rightsContact.trim() || null,
+      sequencerCampaigns: {
+        fr: campaignFr.trim() || null,
+        en: campaignEn.trim() || null,
+      },
+      sequencerSendWindow: { days: sendDays, start: sendStart, end: sendEnd },
     });
   };
   return (
@@ -400,6 +425,69 @@ function SettingsForm({ status }: { status: ProspectionStatus }) {
           maxLength={320}
         />
       </label>
+      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+        <label className="text-sm">
+          Campagne du séquenceur (français)
+          <input
+            className={FIELD_CLASS}
+            value={campaignFr}
+            onChange={e => setCampaignFr(e.target.value)}
+            maxLength={80}
+            dir="ltr"
+          />
+        </label>
+        <label className="text-sm">
+          Campagne du séquenceur (anglais)
+          <input
+            className={FIELD_CLASS}
+            value={campaignEn}
+            onChange={e => setCampaignEn(e.target.value)}
+            maxLength={80}
+            dir="ltr"
+          />
+        </label>
+      </div>
+      <fieldset className="space-y-1 text-sm">
+        <legend>Fenêtre d'envoi du séquenceur (heure de Paris)</legend>
+        <div className="flex flex-wrap gap-3">
+          {SEND_DAYS.map(([day, label]) => (
+            <label key={day} className="flex items-center gap-1">
+              <input
+                type="checkbox"
+                checked={sendDays.includes(day)}
+                onChange={e =>
+                  setSendDays(days =>
+                    e.target.checked
+                      ? [...days, day].sort((a, b) => a - b)
+                      : days.filter(value => value !== day)
+                  )
+                }
+              />
+              {label}
+            </label>
+          ))}
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <label>
+            De
+            <input
+              className={FIELD_CLASS}
+              type="time"
+              value={sendStart}
+              onChange={e => setSendStart(e.target.value)}
+            />
+          </label>
+          <label>
+            à
+            <input
+              className={FIELD_CLASS}
+              type="time"
+              value={sendEnd}
+              onChange={e => setSendEnd(e.target.value)}
+            />
+          </label>
+        </div>
+      </fieldset>
       <Button type="submit" disabled={save.isPending}>
         Enregistrer les réglages
       </Button>

@@ -3,6 +3,7 @@ import { asc, eq } from "drizzle-orm";
 import { prospSources } from "../../drizzle/prospectionSchema";
 import type { SourceKind } from "../../shared/prospection/constants";
 import { isForbiddenSourceName } from "../../shared/prospection/csv";
+import { isRefusedFooterText } from "../../shared/prospection/sendChecks";
 import {
   adminActorRef,
   adminAuditInsert,
@@ -15,11 +16,15 @@ import {
  * nomme sa source ; une source n'est utilisable qu'une fois ses conditions
  * vérifiées (« conditions vérifiées », terms_ok), et aucune source ne
  * s'appelle comme une banque de CV, de candidats ou LinkedIn (CHECK de la
- * base, vérifié ici pour un refus clair).
+ * base, vérifié ici pour un refus clair). Le libellé public part dans le
+ * pied de chaque message : il passe les contrôles du contenu d'un message
+ * (isRefusedFooterText).
  */
 
 export const FORBIDDEN_SOURCE_MESSAGE =
   "Nom de source refusé : aucune source de candidats, de CV ou LinkedIn.";
+export const REFUSED_PUBLIC_LABEL_MESSAGE =
+  "Libellé public refusé : il part dans le pied de chaque message, en texte brut, sans lien, balise, gabarit, caractère invisible ni terme interdit.";
 
 export async function listSources(db: ProspectionDb) {
   return db.select().from(prospSources).orderBy(asc(prospSources.name));
@@ -40,6 +45,11 @@ export async function addSource(
     throw new TRPCError({
       code: "BAD_REQUEST",
       message: FORBIDDEN_SOURCE_MESSAGE,
+    });
+  if (isRefusedFooterText(input.publicLabel))
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: REFUSED_PUBLIC_LABEL_MESSAGE,
     });
   const reference = prospectionReference("SRC-");
   await db.batch([
@@ -80,6 +90,11 @@ export async function reviewSourceTerms(
     throw new TRPCError({
       code: "BAD_REQUEST",
       message: FORBIDDEN_SOURCE_MESSAGE,
+    });
+  if (input.publicLabel !== undefined && isRefusedFooterText(input.publicLabel))
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: REFUSED_PUBLIC_LABEL_MESSAGE,
     });
   const [source] = await db
     .select({ id: prospSources.id })

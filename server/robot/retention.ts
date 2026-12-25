@@ -22,7 +22,10 @@ import { rowsOf, type RobotDb } from "./db/client";
  *    purge_pages ;
  *  - ménage : tâches finies et recherches de droits traitées de plus de
  *    30 jours ; alerte contacts_near_deadline pour les personnes à informer
- *    sous 3 jours.
+ *    sous 3 jours ;
+ *  - faits : un fait extrait ou confirmé il y a plus de 12 mois devient
+ *    « outdated » (EX-M4-05) : il ne sert plus à un message sans être
+ *    revérifié, journal facts_outdated.
  */
 
 export const DAY28_BATCH = 200;
@@ -286,4 +289,27 @@ export async function alertContactsNearDeadline(
       details: { count },
     });
   return count;
+}
+
+/** Un fait vu ou confirmé il y a plus de ce nombre de mois est à revérifier (EX-M4-05). */
+export const FACT_FRESHNESS_MONTHS = 12;
+
+/** Les faits de plus de 12 mois deviennent « outdated » ; journal facts_outdated quand il y en a. */
+export async function outdateFacts(db: RobotDb): Promise<number> {
+  const [row] = rowsOf<{ count: number | string }>(
+    await db.execute(sql`
+      WITH outdated AS (
+        UPDATE prospection.prosp_evidence SET status = 'outdated'
+        WHERE status IN ('extracted', 'confirmed')
+          AND coalesce(confirmed_at, captured_at) < now() - make_interval(months => ${FACT_FRESHNESS_MONTHS})
+        RETURNING id),
+      journal AS (
+        INSERT INTO prospection.prosp_audit_logs (actor_kind, actor_ref, action, entity_type, metadata)
+        SELECT 'robot', ${DAILY_ACTOR}, 'facts_outdated', 'evidence',
+          jsonb_build_object('rows', count(*), 'months', ${FACT_FRESHNESS_MONTHS}::int)
+        FROM outdated HAVING count(*) > 0
+        RETURNING 1)
+      SELECT (SELECT count(*) FROM outdated) AS count`)
+  );
+  return Number(row?.count ?? 0);
 }

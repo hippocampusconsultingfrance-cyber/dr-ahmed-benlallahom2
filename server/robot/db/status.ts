@@ -1,4 +1,5 @@
 import { sql } from "drizzle-orm";
+import { COMPLIANCE_COUNTERS } from "../../../shared/prospection/constants";
 import type { RobotStatusFinding } from "../../../shared/prospection/labels";
 import { mutationRowCount } from "../../dbMutation";
 import { rowsOf, type RobotDb } from "./client";
@@ -67,6 +68,7 @@ type StatusRow = {
   sent_or_pushed: number | string;
   fresh_reconciliation: boolean;
   last_reconciliation: unknown;
+  compliance: unknown;
   broken: number | string | null;
 };
 
@@ -77,7 +79,8 @@ type StatusRow = {
  * souple ou au plafond, rapprochement manquant (quand des messages ont été
  * poussés), messages approuvés pas encore poussés, plus ancien brouillon,
  * personnes proches de l'échéance du jour 28 ou au-delà, tâches en
- * quarantaine, journal rompu. Rend les constats écrits.
+ * quarantaine, journal rompu, compteurs de conformité non nuls. Rend les
+ * constats écrits.
  */
 export async function computeStatus(db: RobotDb): Promise<StatusFinding[]> {
   const [row] = rowsOf<StatusRow>(
@@ -120,6 +123,7 @@ export async function computeStatus(db: RobotDb): Promise<StatusFinding[]> {
                   AND started_at >= now() - interval '26 hours') AS fresh_reconciliation,
         (SELECT max(started_at) FROM prospection.prosp_reconciliation_runs
          WHERE outcome IN ('ok', 'not_applicable')) AS last_reconciliation,
+        (SELECT compliance FROM prospection.prosp_status WHERE id = 1) AS compliance,
         prospection.verify_audit_chain() AS broken
       FROM prospection.prosp_settings s CROSS JOIN spend
       WHERE s.id = 1`)
@@ -141,6 +145,16 @@ export async function computeStatus(db: RobotDb): Promise<StatusFinding[]> {
       kind: alert.kind,
       count: n(alert.count),
     });
+  // Les compteurs de conformité non nuls de la passe quotidienne (compliance.ts).
+  const compliance =
+    row.compliance && typeof row.compliance === "object"
+      ? (row.compliance as Record<string, unknown>)
+      : {};
+  for (const name of COMPLIANCE_COUNTERS) {
+    const count = Number(compliance[name] ?? 0);
+    if (Number.isFinite(count) && count > 0)
+      findings.push({ code: "compliance_counter", kind: name, count });
+  }
   if (n(row.warning_alerts) > 0)
     findings.push({ code: "alerts_open", count: n(row.warning_alerts) });
   const percent = (used: number, cap: number) =>

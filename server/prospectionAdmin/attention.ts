@@ -9,6 +9,7 @@ import {
 import { ALERT_KIND_LABELS } from "../../shared/prospection/labels";
 import type { AlertKind } from "../../shared/prospection/constants";
 import { pendingHandOffsQuery } from "./handoff";
+import { KNOWN_CLIENT_MONTHS } from "./knownClients";
 import { prospectionDatabaseError, type ProspectionDb } from "./journal";
 import { countPendingSiteOppositions } from "./siteOppositions";
 import { readSpend } from "./status";
@@ -31,8 +32,6 @@ const rowsOf = <Row>(result: unknown): Row[] =>
     : (((result as { rows?: Row[] } | null)?.rows ?? []) as Row[]);
 
 export const ATTENTION_ALERTS_MAX = 20;
-/** Une mission employeur récente : déposée depuis moins d'un an. */
-const KNOWN_CLIENT_MONTHS = 12;
 
 const date = (value: unknown): Date | null =>
   value === null || value === undefined

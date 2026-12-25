@@ -82,6 +82,37 @@ export type SequencerWebhook = {
   verify(request: SequencerWebhookRequest, now: Date): SequencerEvent[] | null;
 };
 
+/**
+ * Un lead tel que le séquenceur le tient, pour le rapprochement quotidien
+ * (design § 7.6.3) : sa référence MSG-… quand il la garde, son texte tel
+ * qu'il a été poussé (jeton de désinscription compris), sa campagne et ses
+ * envois (premier message et relances). L'adresse reste en mémoire : le
+ * robot n'en garde qu'une empreinte, le temps de la comparer.
+ */
+export type SequencerSnapshotLead = {
+  ref: string | null;
+  leadRef: string;
+  campaignRef: string;
+  email: string;
+  subject: string;
+  text: string;
+  sentAt: Date[];
+};
+
+export type SequencerSnapshotCampaign = {
+  ref: string;
+  openTracking: boolean;
+  linkTracking: boolean;
+};
+
+export type SequencerSnapshot = {
+  leads: SequencerSnapshotLead[];
+  /** Toutes les campagnes du compte, pas seulement celles du robot. */
+  campaigns: SequencerSnapshotCampaign[];
+  /** La liste d'exclusion du séquenceur (adresses et domaines, en mémoire seulement). */
+  suppressions: Array<{ scope: SuppressionScope; value: string }>;
+};
+
 export type SequencerPort = {
   readonly adapter: SequencerAdapter;
   /** Idempotent par `ref` : un second appel rend le même lead. */
@@ -95,6 +126,8 @@ export type SequencerPort = {
   listEvents(cursor: string | null): Promise<SequencerEventPage>;
   /** Met en pause toutes les campagnes ; idempotent. */
   pauseAll(): Promise<void>;
+  /** L'état du compte pour le rapprochement quotidien ; lecture seule. */
+  reconciliationSnapshot(): Promise<SequencerSnapshot>;
   /** null quand l'adaptateur ne reçoit pas de webhook (la route répond 404). */
   readonly webhook: SequencerWebhook | null;
 };
