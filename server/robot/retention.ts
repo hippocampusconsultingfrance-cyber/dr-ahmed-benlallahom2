@@ -1,4 +1,5 @@
 import { sql } from "drizzle-orm";
+import { DOCUMENT_TEXT_MAX_DAYS } from "../../shared/prospection/constants";
 import { mutationRowCount } from "../dbMutation";
 import { raiseAlert } from "./db/alerts";
 import { appendAudit } from "./db/audit";
@@ -18,8 +19,9 @@ import { rowsOf, type RobotDb } from "./db/client";
  *  - conservation : un contact au-delà de sa date de conservation est
  *    effacé (erase_contact('retention')), par lots dans un budget de
  *    temps, un refus n'arrêtant pas les autres, journal purge_contacts ;
- *  - pages : le texte d'une page lue est purgé à son échéance, journal
- *    purge_pages ;
+ *  - pages : le texte d'une page lue est purgé à son échéance (90 jours au
+ *    plus), la ligne du journal de lecture restant ; journal purge_pages avec
+ *    la requête de contrôle et son résultat (0 attendu) ;
  *  - ménage : tâches finies et recherches de droits traitées de plus de
  *    30 jours ; alerte contacts_near_deadline pour les personnes à informer
  *    sous 3 jours ;
@@ -236,19 +238,43 @@ export async function purgeExpiredContacts(
   return result;
 }
 
-/** Le texte des pages lues, purgé à son échéance (90 jours au plus). */
+/** La requête de contrôle des pages, nommée au journal : textes gardés au-delà de leur échéance ou de 90 jours. */
+export const PAGES_CONTROL_QUERY = "page_texts_past_deadline_or_90_days";
+
+// Un jour de marge : la purge passe une fois par jour, et un texte dû avant la prochaine passe part
+// dès celle-ci, si bien qu'aucun texte ne dépasse 90 jours.
+const pageTextDue = sql`text IS NOT NULL AND (text_purge_at <= now() + interval '1 day'
+  OR fetched_at <= now() - make_interval(days => ${DOCUMENT_TEXT_MAX_DAYS}) + interval '1 day')`;
+
+/**
+ * Le texte des pages lues, purgé à son échéance (90 jours au plus, EX-M3-03),
+ * avec un jour d'avance pour qu'aucun texte n'attende la passe suivante :
+ * seul le texte part ; la ligne reste, journal durable de la lecture (URL,
+ * date, empreinte, décision, issue) et source des preuves qui la citent.
+ * La requête de contrôle doit rendre 0 (journal purge_pages).
+ */
 export async function purgePages(db: RobotDb): Promise<number> {
   const purged = mutationRowCount(
     await db.execute(sql`
       UPDATE prospection.prosp_documents SET text = NULL, text_purged_at = now()
-      WHERE text IS NOT NULL AND text_purge_at <= now()`)
+      WHERE ${pageTextDue}`)
   );
+  const [control] = rowsOf<{ count: number | string }>(
+    await db.execute(sql`
+      SELECT count(*) AS count FROM prospection.prosp_documents WHERE ${pageTextDue}`)
+  );
+  const controlResult = Number(control?.count ?? 0);
   await appendAudit(db, {
     actorKind: "robot",
     actorRef: DAILY_ACTOR,
     action: "purge_pages",
     entityType: "document",
-    metadata: { rows: purged },
+    metadata: {
+      rows: purged,
+      control_query: PAGES_CONTROL_QUERY,
+      control_result: controlResult,
+      complete: controlResult === 0,
+    },
   });
   return purged;
 }

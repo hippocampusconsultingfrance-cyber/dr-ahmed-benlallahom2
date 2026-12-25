@@ -231,6 +231,12 @@ export const DATABASE_REFUSAL_LABELS: Readonly<Record<string, string>> = {
   "message_refused:rejection_reason":
     "Un motif de rejet ne se pose qu'en rejetant un brouillon",
   "evidence_refused:immutable": "Un fait ne se modifie pas, sauf son statut",
+  "document_refused:page_budget":
+    "Budget de pages atteint pour cet établissement sur 24 heures",
+  "document_refused:immutable":
+    "Le journal de lecture ne se modifie pas, sauf l'effacement du texte",
+  "document_refused:text_after_reading":
+    "Le texte d'une page ne s'ajoute pas après sa lecture",
 };
 
 const DATABASE_REFUSAL_FAMILIES: Readonly<Record<string, string>> = {
@@ -245,6 +251,7 @@ const DATABASE_REFUSAL_FAMILIES: Readonly<Record<string, string>> = {
   close_country_refused: "Fermeture du pays refusée",
   country_rule_refused: "Règle pays refusée",
   evidence_refused: "Preuve refusée",
+  document_refused: "Ligne du journal de lecture refusée",
   ack_refused: "Prise en compte de l'écart refusée",
   erase_refused: "Effacement refusé",
   audit_refused: "Ligne de journal refusée",

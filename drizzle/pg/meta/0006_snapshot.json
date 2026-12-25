@@ -5673,6 +5673,12 @@
           "primaryKey": false,
           "notNull": true
         },
+        "outcome": {
+          "name": "outcome",
+          "type": "varchar(40)",
+          "primaryKey": false,
+          "notNull": false
+        },
         "text_stored": {
           "name": "text_stored",
           "type": "boolean",
@@ -5774,9 +5780,17 @@
           "name": "prosp_documents_access_decision_check",
           "value": "\"access_decision\" IN ('allowed', 'robots_disallowed', 'tdm_reserved', 'terms_blocked', 'address_refused', 'http_error', 'unreachable')"
         },
+        "prosp_documents_outcome_check": {
+          "name": "prosp_documents_outcome_check",
+          "value": "\"outcome\" ~ '^[a-z0-9_:.-]{0,80}$'"
+        },
         "prosp_documents_text_check": {
           "name": "prosp_documents_text_check",
-          "value": "\"text\" IS NULL OR (\"access_decision\" = 'allowed' AND \"text_stored\" AND char_length(\"text\") <= 200000)"
+          "value": "\"text\" IS NULL OR (\"access_decision\" = 'allowed' AND \"text_stored\" AND \"outcome\" = 'stored' AND char_length(\"text\") <= 200000)"
+        },
+        "prosp_documents_stored_check": {
+          "name": "prosp_documents_stored_check",
+          "value": "\"outcome\" IS NULL OR (\"outcome\" = 'stored') = (\"text_stored\" AND \"access_decision\" = 'allowed')"
         },
         "prosp_documents_text_purge_at_check": {
           "name": "prosp_documents_text_purge_at_check",

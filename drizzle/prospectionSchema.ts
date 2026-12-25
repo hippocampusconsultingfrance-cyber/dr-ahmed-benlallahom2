@@ -599,6 +599,8 @@ export const prospDocuments = prospection.table(
     contentType: varchar("content_type", { length: 100 }),
     contentSha256: char("content_sha256", { length: 64 }),
     accessDecision: varchar("access_decision", { length: 20 }).notNull(),
+    // Ce qu'est devenue la page (DOCUMENT_OUTCOMES) : une colonne de codes, que le lecteur remplit toujours.
+    outcome: varchar("outcome", { length: 40 }),
     textStored: boolean("text_stored").notNull().default(false),
     text: text("text"),
     fetchedAt: timestamptz("fetched_at").notNull(),
@@ -618,10 +620,18 @@ export const prospDocuments = prospection.table(
     ),
     index("prosp_documents_purge_idx").on(table.textPurgeAt),
     listCheck("prosp_documents", "access_decision", DOCUMENT_ACCESS_DECISIONS),
+    codeCheck("prosp_documents", "outcome"),
+    // Aucun texte pour une page refusée ou écartée : seule une page permise et gardée en a un.
     check(
       "prosp_documents_text_check",
       sql.raw(
-        `"text" IS NULL OR ("access_decision" = 'allowed' AND "text_stored" AND char_length("text") <= ${DOCUMENT_TEXT_MAX_CHARS})`
+        `"text" IS NULL OR ("access_decision" = 'allowed' AND "text_stored" AND "outcome" = 'stored' AND char_length("text") <= ${DOCUMENT_TEXT_MAX_CHARS})`
+      )
+    ),
+    check(
+      "prosp_documents_stored_check",
+      sql.raw(
+        `"outcome" IS NULL OR ("outcome" = 'stored') = ("text_stored" AND "access_decision" = 'allowed')`
       )
     ),
     check(

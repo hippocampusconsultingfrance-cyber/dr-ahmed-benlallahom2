@@ -312,6 +312,35 @@ export const DOCUMENT_ACCESS_DECISIONS = [
 export type DocumentAccessDecision = (typeof DOCUMENT_ACCESS_DECISIONS)[number];
 export const DOCUMENT_TEXT_MAX_CHARS = 200_000;
 export const DOCUMENT_TEXT_MAX_DAYS = 90;
+/**
+ * What became of a page the reader considered (prosp_documents.outcome), the
+ * last column of the reading journal: URL, date, hash, access decision,
+ * outcome. A code column of the database (codes only, like the error
+ * columns); the reader writes only these values. Only `stored` keeps a text.
+ * `not_read`: no request was sent (the access decision says why); every
+ * other outcome cost one request to the site, and counts in its page budget.
+ */
+export const DOCUMENT_OUTCOMES = [
+  "stored",
+  "empty",
+  "not_read",
+  "reserved",
+  "hidden_text",
+  "tag_imitation",
+  "too_complex",
+  "too_large",
+  "content_type",
+  "pdf_disabled",
+  "pdf_unavailable",
+  "pdf_refused",
+  "http_error",
+  "unreachable",
+  "refused",
+  "terms_checked",
+  "terms_prohibition",
+  "terms_unverified",
+] as const;
+export type DocumentOutcome = (typeof DOCUMENT_OUTCOMES)[number];
 
 export const CONTACT_KINDS = ["person", "generic_mailbox"] as const;
 export type ContactKind = (typeof CONTACT_KINDS)[number];

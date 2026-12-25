@@ -24,7 +24,10 @@
 --  - réservation des dépenses IA en centimes, refusée si un compteur manque ; une
 --    réservation soldée ne change plus ;
 --  - aucune date dans le futur ne repousse une échéance (jour 28, conservation, fraîcheur
---    du rapprochement) ;
+--    du rapprochement, texte des pages lues) ;
+--  - au plus max_pages_per_establishment pages demandées par établissement sur 24 heures ; le
+--    texte d'une page ne s'écrit qu'à sa lecture, et aucun texte pour une page refusée ou
+--    écartée (CHECK) ;
 --  - les contrôles qui comptent ou relisent sous un verrou (plafonds, deux contacts actifs,
 --    liste d'exclusion, effacement) exigent READ COMMITTED : le niveau d'isolation est un
 --    réglage de session, la base refuse les autres.
@@ -905,6 +908,60 @@ BEGIN
 END $$;
 --> statement-breakpoint
 
+-- Pages lues -----------------------------------------------------------------------------------
+
+-- Le journal de lecture (EX-M3-02, EX-M3-03, ENF-26) : au plus max_pages_per_establishment
+-- pages demandées par établissement sur 24 heures (une page « not_read » n'a coûté aucune
+-- requête au site), comptées par leur date d'écriture (created_at, toujours now() : une date
+-- de lecture ancienne n'y échappe pas) sous le verrou de l'établissement, en READ COMMITTED
+-- (le niveau est un réglage de session) ; aucune date dans le futur ne repousse l'échéance du
+-- texte (90 jours au plus après la lecture, CHECK) ; un texte écrit sans issue prend l'issue
+-- « stored » (et ses CHECK) ; le texte ne s'écrit qu'à la lecture, une mise à jour ne peut que
+-- l'effacer ; ce que dit le journal d'une page (date, empreinte, décision, issue) ne change
+-- plus, son adresse seule peut se réduire (erase_contact) ; une ligne du journal ne s'efface
+-- pas (ni le budget ni le journal ne se contournent par une suppression).
+CREATE FUNCTION prospection.documents_guard() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
+DECLARE
+  v_budget smallint;
+  v_read integer;
+BEGIN
+  IF TG_OP = 'DELETE' THEN RAISE EXCEPTION 'document_refused:journal_kept'; END IF;
+  IF TG_OP = 'INSERT' THEN
+    IF NEW.fetched_at > now() + interval '5 minutes' THEN RAISE EXCEPTION 'document_refused:fetched_at_future'; END IF;
+    NEW.created_at := now();
+    IF NEW.outcome IS NULL AND NEW.text IS NOT NULL THEN NEW.outcome := 'stored'; END IF;
+    IF NEW.outcome IS DISTINCT FROM 'not_read' THEN
+      IF current_setting('transaction_isolation') <> 'read committed' THEN
+        RAISE EXCEPTION 'document_refused:isolation';
+      END IF;
+      PERFORM 1 FROM prospection.prosp_establishments WHERE id = NEW.establishment_id FOR UPDATE;
+      IF NOT FOUND THEN RAISE EXCEPTION 'document_refused:establishment_missing'; END IF;
+      SELECT max_pages_per_establishment INTO v_budget FROM prospection.prosp_settings WHERE id = 1;
+      IF NOT FOUND THEN RAISE EXCEPTION 'document_refused:settings_unreadable'; END IF;
+      SELECT count(*) INTO v_read FROM prospection.prosp_documents
+      WHERE establishment_id = NEW.establishment_id AND outcome IS DISTINCT FROM 'not_read'
+        AND created_at > now() - interval '24 hours';
+      IF v_read >= v_budget THEN RAISE EXCEPTION 'document_refused:page_budget'; END IF;
+    END IF;
+  ELSE
+    IF NEW.id <> OLD.id OR NEW.establishment_id <> OLD.establishment_id OR NEW.domain <> OLD.domain
+       OR NEW.http_status IS DISTINCT FROM OLD.http_status OR NEW.content_type IS DISTINCT FROM OLD.content_type
+       OR NEW.content_sha256 IS DISTINCT FROM OLD.content_sha256 OR NEW.access_decision <> OLD.access_decision
+       OR NEW.outcome IS DISTINCT FROM OLD.outcome OR NEW.text_stored <> OLD.text_stored
+       OR NEW.fetched_at <> OLD.fetched_at OR NEW.text_purge_at <> OLD.text_purge_at
+       OR NEW.created_at <> OLD.created_at THEN
+      RAISE EXCEPTION 'document_refused:immutable';
+    END IF;
+    IF NEW.text IS NOT NULL AND NEW.text IS DISTINCT FROM OLD.text THEN
+      RAISE EXCEPTION 'document_refused:text_after_reading';
+    END IF;
+    IF OLD.text IS NOT NULL AND NEW.text IS NULL THEN NEW.text_purged_at := coalesce(NEW.text_purged_at, now()); END IF;
+  END IF;
+  RETURN NEW;
+END $$;
+--> statement-breakpoint
+
 -- Effacement d'un contact ---------------------------------------------------------------------
 
 -- Seule façon d'effacer une identité, exécutable par le rôle du robot seul. Garde l'empreinte
@@ -1093,6 +1150,9 @@ CREATE TRIGGER prosp_contacts_touch_updated_at BEFORE UPDATE ON prospection.pros
 CREATE TRIGGER prosp_ai_calls_guard BEFORE UPDATE ON prospection.prosp_ai_calls
   FOR EACH ROW EXECUTE FUNCTION prospection.ai_calls_guard();
 --> statement-breakpoint
+CREATE TRIGGER prosp_documents_guard BEFORE INSERT OR UPDATE OR DELETE ON prospection.prosp_documents
+  FOR EACH ROW EXECUTE FUNCTION prospection.documents_guard();
+--> statement-breakpoint
 CREATE TRIGGER prosp_evidence_guard BEFORE INSERT OR UPDATE ON prospection.prosp_evidence
   FOR EACH ROW EXECUTE FUNCTION prospection.evidence_guard();
 --> statement-breakpoint
@@ -1216,7 +1276,7 @@ GRANT SELECT ON prospection.prosp_contacts TO prosp_site;
 GRANT SELECT, INSERT, UPDATE (text, text_purged_at), DELETE ON prospection.prosp_documents TO prosp_worker;
 --> statement-breakpoint
 GRANT SELECT (id, establishment_id, url, final_url, domain, http_status, content_type, content_sha256, access_decision,
-  text_stored, fetched_at, text_purge_at, text_purged_at, created_at) ON prospection.prosp_documents TO prosp_site;
+  outcome, text_stored, fetched_at, text_purge_at, text_purged_at, created_at) ON prospection.prosp_documents TO prosp_site;
 --> statement-breakpoint
 GRANT SELECT ON prospection.prosp_ai_calls TO prosp_worker, prosp_site;
 --> statement-breakpoint

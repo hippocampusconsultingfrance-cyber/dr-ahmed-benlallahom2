@@ -54,7 +54,10 @@ import {
   runRequestedReconciliation,
 } from "./sequencer/reconcile";
 import { checkSilence, type SilenceOutcome } from "./sequencer/silence";
+import { runSiteReading } from "./reader";
 import { createUrgentChannel, type UrgentChannel } from "./urgentChannel";
+import type { PdfReader } from "./web/pdf";
+import { createSafeFetch, type SafeFetch } from "./web/safeFetch";
 
 /**
  * The robot's gates and passes (design § 3.4, § 4.4).
@@ -299,11 +302,27 @@ function silenceSummary(result: SilenceOutcome): string {
     : `checked:${result.checked},sent:${result.sent},cancelled:${result.cancelled},rescheduled:${result.rescheduled},not_sent:${result.notSent}`;
 }
 
+/**
+ * What replaces the page reader's network in tests (the fake web of
+ * server/robot/testing/fakeWeb.ts), its wait and the PDF reader. Deployed,
+ * the reader builds createSafeFetch from ROBOT_USER_AGENT alone.
+ */
+export type ReaderOverride = {
+  fetcher: SafeFetch;
+  sleep?: (ms: number) => Promise<void>;
+  pdfReader?: PdfReader;
+};
+
+const realSleep = (ms: number) =>
+  new Promise<void>(resolve => setTimeout(resolve, ms));
+
 /** Every 10 minutes: collection and extraction, full gate and collection window only. */
 export async function runWork(
   state: GateState,
-  now: () => number = Date.now
+  now: () => number = Date.now,
+  deps: { reader?: ReaderOverride } = {}
 ): Promise<PassResult> {
+  const startedAt = now();
   if (!state.full.ok)
     return {
       pass: "work",
@@ -355,6 +374,20 @@ export async function runWork(
       const result = await runDataImports(db, { pepper, now });
       return `enqueued:${result.enqueued},done:${result.done},refused:${result.refused},pending:${result.pending},failed:${result.failed}${result.stopped ? ",stopped" : ""}`;
     });
+  // Le lecteur de pages : éteint tant que le propriétaire n'a pas fixé l'agent (ROBOT_USER_AGENT).
+  await step(steps, "readSite", async () => {
+    const { enabled, userAgent, readPdf } = state.config.reader;
+    if (!enabled || !userAgent) return "reader_off";
+    const result = await runSiteReading(db, {
+      fetcher: deps.reader?.fetcher ?? createSafeFetch({ userAgent }),
+      readPdf,
+      pdfReader: deps.reader?.pdfReader,
+      now,
+      sleep: deps.reader?.sleep ?? realSleep,
+      deadline: startedAt + PASS_BUDGET_MS.work,
+    });
+    return `enqueued:${result.enqueued},read:${result.read},blocked:${result.blocked},unreachable:${result.unreachable},skipped:${result.skipped},failed:${result.failed},pages:${result.pages}${result.stopped ? ",stopped" : ""}`;
+  });
   return { pass: "work", outcome: "done", steps, gatedWork: true };
 }
 
@@ -505,6 +538,8 @@ export type RobotRuntimeOptions = ReadRobotConfigOptions & {
   database?: RobotDbFactory;
   /** Replaces the adapter of ROBOT_SEQUENCER (tests: a fake with its webhook secret). */
   sequencer?: SequencerPort;
+  /** Replaces the page reader's network (tests: the fake web); never set when deployed. */
+  reader?: ReaderOverride;
 };
 
 export type RobotRuntime = {
@@ -608,7 +643,7 @@ export function createRobotRuntime(options: RobotRuntimeOptions): RobotRuntime {
             now,
           });
         case "work":
-          return runWork(state, now);
+          return runWork(state, now, { reader: options.reader });
         case "daily":
           return runDaily(state, now, sequencer(state));
       }

@@ -155,6 +155,7 @@ CREATE TABLE "prospection"."prosp_documents" (
 	"content_type" varchar(100),
 	"content_sha256" char(64),
 	"access_decision" varchar(20) NOT NULL,
+	"outcome" varchar(40),
 	"text_stored" boolean DEFAULT false NOT NULL,
 	"text" text,
 	"fetched_at" timestamp with time zone NOT NULL,
@@ -162,7 +163,9 @@ CREATE TABLE "prospection"."prosp_documents" (
 	"text_purged_at" timestamp with time zone,
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
 	CONSTRAINT "prosp_documents_access_decision_check" CHECK ("access_decision" IN ('allowed', 'robots_disallowed', 'tdm_reserved', 'terms_blocked', 'address_refused', 'http_error', 'unreachable')),
-	CONSTRAINT "prosp_documents_text_check" CHECK ("text" IS NULL OR ("access_decision" = 'allowed' AND "text_stored" AND char_length("text") <= 200000)),
+	CONSTRAINT "prosp_documents_outcome_check" CHECK ("outcome" ~ '^[a-z0-9_:.-]{0,80}$'),
+	CONSTRAINT "prosp_documents_text_check" CHECK ("text" IS NULL OR ("access_decision" = 'allowed' AND "text_stored" AND "outcome" = 'stored' AND char_length("text") <= 200000)),
+	CONSTRAINT "prosp_documents_stored_check" CHECK ("outcome" IS NULL OR ("outcome" = 'stored') = ("text_stored" AND "access_decision" = 'allowed')),
 	CONSTRAINT "prosp_documents_text_purge_at_check" CHECK ("text_purge_at" <= "fetched_at" + interval '90 days')
 );
 --> statement-breakpoint
