@@ -13,6 +13,12 @@ import {
 
 // La relecture (et ses faits) se charge à l'ouverture d'un message.
 const MessageReview = lazy(() => import("./MessageReview"));
+// Les faits relevés par le robot, à vérifier : chargés à la demande.
+const RobotFactsToVerify = lazy(() =>
+  import("./EvidenceCard").then(module => ({
+    default: module.RobotFactsToVerify,
+  }))
+);
 
 type QueueRow = ProspectionOutputs["queue"]["list"]["drafts"][number];
 type Candidate = ProspectionOutputs["queue"]["candidates"][number];
@@ -26,6 +32,7 @@ type Candidate = ProspectionOutputs["queue"]["candidates"][number];
 export default function ValidationQueue() {
   const queue = trpc.admin.prospection.queue.list.useQuery();
   const [open, setOpen] = useState<string | null>(null);
+  const [factsOpen, setFactsOpen] = useState(false);
   return (
     <section className={SECTION_CLASS} aria-labelledby="prospection-queue">
       <h3
@@ -65,6 +72,28 @@ export default function ValidationQueue() {
         onOpen={setOpen}
       />
       <DraftForm onCreated={setOpen} />
+      <div className="space-y-2">
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          aria-expanded={factsOpen}
+          onClick={() => setFactsOpen(value => !value)}
+        >
+          {factsOpen
+            ? "Masquer les faits relevés par le robot"
+            : "Faits relevés par le robot, à vérifier"}
+        </Button>
+        {factsOpen ? (
+          <Suspense
+            fallback={
+              <p className="text-sm text-muted-foreground">Chargement…</p>
+            }
+          >
+            <RobotFactsToVerify />
+          </Suspense>
+        ) : null}
+      </div>
     </section>
   );
 }

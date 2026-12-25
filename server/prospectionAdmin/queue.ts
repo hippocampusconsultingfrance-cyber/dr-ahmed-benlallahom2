@@ -18,7 +18,7 @@ import {
   SEND_CHECK_LABELS,
   sendChecks,
 } from "../../shared/prospection/sendChecks";
-import { factsByIds, listFacts } from "./facts";
+import { factsByIds, listFacts, maskedFact } from "./facts";
 import {
   adminActorRef,
   adminAuditInsert,
@@ -60,24 +60,6 @@ function outgoingSha256(outgoing: OutgoingMessage): string {
   return createHash("sha256")
     .update(`${outgoing.subject}\n${outgoing.text}`, "utf8")
     .digest("hex");
-}
-
-const ADDRESS_MASK = "[adresse masquée]";
-// Toute adresse, même mal formée ; elle finit sur une lettre ou un chiffre (le point final d'une phrase reste).
-const EMAIL_LIKE =
-  /[^\s<>()@,;:"'`[\]|\\]+@[^\s<>()@,;:"'`[\]|\\]*[\p{L}\p{N}]/gu;
-
-/** Un fait tel que l'aperçu le montre : jamais une adresse (celle d'un fait contact_email, ni une autre dans une citation). */
-function maskedFact<
-  Fact extends { field: string; value: string; excerpt: string },
->(fact: Fact): Fact {
-  if (fact.field === "contact_email")
-    return { ...fact, value: ADDRESS_MASK, excerpt: ADDRESS_MASK };
-  return {
-    ...fact,
-    value: fact.value.replace(EMAIL_LIKE, ADDRESS_MASK),
-    excerpt: fact.excerpt.replace(EMAIL_LIKE, ADDRESS_MASK),
-  };
 }
 
 const rowsOf = <Row>(result: unknown): Row[] =>

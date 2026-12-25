@@ -14,8 +14,13 @@ CREATE TABLE "prospection"."prosp_ai_calls" (
 	"status" varchar(10) DEFAULT 'reserved' NOT NULL,
 	"generation_id" varchar(200),
 	"served_provider" varchar(60),
+	"model_served" varchar(120),
+	"region_verified" boolean,
+	"prompt_version" varchar(40),
 	"input_tokens" integer,
 	"output_tokens" integer,
+	"cost_source" varchar(10),
+	"cost_micro_usd" integer,
 	"error_code" varchar(80),
 	"reserved_at" timestamp with time zone DEFAULT now() NOT NULL,
 	"expires_at" timestamp with time zone NOT NULL,
@@ -27,6 +32,10 @@ CREATE TABLE "prospection"."prosp_ai_calls" (
 	CONSTRAINT "prosp_ai_calls_status_check" CHECK ("status" IN ('reserved', 'completed', 'failed', 'released', 'expired')),
 	CONSTRAINT "prosp_ai_calls_reserved_cents_check" CHECK ("reserved_cents" BETWEEN 1 AND 500),
 	CONSTRAINT "prosp_ai_calls_cost_cents_check" CHECK ("cost_cents" IS NULL OR "cost_cents" >= 0),
+	CONSTRAINT "prosp_ai_calls_cost_source_check" CHECK ("cost_source" IS NULL OR "cost_source" ~ '^(?:prices|reserved)$'),
+	CONSTRAINT "prosp_ai_calls_cost_micro_usd_check" CHECK ("cost_micro_usd" IS NULL OR "cost_micro_usd" >= 0),
+	CONSTRAINT "prosp_ai_calls_model_served_check" CHECK ("model_served" ~ '^[A-Za-z0-9._:/-]{1,120}$'),
+	CONSTRAINT "prosp_ai_calls_prompt_version_check" CHECK ("prompt_version" ~ '^[a-z0-9_:.-]{0,80}$'),
 	CONSTRAINT "prosp_ai_calls_error_code_check" CHECK ("error_code" ~ '^[a-z0-9_:.-]{0,80}$')
 );
 --> statement-breakpoint

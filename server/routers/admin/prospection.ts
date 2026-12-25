@@ -39,7 +39,11 @@ import {
   excludeContact,
   exportExclusions,
 } from "../../prospectionAdmin/exclusions";
-import { addFact, decideFact } from "../../prospectionAdmin/facts";
+import {
+  addFact,
+  decideFact,
+  listFactsToVerify,
+} from "../../prospectionAdmin/facts";
 import {
   IMPORT_TOO_LARGE_MESSAGE,
   listImports,
@@ -472,6 +476,8 @@ export const adminProspectionRouter = router({
       .query(({ input }) => withProspection(db => previewMessage(db, input))),
   }),
   facts: router({
+    /** Les faits relevés par le robot qui attendent le validateur, avec leur preuve (100 au plus). */
+    toVerify: adminProcedure.query(() => withProspection(listFactsToVerify)),
     add: adminProcedure
       .input(
         z.object({

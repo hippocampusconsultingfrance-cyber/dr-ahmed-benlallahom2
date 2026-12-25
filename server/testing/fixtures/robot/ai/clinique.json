@@ -1,0 +1,114 @@
+{
+  "description": "Réponse enregistrée pour une clinique fictive : deux pages stockées (français, arabe avec ses voyelles brèves), onze faits vérifiables sur neuf champs et un champ inconnu ; l'adresse électronique de la page n'est proposée par aucun fait. Aucun identifiant de modèle : les essais le bâtissent à l'exécution.",
+  "establishment": {
+    "name": "Clinique Al Amal",
+    "domain": "clinique-amal.test"
+  },
+  "pages": [
+    {
+      "url": "https://clinique-amal.test/",
+      "text": "Clinique Al Amal — Établissement de santé privé\nLa Clinique Al Amal est une clinique pluridisciplinaire de 120 lits située 12 avenue des Palmiers, 20000 Casablanca.\nNos services : cardiologie, pédiatrie et anesthésie-réanimation.\nLa clinique est accréditée JCI depuis 2019.\nStandard : +212 5 22 00 00 00\nÉcrivez-nous : contact@clinique-amal.test\n🩺 Nous recrutons un médecin anesthésiste-réanimateur pour notre bloc opératoire."
+    },
+    {
+      "url": "https://clinique-amal.test/ar",
+      "text": "مَرْحَبًا بِكُمْ فِي عِيَادَةِ الأَمَل\nاللُّغَةُ العَرَبِيَّةُ هِيَ لُغَةُ العَمَلِ فِي العِيَادَةِ، وَالفَرَنْسِيَّةُ أَيْضًا."
+    }
+  ],
+  "response": {
+    "output": {
+      "facts": [
+        {
+          "field": "establishment_name",
+          "value": "Clinique Al Amal",
+          "quote": "Clinique Al Amal — Établissement de santé privé",
+          "url": "https://clinique-amal.test/",
+          "confidence": 96
+        },
+        {
+          "field": "establishment_type",
+          "value": "clinique pluridisciplinaire",
+          "quote": "La Clinique Al Amal est une clinique pluridisciplinaire de 120 lits",
+          "url": "https://clinique-amal.test/",
+          "confidence": 90
+        },
+        {
+          "field": "bed_count",
+          "value": "120",
+          "quote": "clinique pluridisciplinaire de 120 lits située 12 avenue des Palmiers",
+          "url": "https://clinique-amal.test/",
+          "confidence": 92
+        },
+        {
+          "field": "address",
+          "value": "12 avenue des Palmiers, 20000 Casablanca",
+          "quote": "située 12 avenue des Palmiers, 20000 Casablanca",
+          "url": "https://clinique-amal.test/",
+          "confidence": 91
+        },
+        {
+          "field": "specialty",
+          "value": "cardiologie",
+          "quote": "Nos services : cardiologie, pédiatrie et anesthésie-réanimation",
+          "url": "https://clinique-amal.test/",
+          "confidence": 90
+        },
+        {
+          "field": "specialty",
+          "value": "pédiatrie",
+          "quote": "cardiologie, pédiatrie et anesthésie-réanimation",
+          "url": "https://clinique-amal.test/",
+          "confidence": 88
+        },
+        {
+          "field": "accreditation",
+          "value": "JCI",
+          "quote": "La clinique est accréditée JCI depuis 2019",
+          "url": "https://clinique-amal.test/",
+          "confidence": 89
+        },
+        {
+          "field": "switchboard_phone",
+          "value": "+212 5 22 00 00 00",
+          "quote": "Standard : +212 5 22 00 00 00",
+          "url": "https://clinique-amal.test/",
+          "confidence": 94
+        },
+        {
+          "field": "specialty",
+          "value": "anesthésie-réanimation",
+          "quote": "pédiatrie et anesthésie-réanimation",
+          "url": "https://clinique-amal.test/",
+          "confidence": 88
+        },
+        {
+          "field": "recruitment_need",
+          "value": "médecin anesthésiste-réanimateur",
+          "quote": "Nous recrutons un médecin anesthésiste-réanimateur pour notre bloc opératoire",
+          "url": "https://clinique-amal.test/",
+          "confidence": 87
+        },
+        {
+          "field": "working_language",
+          "value": "العربية",
+          "quote": "اللغة العربية هي لغة العمل في العيادة",
+          "url": "https://clinique-amal.test/ar",
+          "confidence": 85
+        },
+        {
+          "field": "website",
+          "value": "inconnu",
+          "quote": "Clinique Al Amal — Établissement de santé privé",
+          "url": "https://clinique-amal.test/",
+          "confidence": 40
+        }
+      ]
+    },
+    "usage": { "input": 4210, "output": 380 },
+    "gateway": {
+      "provider": "a",
+      "cost": "0.0123",
+      "generationId": "gen-clinique-1"
+    },
+    "served": "modele-secours"
+  }
+}

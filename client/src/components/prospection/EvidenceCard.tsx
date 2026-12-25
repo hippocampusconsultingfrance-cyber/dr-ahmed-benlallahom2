@@ -14,6 +14,7 @@ import {
 } from "./prospectionCopy";
 
 type Fact = ProspectionOutputs["queue"]["preview"]["facts"][number];
+type ShownFact = Omit<Fact, "cited"> & { cited?: boolean };
 
 const FIELD_OPTIONS = Object.entries(EVIDENCE_FIELD_LABELS);
 
@@ -33,6 +34,101 @@ export default function EvidenceCard({
   facts: Fact[];
   onChanged: () => void;
 }) {
+  return (
+    <div className="space-y-2">
+      <h4 className="text-sm font-semibold text-foreground">
+        Faits de l'établissement
+      </h4>
+      {facts.length === 0 ? (
+        <p className="text-sm text-muted-foreground">Aucun fait enregistré.</p>
+      ) : (
+        <ul className="space-y-2">
+          {facts.map(fact => (
+            <FactItem key={fact.reference} fact={fact} onChanged={onChanged} />
+          ))}
+        </ul>
+      )}
+      <AddFactForm establishment={establishment} onAdded={onChanged} />
+    </div>
+  );
+}
+
+/**
+ * Les faits relevés par le robot qui attendent le validateur (I8), par
+ * établissement, chacun avec sa preuve. Rien n'est confirmé sans lui : un
+ * fait rejeté ne sert jamais, un fait confirmé peut être cité.
+ */
+export function RobotFactsToVerify() {
+  const facts = trpc.admin.prospection.facts.toVerify.useQuery();
+  return (
+    <div className="space-y-3">
+      {facts.error ? (
+        <p role="alert" className="text-sm text-red-400">
+          {facts.error.message}
+        </p>
+      ) : null}
+      {facts.data && facts.data.length === 0 ? (
+        <p className="text-sm text-muted-foreground">
+          Aucun fait relevé par le robot n'attend de vérification.
+        </p>
+      ) : null}
+      {(facts.data ?? []).map(group => (
+        <div key={group.reference} className="space-y-2">
+          <p className="text-sm font-semibold text-foreground">
+            <span className="font-mono">{group.reference}</span> ·{" "}
+            <bdi>{group.name}</bdi>
+          </p>
+          <ul className="space-y-2">
+            {group.facts.map(fact => (
+              <FactItem
+                key={fact.reference}
+                fact={fact}
+                onChanged={() => void facts.refetch()}
+              />
+            ))}
+          </ul>
+          <MissingFields fields={group.missingFields} />
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/**
+ * EX-M4-04 : un champ qu'aucun fait ne renseigne (ni à vérifier, ni
+ * confirmé, ni périmé : le serveur les compte tous) reste « inconnu »,
+ * jamais deviné.
+ */
+function MissingFields({ fields }: { fields: readonly string[] }) {
+  if (fields.length === 0) return null;
+  return (
+    <p className="text-xs text-muted-foreground">
+      Inconnu (aucun fait relevé) :{" "}
+      {fields.map(field => labelOf(EVIDENCE_FIELD_LABELS, field)).join(", ")}
+    </p>
+  );
+}
+
+/** Une adresse de page affichable comme lien : http(s) seulement. */
+function pageLink(url: string | null): string | null {
+  if (!url) return null;
+  try {
+    const parsed = new URL(url);
+    return parsed.protocol === "https:" || parsed.protocol === "http:"
+      ? parsed.href
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+function FactItem({
+  fact,
+  onChanged,
+}: {
+  fact: ShownFact;
+  onChanged: () => void;
+}) {
   const decide = (verb: "confirm" | "reject") => ({
     onSuccess: () => {
       toast.success(verb === "confirm" ? "Fait confirmé." : "Fait rejeté.");
@@ -46,80 +142,108 @@ export default function EvidenceCard({
   const reject = trpc.admin.prospection.facts.reject.useMutation(
     decide("reject")
   );
+  const robot = fact.extractor === "robot";
+  const page = fact.documentFinalUrl ?? fact.documentUrl;
+  const link = pageLink(page);
   return (
-    <div className="space-y-2">
-      <h4 className="text-sm font-semibold text-foreground">
-        Faits de l'établissement
-      </h4>
-      {facts.length === 0 ? (
-        <p className="text-sm text-muted-foreground">Aucun fait enregistré.</p>
-      ) : (
-        <ul className="space-y-2">
-          {facts.map(fact => (
-            <li
-              key={fact.reference}
-              className="rounded-md border border-border p-2 text-sm"
-            >
-              <p className="text-foreground">
-                <span className="font-mono">{fact.reference}</span> ·{" "}
-                {labelOf(EVIDENCE_FIELD_LABELS, fact.field)} ·{" "}
-                <strong>{labelOf(EVIDENCE_STATUS_LABELS, fact.status)}</strong>
-                {fact.cited ? " · cité par ce message" : ""}
-              </p>
-              <p dir="auto" className="text-foreground">
-                <bdi>{fact.value}</bdi>
-              </p>
-              <blockquote
-                dir="auto"
-                className="border-l-2 border-border pl-2 text-muted-foreground"
+    <li className="rounded-md border border-border p-2 text-sm">
+      <p className="text-foreground">
+        <span className="font-mono">{fact.reference}</span> ·{" "}
+        {labelOf(EVIDENCE_FIELD_LABELS, fact.field)} ·{" "}
+        <strong>{labelOf(EVIDENCE_STATUS_LABELS, fact.status)}</strong>
+        {fact.cited ? " · cité par ce message" : ""}
+      </p>
+      <p dir="auto" className="text-foreground">
+        <bdi>{fact.value}</bdi>
+      </p>
+      <blockquote
+        dir="auto"
+        className="border-l-2 border-border pl-2 text-muted-foreground"
+      >
+        <bdi>{fact.excerpt}</bdi>
+      </blockquote>
+      {robot ? (
+        <div className="mt-1 space-y-0.5 rounded-md bg-muted/40 p-2 text-xs text-muted-foreground">
+          <p className="font-semibold text-foreground">
+            Relevé par le robot (IA)
+            {fact.status === "extracted" ? ", à vérifier" : ""}
+          </p>
+          <p>
+            Citation retrouvée par le code dans le texte stocké de la page
+            {fact.excerptStart !== null
+              ? `, au caractère ${fact.excerptStart + 1}`
+              : ""}
+            {fact.confidence !== null
+              ? ` · confiance du modèle : ${fact.confidence}/100`
+              : ""}
+          </p>
+          <p>
+            Page lue le {dateLabel(fact.documentFetchedAt ?? fact.capturedAt)}
+            {page ? " : " : ""}
+            {link ? (
+              <a
+                href={link}
+                target="_blank"
+                rel="noopener noreferrer nofollow"
+                className="break-all underline"
               >
-                <bdi>{fact.excerpt}</bdi>
-              </blockquote>
-              <p className="text-muted-foreground">
-                Source : <bdi>{fact.sourceLabel ?? "—"}</bdi>
-                {fact.documentUrl ? (
-                  <>
-                    {" "}
-                    · page <bdi className="break-all">{fact.documentUrl}</bdi>
-                  </>
-                ) : null}{" "}
-                · relevé le {dateLabel(fact.capturedAt)}
-                {fact.confirmedAt
-                  ? ` · confirmé le ${dateLabel(fact.confirmedAt)}`
-                  : ""}
-              </p>
-              <div className="mt-1 flex gap-2">
-                {fact.status !== "confirmed" ? (
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    disabled={confirm.isPending}
-                    onClick={() =>
-                      confirm.mutate({ reference: fact.reference })
-                    }
-                  >
-                    Confirmer
-                  </Button>
-                ) : null}
-                {fact.status !== "rejected" ? (
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    disabled={reject.isPending}
-                    onClick={() => reject.mutate({ reference: fact.reference })}
-                  >
-                    Rejeter
-                  </Button>
-                ) : null}
-              </div>
-            </li>
-          ))}
-        </ul>
+                <bdi>{page}</bdi>
+              </a>
+            ) : page ? (
+              <bdi className="break-all">{page}</bdi>
+            ) : null}
+          </p>
+          <p>
+            Appel d'IA{" "}
+            <span className="font-mono">{fact.aiCallReference ?? "—"}</span>
+            {fact.promptVersion ? ` · consigne ${fact.promptVersion}` : ""}
+          </p>
+        </div>
+      ) : (
+        <p className="text-muted-foreground">
+          Source : <bdi>{fact.sourceLabel ?? "—"}</bdi>
+          {fact.documentUrl ? (
+            <>
+              {" "}
+              · page <bdi className="break-all">{fact.documentUrl}</bdi>
+            </>
+          ) : null}{" "}
+          · relevé le {dateLabel(fact.capturedAt)}
+          {fact.confirmedAt
+            ? ` · confirmé le ${dateLabel(fact.confirmedAt)}`
+            : ""}
+        </p>
       )}
-      <AddFactForm establishment={establishment} onAdded={onChanged} />
-    </div>
+      {robot && fact.confirmedAt ? (
+        <p className="text-muted-foreground">
+          Confirmé le {dateLabel(fact.confirmedAt)}
+        </p>
+      ) : null}
+      <div className="mt-1 flex gap-2">
+        {fact.status !== "confirmed" ? (
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            disabled={confirm.isPending}
+            onClick={() => confirm.mutate({ reference: fact.reference })}
+          >
+            Confirmer
+          </Button>
+        ) : null}
+        {fact.status !== "rejected" ? (
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            disabled={reject.isPending}
+            onClick={() => reject.mutate({ reference: fact.reference })}
+          >
+            Rejeter
+          </Button>
+        ) : null}
+      </div>
+    </li>
   );
 }
 

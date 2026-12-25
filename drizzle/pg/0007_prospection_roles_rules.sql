@@ -900,9 +900,16 @@ BEGIN
   IF OLD.status <> 'reserved' AND to_jsonb(NEW) IS DISTINCT FROM to_jsonb(OLD) THEN
     RAISE EXCEPTION 'ai_call_refused:settled';
   END IF;
+  -- Rendue, la réservation n'a payé aucun appel : rien de ce qu'un appel rapporte (I8).
   IF NEW.status = 'released' AND (NEW.cost_cents IS NOT NULL OR NEW.generation_id IS NOT NULL
-     OR NEW.served_provider IS NOT NULL OR NEW.input_tokens IS NOT NULL OR NEW.output_tokens IS NOT NULL) THEN
+     OR NEW.served_provider IS NOT NULL OR NEW.input_tokens IS NOT NULL OR NEW.output_tokens IS NOT NULL
+     OR NEW.model_served IS NOT NULL OR NEW.region_verified IS NOT NULL OR NEW.cost_source IS NOT NULL
+     OR NEW.cost_micro_usd IS NOT NULL) THEN
     RAISE EXCEPTION 'ai_call_refused:released_after_call';
+  END IF;
+  -- La source d'un coût (AI_COST_SOURCES) ne va pas sans le coût.
+  IF NEW.cost_source IS NOT NULL AND NEW.cost_cents IS NULL THEN
+    RAISE EXCEPTION 'ai_call_refused:cost_source';
   END IF;
   RETURN NEW;
 END $$;
@@ -1050,9 +1057,10 @@ END $$;
 -- Dépenses IA ---------------------------------------------------------------------------------
 
 -- Réserve p_cents avant un appel IA, sous le verrou de la ligne des réglages : refus
--- (spend_100) au-delà d'un plafond du mois, du jour (Europe/Paris) ou de l'établissement, et
--- (spend_80) au-delà du seuil souple, où seules réponses et oppositions passent. Arrêt
--- général ou réglages illisibles : refus. Renvoie la référence AIC-, ou le code du refus.
+-- (spend_100) au-delà du plafond du mois ou du jour (Europe/Paris), (spend_80) au-delà de leur
+-- seuil souple, où seules réponses et oppositions passent, et (spend_establishment) au-delà du
+-- plafond d'un établissement sur toute sa vie ou de son seuil souple. Arrêt général ou
+-- réglages illisibles : refus. Renvoie la référence AIC-, ou le code du refus.
 -- En READ COMMITTED seulement (spend_refused:isolation) : plus haut, la somme lirait
 -- l'instantané pris avant le verrou, sans les réservations validées pendant l'attente.
 CREATE FUNCTION prospection.reserve_ai_spend(p_establishment_id integer, p_purpose text, p_model text, p_cents integer)
@@ -1092,15 +1100,18 @@ BEGIN
     INTO v_used_establishment
     FROM prospection.prosp_ai_calls ai WHERE ai.establishment_id = p_establishment_id;
   END IF;
-  IF v_used_month + p_cents > s.monthly_cap_cents OR v_used_day + p_cents > s.daily_cap_cents
-     OR (p_establishment_id IS NOT NULL AND v_used_establishment + p_cents > s.establishment_cap_cents) THEN
+  IF v_used_month + p_cents > s.monthly_cap_cents OR v_used_day + p_cents > s.daily_cap_cents THEN
     RETURN QUERY SELECT NULL::text, 'spend_100'::text; RETURN;
   END IF;
   IF (v_used_month + p_cents) * 100 > s.monthly_cap_cents::bigint * s.soft_cap_percent
-     OR (v_used_day + p_cents) * 100 > s.daily_cap_cents::bigint * s.soft_cap_percent
-     OR (p_establishment_id IS NOT NULL
-         AND (v_used_establishment + p_cents) * 100 > s.establishment_cap_cents::bigint * s.soft_cap_percent) THEN
+     OR (v_used_day + p_cents) * 100 > s.daily_cap_cents::bigint * s.soft_cap_percent THEN
     RETURN QUERY SELECT NULL::text, 'spend_80'::text; RETURN;
+  END IF;
+  -- Le plafond d'un établissement (sur toute sa vie) et son seuil souple ne refusent que cet établissement (I8).
+  IF p_establishment_id IS NOT NULL
+     AND (v_used_establishment + p_cents > s.establishment_cap_cents
+          OR (v_used_establishment + p_cents) * 100 > s.establishment_cap_cents::bigint * s.soft_cap_percent) THEN
+    RETURN QUERY SELECT NULL::text, 'spend_establishment'::text; RETURN;
   END IF;
   v_reference := prospection.new_reference('AIC-');
   INSERT INTO prospection.prosp_ai_calls (reference, establishment_id, purpose, model, reserved_cents, status, reserved_at, expires_at)
@@ -1280,7 +1291,8 @@ GRANT SELECT (id, establishment_id, url, final_url, domain, http_status, content
 --> statement-breakpoint
 GRANT SELECT ON prospection.prosp_ai_calls TO prosp_worker, prosp_site;
 --> statement-breakpoint
-GRANT UPDATE (cost_cents, status, generation_id, served_provider, input_tokens, output_tokens, error_code, completed_at)
+GRANT UPDATE (cost_cents, status, generation_id, served_provider, model_served, region_verified, prompt_version,
+    input_tokens, output_tokens, cost_source, cost_micro_usd, error_code, completed_at)
   ON prospection.prosp_ai_calls TO prosp_worker;
 --> statement-breakpoint
 GRANT SELECT, INSERT, UPDATE (status) ON prospection.prosp_evidence TO prosp_worker;

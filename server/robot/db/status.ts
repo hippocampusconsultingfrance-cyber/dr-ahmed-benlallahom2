@@ -70,6 +70,8 @@ type StatusRow = {
   last_reconciliation: unknown;
   compliance: unknown;
   broken: number | string | null;
+  region_unverified: number | string;
+  region_unverified_since: unknown;
 };
 
 /**
@@ -79,7 +81,9 @@ type StatusRow = {
  * souple ou au plafond, rapprochement manquant (quand des messages ont été
  * poussés), messages approuvés pas encore poussés, plus ancien brouillon,
  * personnes proches de l'échéance du jour 28 ou au-delà, tâches en
- * quarantaine, journal rompu, compteurs de conformité non nuls. Rend les
+ * quarantaine, journal rompu, compteurs de conformité non nuls, appels d'IA
+ * des 30 derniers jours dont la passerelle n'a rapporté aucun fournisseur
+ * (region_verified faux : la région n'a pas pu être vérifiée). Rend les
  * constats écrits.
  */
 export async function computeStatus(db: RobotDb): Promise<StatusFinding[]> {
@@ -124,7 +128,13 @@ export async function computeStatus(db: RobotDb): Promise<StatusFinding[]> {
         (SELECT max(started_at) FROM prospection.prosp_reconciliation_runs
          WHERE outcome IN ('ok', 'not_applicable')) AS last_reconciliation,
         (SELECT compliance FROM prospection.prosp_status WHERE id = 1) AS compliance,
-        prospection.verify_audit_chain() AS broken
+        prospection.verify_audit_chain() AS broken,
+        (SELECT count(*) FROM prospection.prosp_ai_calls
+         WHERE region_verified IS FALSE AND error_code IS DISTINCT FROM 'region_violation'
+           AND completed_at >= now() - interval '30 days') AS region_unverified,
+        (SELECT min(completed_at) FROM prospection.prosp_ai_calls
+         WHERE region_verified IS FALSE AND error_code IS DISTINCT FROM 'region_violation'
+           AND completed_at >= now() - interval '30 days') AS region_unverified_since
       FROM prospection.prosp_settings s CROSS JOIN spend
       WHERE s.id = 1`)
   );
@@ -196,6 +206,13 @@ export async function computeStatus(db: RobotDb): Promise<StatusFinding[]> {
     findings.push({ code: "jobs_quarantined", count: n(row.quarantined) });
   if (row.broken !== null && row.broken !== undefined)
     findings.push({ code: "chain_broken", count: n(row.broken) });
+  // Les appels sans fournisseur rapporté ; une violation de région (erreur region_violation) a son alerte urgente.
+  if (n(row.region_unverified) > 0)
+    findings.push({
+      code: "ai_region_unverified",
+      count: n(row.region_unverified),
+      since: iso(row.region_unverified_since),
+    });
   // Au-delà de la place permise (4 096 octets au plus), les derniers constats sont laissés de côté.
   while (
     findings.length > 1 &&

@@ -27,7 +27,10 @@ import { rowsOf, type RobotDb } from "./db/client";
  *    sous 3 jours ;
  *  - faits : un fait extrait ou confirmé il y a plus de 12 mois devient
  *    « outdated » (EX-M4-05) : il ne sert plus à un message sans être
- *    revérifié, journal facts_outdated.
+ *    revérifié, journal facts_outdated ;
+ *  - dépenses d'IA : une réservation restée ouverte plus de 15 minutes
+ *    (instance coupée pendant l'appel) devient « expired », toujours comptée
+ *    à son montant réservé (design § 6.4).
  */
 
 export const DAY28_BATCH = 200;
@@ -338,4 +341,13 @@ export async function outdateFacts(db: RobotDb): Promise<number> {
       SELECT (SELECT count(*) FROM outdated) AS count`)
   );
   return Number(row?.count ?? 0);
+}
+
+/** Les réservations d'IA restées ouvertes après 15 minutes : expirées, toujours comptées. */
+export async function expireAiReservations(db: RobotDb): Promise<number> {
+  return mutationRowCount(
+    await db.execute(sql`
+      UPDATE prospection.prosp_ai_calls SET status = 'expired', completed_at = now()
+      WHERE status = 'reserved' AND expires_at < now()`)
+  );
 }

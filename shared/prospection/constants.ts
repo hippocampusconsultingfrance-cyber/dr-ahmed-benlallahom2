@@ -500,6 +500,14 @@ export type AiCallStatus = (typeof AI_CALL_STATUSES)[number];
 export const AI_RESERVATION_MAX_CENTS = 500;
 /** A reservation not completed by then counts at its reserved amount (expired). */
 export const AI_RESERVATION_TTL_MINUTES = 15;
+/**
+ * Where a settled call's cost_cents comes from: the tokens the gateway
+ * reported, priced by ROBOT_AI_PRICES (in the caps' currency), or, without
+ * them, the reserved amount kept. The gateway's own figure, in US dollars,
+ * is kept apart (cost_micro_usd) for the monthly invoice check (EX-M16-02).
+ */
+export const AI_COST_SOURCES = ["prices", "reserved"] as const;
+export type AiCostSource = (typeof AI_COST_SOURCES)[number];
 
 /** The facts the extraction may record, each with its exact quote. */
 export const EVIDENCE_FIELDS = [
@@ -706,6 +714,8 @@ export const STATUS_FINDING_CODES = [
   "jobs_quarantined",
   "chain_broken",
   "compliance_counter",
+  // AI calls answered without a reported provider in the last 30 days (I8: region_verified false).
+  "ai_region_unverified",
 ] as const;
 export type StatusFindingCode = (typeof STATUS_FINDING_CODES)[number];
 

@@ -589,6 +589,8 @@ export function statusFindingLabel(finding: StatusFinding): string {
       return `Prospection : URGENT journal chaîné rompu${count > 0 ? ` au rang ${count}` : ""}.`;
     case "compliance_counter":
       return `Prospection : URGENT contrôle de conformité « ${kindLabel} » : ${count}.`;
+    case "ai_region_unverified":
+      return `Prospection : ${plural(count, "appel d'IA", "appels d'IA")} sur 30 jours sans fournisseur rapporté par la passerelle (région non vérifiée)${from}.`;
     default:
       return `Prospection : constat « ${finding.code.replace(/[^a-z0-9_:.-]/g, "")} ».`;
   }

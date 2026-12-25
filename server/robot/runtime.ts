@@ -19,7 +19,6 @@ import { readGuard, triggerStop } from "./db/guard";
 import { verifyPepperCheck } from "./db/pepperCheck";
 import { recoverStaleJobs } from "./db/queue";
 import { checkRobotRole } from "./db/roleCheck";
-import { expireAiReservations } from "./db/spend";
 import { computeStatus, writeDailyMark, writeHeartbeat } from "./db/status";
 import {
   alertStaleInbox,
@@ -39,6 +38,7 @@ import {
   alertContactsNearDeadline,
   cleanupJobs,
   eraseUninformedContacts,
+  expireAiReservations,
   outdateFacts,
   purgeExpiredContacts,
   purgePages,
@@ -54,6 +54,8 @@ import {
   runRequestedReconciliation,
 } from "./sequencer/reconcile";
 import { checkSilence, type SilenceOutcome } from "./sequencer/silence";
+import { gatewayModels, type AiModelFactory } from "./ai/gateway";
+import { EXTRACT_ESTABLISHMENT_MIN_MS, runExtraction } from "./extract";
 import { runSiteReading } from "./reader";
 import { createUrgentChannel, type UrgentChannel } from "./urgentChannel";
 import type { PdfReader } from "./web/pdf";
@@ -320,7 +322,7 @@ const realSleep = (ms: number) =>
 export async function runWork(
   state: GateState,
   now: () => number = Date.now,
-  deps: { reader?: ReaderOverride } = {}
+  deps: { reader?: ReaderOverride; aiModel?: AiModelFactory } = {}
 ): Promise<PassResult> {
   const startedAt = now();
   if (!state.full.ok)
@@ -374,6 +376,11 @@ export async function runWork(
       const result = await runDataImports(db, { pepper, now });
       return `enqueued:${result.enqueued},done:${result.done},refused:${result.refused},pending:${result.pending},failed:${result.failed}${result.stopped ? ",stopped" : ""}`;
     });
+  // L'IA allumée, la lecture laisse à l'extraction le temps d'un établissement : un arriéré de pages ne la prive pas de passe.
+  const ai = state.config.ai;
+  const aiOn = Boolean(
+    ai.enabled && ai.extractionModel && (deps.aiModel ?? ai.gatewayApiKey)
+  );
   // Le lecteur de pages : éteint tant que le propriétaire n'a pas fixé l'agent (ROBOT_USER_AGENT).
   await step(steps, "readSite", async () => {
     const { enabled, userAgent, readPdf } = state.config.reader;
@@ -384,9 +391,29 @@ export async function runWork(
       pdfReader: deps.reader?.pdfReader,
       now,
       sleep: deps.reader?.sleep ?? realSleep,
-      deadline: startedAt + PASS_BUDGET_MS.work,
+      deadline:
+        startedAt +
+        PASS_BUDGET_MS.work -
+        (aiOn ? EXTRACT_ESTABLISHMENT_MIN_MS : 0),
     });
     return `enqueued:${result.enqueued},read:${result.read},blocked:${result.blocked},unreachable:${result.unreachable},skipped:${result.skipped},failed:${result.failed},pages:${result.pages}${result.stopped ? ",stopped" : ""}`;
+  });
+  // L'extraction : éteinte tant que le propriétaire n'a pas allumé l'IA (ROBOT_AI_ENABLED, avec
+  // modèles, fournisseurs, prix et clé : la porte complète les exige) ; ses plafonds, à 0 par
+  // défaut, refusent alors toute réservation, donc tout appel.
+  await step(steps, "extract", async () => {
+    if (!ai.enabled || !ai.extractionModel) return "ai_off";
+    const model =
+      deps.aiModel ??
+      (ai.gatewayApiKey ? gatewayModels(ai.gatewayApiKey) : null);
+    if (!model) return "ai_off";
+    const result = await runExtraction(db, {
+      ai,
+      model,
+      now,
+      deadline: startedAt + PASS_BUDGET_MS.work,
+    });
+    return `enqueued:${result.enqueued},extracted:${result.extracted},insufficient:${result.insufficient},refused:${result.refused},skipped:${result.skipped},failed:${result.failed}${result.stopped ? ",stopped" : ""}`;
   });
   return { pass: "work", outcome: "done", steps, gatedWork: true };
 }
@@ -540,6 +567,8 @@ export type RobotRuntimeOptions = ReadRobotConfigOptions & {
   sequencer?: SequencerPort;
   /** Replaces the page reader's network (tests: the fake web); never set when deployed. */
   reader?: ReaderOverride;
+  /** Replaces the AI gateway's models (tests: a mock model); never set when deployed. */
+  aiModel?: AiModelFactory;
 };
 
 export type RobotRuntime = {
@@ -643,7 +672,10 @@ export function createRobotRuntime(options: RobotRuntimeOptions): RobotRuntime {
             now,
           });
         case "work":
-          return runWork(state, now, { reader: options.reader });
+          return runWork(state, now, {
+            reader: options.reader,
+            aiModel: options.aiModel,
+          });
         case "daily":
           return runDaily(state, now, sequencer(state));
       }

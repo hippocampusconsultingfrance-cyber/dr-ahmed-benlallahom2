@@ -16,6 +16,15 @@ export type EvidenceTextOptions = {
    * does (audit, « Règles de la vérification »). Off for the site.
    */
   foldArabicMarks?: boolean;
+  /**
+   * Also read the negations the CV check leaves aside, for the robot's
+   * stored pages (EX-M4-02): « ni », « nor », « neither », « cannot », an
+   * English « n't » (« isn't » reads « isn t »), « plus », « guère »,
+   * « point », « rien » or « nullement » after « ne » or « n' » (not
+   * « plus que »), and a negation written inside the claimed value itself.
+   * Off for the site.
+   */
+  strictNegation?: boolean;
 };
 
 /** Prevent document-controlled text from impersonating our trusted page boundaries. */
@@ -187,12 +196,34 @@ const NON_NEGATING_NEXT_WORDS = new Map([
   ["لا", new Set(["سيما", "يقل", "تقل"])],
 ]);
 
+/** Negations of their own with strictNegation. */
+const STRICT_NEGATION_TOKENS = new Set(["ni", "nor", "neither", "cannot"]);
+/** With strictNegation, the second half of « ne … plus », « n'… guère »…, after « ne » or « n' » among the three words before. */
+const NE_PARTNERS = new Set(["plus", "guere", "point", "rien", "nullement"]);
+
 /** Whether the word at `index` negates what is around it. */
-function negatesAt(tokens: string[], index: number) {
+function negatesAt(
+  tokens: string[],
+  index: number,
+  options: EvidenceTextOptions = {}
+) {
   const token = tokens[index]!;
-  return (
+  if (
     NEGATION_TOKENS.has(token) &&
     !NON_NEGATING_NEXT_WORDS.get(token)?.has(tokens[index + 1] ?? "")
+  )
+    return true;
+  if (!options.strictNegation) return false;
+  if (STRICT_NEGATION_TOKENS.has(token)) return true;
+  // « isn't », « doesn't », « can't », « won't » : « t » after a word ending in « n ».
+  if (token === "t" && index > 0 && /n$/.test(tokens[index - 1]!)) return true;
+  // « ne … plus que » restricts (« il ne reste plus que dix lits ») : it negates nothing.
+  return (
+    NE_PARTNERS.has(token) &&
+    !["que", "qu"].includes(tokens[index + 1] ?? "") &&
+    tokens
+      .slice(Math.max(0, index - 3), index)
+      .some(word => word === "ne" || word === "n")
   );
 }
 
@@ -218,6 +249,34 @@ const UNSPACED_NON_NEGATIONS =
 const maskUnspacedNonNegations = (text: string) =>
   text.replace(UNSPACED_NON_NEGATIONS, word => "·".repeat(word.length));
 
+/** Whether nothing negates the claim of `length` characters written at `index` of a normalized text (`masked`: the same, its non-negations masked). */
+function unspacedAffirmedAt(
+  normalizedEvidence: string,
+  masked: string,
+  index: number,
+  length: number,
+  options: EvidenceTextOptions = {}
+) {
+  const start = Math.max(0, index - 12);
+  const end = index + length;
+  const before = normalizedEvidence.slice(start, index);
+  const after = normalizedEvidence.slice(end, end + 12);
+  return (
+    !UNSPACED_NEGATION_BEFORE.test(
+      masked.slice(start, index).trimEnd().slice(-4)
+    ) &&
+    !UNSPACED_NEGATION_AFTER.test(
+      masked
+        .slice(end, end + 12)
+        .trimStart()
+        .slice(0, 6)
+    ) &&
+    ![before.split(" "), after.split(" ")].some(tokens =>
+      tokens.some((_, position) => negatesAt(tokens, position, options))
+    )
+  );
+}
+
 /** A claim written with ideographs, found by inclusion and checked for a nearby negation. */
 function unspacedEvidenceAffirmsClaim(
   normalizedEvidence: string,
@@ -230,23 +289,31 @@ function unspacedEvidenceAffirmsClaim(
     index !== -1;
     index = normalizedEvidence.indexOf(claim, index + 1)
   ) {
-    const start = Math.max(0, index - 12);
-    const end = index + claim.length;
-    const before = normalizedEvidence.slice(start, index);
-    const after = normalizedEvidence.slice(end, end + 12);
+    if (unspacedAffirmedAt(normalizedEvidence, masked, index, claim.length))
+      return true;
+  }
+  return false;
+}
+
+/**
+ * Whether a word among the twelve before the claim's words (`index` to
+ * `end`) or the six after negates it; with strictNegation, one of the
+ * claim's own words too.
+ */
+function negatedAround(
+  tokens: string[],
+  index: number,
+  end: number,
+  options: EvidenceTextOptions = {}
+) {
+  for (
+    let position = Math.max(0, index - 12);
+    position < Math.min(tokens.length, end + 6);
+    position += 1
+  ) {
     if (
-      !UNSPACED_NEGATION_BEFORE.test(
-        masked.slice(start, index).trimEnd().slice(-4)
-      ) &&
-      !UNSPACED_NEGATION_AFTER.test(
-        masked
-          .slice(end, end + 12)
-          .trimStart()
-          .slice(0, 6)
-      ) &&
-      ![before.split(" "), after.split(" ")].some(tokens =>
-        tokens.some((_, position) => negatesAt(tokens, position))
-      )
+      (options.strictNegation || position < index || position >= end) &&
+      negatesAt(tokens, position, options)
     )
       return true;
   }
@@ -280,20 +347,15 @@ export function evidenceAffirmsClaims(
         (token, offset) => evidenceTokens[index + offset] === token
       );
       if (!matches) continue;
-      const end = index + claimTokens.length;
-      let negated = false;
-      for (
-        let position = Math.max(0, index - 12);
-        position < Math.min(evidenceTokens.length, end + 6);
-        position += 1
-      ) {
-        if (
-          (position < index || position >= end) &&
-          negatesAt(evidenceTokens, position)
+      if (
+        !negatedAround(
+          evidenceTokens,
+          index,
+          index + claimTokens.length,
+          options
         )
-          negated = true;
-      }
-      if (!negated) return true;
+      )
+        return true;
     }
     return false;
   });
@@ -457,6 +519,100 @@ export function locateQuote(
       return { start, end };
   }
   return null;
+}
+
+/**
+ * The places of a claimed value in a quote, found as evidenceContainsClaims
+ * finds it (whole words; as is with ideographs), the first
+ * QUOTE_PLACES_READ of them: `evidence.slice(start, end)` is the value as
+ * the quote writes it, accents and marks included, never the claim's own
+ * spelling. None when the reading one cluster at a time differs from the
+ * reading of the whole quote (see locateQuote).
+ */
+export function claimPlaces(
+  evidence: string,
+  claim: string,
+  options: EvidenceTextOptions = {}
+): QuoteLocation[] {
+  const normalizedClaim = normalizeEvidenceText(claim, options);
+  if (!(normalizedClaim.length >= 2 || /^\d+$/.test(normalizedClaim)))
+    return [];
+  const normalized = normalizedWithOffsets(evidence, options);
+  if (normalized.text !== normalizeEvidenceText(evidence, options)) return [];
+  const unspaced = UNSPACED_SCRIPT.test(normalizedClaim);
+  const padded = ` ${normalized.text} `;
+  const needle = unspaced ? normalizedClaim : ` ${normalizedClaim} `;
+  const places: QuoteLocation[] = [];
+  for (
+    let index = padded.indexOf(needle);
+    index !== -1 && places.length < QUOTE_PLACES_READ;
+    index = padded.indexOf(needle, index + 1)
+  ) {
+    // The claim's first character in the normalized text: the padding adds one space before it.
+    const first = unspaced ? index - 1 : index;
+    const start = normalized.starts[first]!;
+    const end = normalized.ends[first + normalizedClaim.length - 1]!;
+    if (
+      normalizeEvidenceText(evidence.slice(start, end), options) ===
+      normalizedClaim
+    )
+      places.push({ start, end });
+  }
+  return places;
+}
+
+/** Around a place, the characters read for a negation: far more than twelve words before and six after. */
+const AROUND_CHARS = 400;
+
+/**
+ * Whether `text` (a stored page) affirms what is written at `place`: no
+ * negation among the twelve words before it or the six after it (for
+ * ideographs, in the characters just before or after it), as
+ * evidenceAffirmsClaims reads a quote, but read in the whole text, so that a
+ * quote that starts after its negation does not hide it. A word cut by the
+ * window read is not read.
+ */
+export function evidenceAffirmsClaimAt(
+  text: string,
+  place: QuoteLocation,
+  options: EvidenceTextOptions = {}
+): boolean {
+  const from = Math.max(0, place.start - AROUND_CHARS);
+  const to = Math.min(text.length, place.end + AROUND_CHARS);
+  const around = text.slice(from, to);
+  const normalized = normalizedWithOffsets(around, options);
+  if (normalized.text !== normalizeEvidenceText(around, options)) return false;
+  const claim = normalizeEvidenceText(
+    text.slice(place.start, place.end),
+    options
+  );
+  const index = normalized.starts.findIndex(
+    start => start >= place.start - from
+  );
+  if (
+    !claim ||
+    index < 0 ||
+    normalized.text.slice(index, index + claim.length) !== claim
+  )
+    return false;
+  if (UNSPACED_SCRIPT.test(claim))
+    return unspacedAffirmedAt(
+      normalized.text,
+      maskUnspacedNonNegations(normalized.text),
+      index,
+      claim.length,
+      options
+    );
+  const tokens = normalized.text.split(" ");
+  if (from > 0) tokens[0] = "";
+  if (to < text.length) tokens[tokens.length - 1] = "";
+  const first = normalized.text.slice(0, index).split(" ").length - 1;
+  return !negatedAround(
+    tokens,
+    first,
+    first + claim.split(" ").length,
+    options
+  );
 }
 
 /**

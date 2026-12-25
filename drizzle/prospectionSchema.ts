@@ -21,6 +21,7 @@ import {
 import {
   AI_CALL_PURPOSES,
   AI_CALL_STATUSES,
+  AI_COST_SOURCES,
   AI_RESERVATION_MAX_CENTS,
   ALERT_KINDS,
   ALERT_SEVERITIES,
@@ -658,8 +659,19 @@ export const prospAiCalls = prospection.table(
     status: varchar("status", { length: 10 }).notNull().default("reserved"),
     generationId: varchar("generation_id", { length: 200 }).unique(),
     servedProvider: varchar("served_provider", { length: 60 }),
+    // Le modèle qui a répondu (un secours de ROBOT_AI_FALLBACK_MODELS, peut-être), tel que la passerelle le nomme.
+    modelServed: varchar("model_served", { length: 120 }),
+    // Chaque fournisseur rapporté dans ROBOT_AI_PROVIDER_ALLOWLIST (true) ; aucun rapporté par la passerelle,
+    // ou l'un d'eux hors de la liste (false, avec l'erreur region_violation) ; aucune réponse (null).
+    regionVerified: boolean("region_verified"),
+    // La version de la consigne envoyée (ENF-21).
+    promptVersion: varchar("prompt_version", { length: 40 }),
     inputTokens: integer("input_tokens"),
     outputTokens: integer("output_tokens"),
+    // AI_COST_SOURCES : jetons rapportés au prix de ROBOT_AI_PRICES, ou montant réservé gardé.
+    costSource: varchar("cost_source", { length: 10 }),
+    // Le coût que rapporte la passerelle, en millionièmes de dollar : la comparaison à sa facture (EX-M16-02).
+    costMicroUsd: integer("cost_micro_usd"),
     errorCode: varchar("error_code", { length: 80 }),
     reservedAt: timestamptz("reserved_at").notNull().defaultNow(),
     expiresAt: timestamptz("expires_at").notNull(),
@@ -684,6 +696,24 @@ export const prospAiCalls = prospection.table(
       "prosp_ai_calls_cost_cents_check",
       sql.raw(`"cost_cents" IS NULL OR "cost_cents" >= 0`)
     ),
+    // Une expression régulière bâtie sur la constante, comme une liste : database.pg compare
+    // les listes « IN » une à une, extraction.pg compare celle-ci à AI_COST_SOURCES.
+    check(
+      "prosp_ai_calls_cost_source_check",
+      sql.raw(
+        `"cost_source" IS NULL OR "cost_source" ~ ${quoted(`^(?:${AI_COST_SOURCES.join("|")})$`)}`
+      )
+    ),
+    check(
+      "prosp_ai_calls_cost_micro_usd_check",
+      sql.raw(`"cost_micro_usd" IS NULL OR "cost_micro_usd" >= 0`)
+    ),
+    // Un identifiant `createur/modele` de la configuration (jamais un « @ » : aucune adresse ici).
+    check(
+      "prosp_ai_calls_model_served_check",
+      sql.raw(`"model_served" ~ '^[A-Za-z0-9._:/-]{1,120}$'`)
+    ),
+    codeCheck("prosp_ai_calls", "prompt_version"),
     codeCheck("prosp_ai_calls", "error_code"),
   ]
 );
