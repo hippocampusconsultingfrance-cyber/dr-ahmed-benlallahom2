@@ -50,6 +50,9 @@ const state = vi.hoisted(() => ({
   options: {} as Record<string, MutationOptions>,
   invalidated: [] as string[],
   toasts: [] as Array<[string, string]>,
+  toastOptions: [] as Array<
+    { description?: string; duration?: number } | undefined
+  >,
   downloads: [] as unknown[],
 }));
 
@@ -57,7 +60,13 @@ vi.mock("sonner", () => ({
   toast: Object.fromEntries(
     ["success", "error", "info", "warning"].map(kind => [
       kind,
-      (message: string) => state.toasts.push([kind, message]),
+      (
+        message: string,
+        options?: { description?: string; duration?: number }
+      ) => {
+        state.toasts.push([kind, message]);
+        state.toastOptions.push(options);
+      },
     ])
   ),
 }));
@@ -146,6 +155,9 @@ const {
   PersonalDataResult,
   revealPersonalDataSearch,
 } = await import("@/components/PersonalDataSearchPanel");
+const { PATIENT_ADDRESS_NOTICE, PROSPECTION_HAND_OFF_LABELS } = await import(
+  "@shared/prospection/labels"
+);
 const { formatGdprRequestDate, gdprRequestDeadline, isGdprRequestOverdue } =
   await import("@/components/gdprRequestAdmin");
 
@@ -255,6 +267,7 @@ beforeEach(() => {
   state.options = {};
   state.invalidated = [];
   state.toasts = [];
+  state.toastOptions = [];
   state.downloads = [];
   vi.stubGlobal("window", { confirm: vi.fn(() => true) });
 });
@@ -1081,6 +1094,91 @@ describe("RGPD-12 — rechercher une personne par email", () => {
       "Données effacées ou anonymisées ; trace ajoutée au journal de sécurité.",
     ]);
     expect(state.invalidated).toContain("clientBriefs");
+  });
+
+  it("rend compte de la transmission au robot de prospection et alerte pour une adresse aussi patient", () => {
+    render(
+      createElement(PersonalDataResult, {
+        data: briefOnly() as never,
+        onChanged: vi.fn(),
+      })
+    );
+    const report = {
+      contactMessagesDeleted: 0,
+      medicalQuestionsDeleted: 0,
+      appointmentsAnonymised: 0,
+      emailEventsDeleted: 0,
+      clientBriefsAnonymised: 1,
+      upcomingAppointments: [],
+      gdprRequestsKept: 0,
+      recruitmentApplications: [],
+    };
+    // No mission, no hand-off: nothing is said about the robot.
+    expect(describePersonalDataErasure(report)).not.toContain("robot");
+    for (const handOff of Object.keys(
+      PROSPECTION_HAND_OFF_LABELS
+    ) as (keyof typeof PROSPECTION_HAND_OFF_LABELS)[])
+      expect(
+        describePersonalDataErasure({
+          ...report,
+          prospectionHandOff: handOff,
+        } as never)
+      ).toContain(PROSPECTION_HAND_OFF_LABELS[handOff]);
+
+    // Only « queued » says something went to the robot; every other outcome says nothing did.
+    const labels = Object.values(PROSPECTION_HAND_OFF_LABELS);
+    expect(new Set(labels).size).toBe(labels.length);
+    expect(PROSPECTION_HAND_OFF_LABELS.queued).toContain("transmise");
+    for (const [handOff, label] of Object.entries(PROSPECTION_HAND_OFF_LABELS))
+      if (handOff !== "queued") {
+        expect(label).toContain("rien");
+        expect(label).not.toContain("transmise");
+      }
+    // Without the key or the robot, the owner is told to note the address.
+    expect(PROSPECTION_HAND_OFF_LABELS.not_configured).toContain(
+      "notez l'adresse"
+    );
+    expect(PROSPECTION_HAND_OFF_LABELS.schema_missing).toContain(
+      "notez l'adresse"
+    );
+
+    // One toast per erasure: the report stays in front.
+    for (const handOff of [
+      "queued",
+      "schema_missing",
+      "not_configured",
+      "not_applicable",
+    ]) {
+      const before = state.toasts.length;
+      state.options.erase!.onSuccess!({
+        ...report,
+        prospectionHandOff: handOff,
+      } as never);
+      expect(state.toasts.slice(before)).toEqual([
+        [
+          "success",
+          "Données effacées ou anonymisées ; trace ajoutée au journal de sécurité.",
+        ],
+      ]);
+    }
+    const before = state.toasts.length;
+    state.options.erase!.onSuccess!({
+      ...report,
+      prospectionHandOff: "patient_address_manual",
+    } as never);
+    expect(state.toasts.slice(before)).toEqual([
+      [
+        "warning",
+        "Données effacées ou anonymisées ; trace ajoutée au journal de sécurité.",
+      ],
+    ]);
+    const warning = state.toastOptions.at(-1);
+    expect(warning?.description).toContain(
+      "1 mission(s) employeur anonymisée(s)"
+    );
+    expect(warning?.description?.endsWith(PATIENT_ADDRESS_NOTICE)).toBe(true);
+    expect(warning?.duration).toBe(30_000);
+    expect(PATIENT_ADDRESS_NOTICE).toContain("depuis l'onglet Prospection");
   });
 
   it("signale une liste coupée aux plus récents, l’export et l’effacement portant sur tous", () => {

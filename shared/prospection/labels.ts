@@ -5,6 +5,7 @@ import type {
   ContactStatus,
   MessageEventType,
   MessageStatus,
+  ProspectionHandOff,
   SendRefusalCode,
   SourceKind,
   StatusFindingCode,
@@ -491,3 +492,23 @@ export function statusFindingLabel(finding: StatusFinding): string {
       return `Prospection : constat « ${finding.code.replace(/[^a-z0-9_:.-]/g, "")} ».`;
   }
 }
+
+/** Le texte que l'écran montre pour `patient_address_manual` (design § 7.5.2). */
+export const PATIENT_ADDRESS_NOTICE =
+  "Adresse aussi connue comme patient (consultation ou question santé) : aucune transmission automatique. Si la personne s'oppose aussi à la prospection, inscrivez-la depuis l'onglet Prospection en confirmant qu'il s'agit de son adresse professionnelle.";
+
+/** Ce que l'effacement RGPD a fait de la transmission au robot, dans son compte rendu. */
+export const PROSPECTION_HAND_OFF_LABELS: Readonly<
+  Record<ProspectionHandOff, string>
+> = {
+  queued:
+    "adresse professionnelle transmise sous forme scellée au robot de prospection, pour sa liste d'exclusion",
+  patient_address_manual:
+    "adresse aussi connue comme patient : rien n'a été transmis au robot de prospection",
+  schema_missing:
+    "robot de prospection pas encore installé : rien ne lui a été transmis ; notez l'adresse si elle ne doit jamais être prospectée, et inscrivez-la depuis l'onglet Prospection une fois le robot installé",
+  not_configured:
+    "clé de transmission au robot de prospection pas encore inscrite : rien ne lui a été transmis ; notez l'adresse si elle ne doit jamais être prospectée, et inscrivez-la depuis l'onglet Prospection une fois la clé inscrite",
+  not_applicable:
+    "adresse dans un format que le robot de prospection refuse : rien ne lui a été transmis",
+};

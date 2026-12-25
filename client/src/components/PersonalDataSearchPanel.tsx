@@ -22,6 +22,10 @@ import {
 import { adminStatusLabel } from "./AdminStatusBadge";
 import { formatAdminDate } from "./adminDateFormat";
 import { recruitmentEmailDeliveryLabel } from "@/lib/recruitmentTraceability";
+import {
+  PATIENT_ADDRESS_NOTICE,
+  PROSPECTION_HAND_OFF_LABELS,
+} from "@shared/prospection/labels";
 
 export type PersonalData =
   inferRouterOutputs<AppRouter>["admin"]["personalData"]["find"];
@@ -72,6 +76,9 @@ export function describePersonalDataErasure(report: ErasureReport) {
     parts.push(
       `dossier(s) candidat à effacer séparément : ${report.recruitmentApplications.join(", ")}`
     );
+  // Only when the address is the contact of an employer mission (server/personalDataAdmin.ts).
+  if (report.prospectionHandOff)
+    parts.push(PROSPECTION_HAND_OFF_LABELS[report.prospectionHandOff]);
   return parts.join(" · ");
 }
 
@@ -190,15 +197,29 @@ export function PersonalDataResult({
         report.appointmentsAnonymised +
         report.emailEventsDeleted +
         report.clientBriefsAnonymised;
-      if (erased === 0)
+      const description = describePersonalDataErasure(report);
+      // One toast only: a second one would hide the report behind it. A patient address
+      // gets nothing sent to the robot, and the owner decides from the Prospection tab
+      // (design § 7.5.2), so the report becomes a warning that ends with the notice.
+      if (report.prospectionHandOff === "patient_address_manual")
+        toast.warning(
+          erased === 0
+            ? "Rien n’a été effacé ni anonymisé : il ne restait que des données conservées."
+            : "Données effacées ou anonymisées ; trace ajoutée au journal de sécurité.",
+          {
+            description: `${description} · ${PATIENT_ADDRESS_NOTICE}`,
+            duration: 30_000,
+          }
+        );
+      else if (erased === 0)
         toast.info(
           "Rien n’a été effacé ni anonymisé : il ne restait que des données conservées.",
-          { description: describePersonalDataErasure(report), duration: 15_000 }
+          { description, duration: 15_000 }
         );
       else
         toast.success(
           "Données effacées ou anonymisées ; trace ajoutée au journal de sécurité.",
-          { description: describePersonalDataErasure(report), duration: 15_000 }
+          { description, duration: 15_000 }
         );
       void utils.admin.contacts.list.invalidate();
       void utils.admin.appointments.list.invalidate();

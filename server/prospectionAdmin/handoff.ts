@@ -19,12 +19,14 @@ import {
   SEALED_ADDRESS_PATTERN,
   type HandoffOrigin,
   type HandoffReason,
+  type ProspectionHandOff,
   type SuppressionScope,
 } from "../../shared/prospection/constants";
 import {
   normalizeDomain,
   normalizeEmail,
 } from "../../shared/prospection/normalize";
+import { PATIENT_ADDRESS_NOTICE } from "../../shared/prospection/labels";
 import { isPublicWebmailDomain } from "../../shared/prospection/webmailDomains";
 import type { getDb } from "../db";
 import {
@@ -69,16 +71,9 @@ type Database = NonNullable<Awaited<ReturnType<typeof getDb>>>;
  *    de plus de 64 caractères, plus de 254 au total…) : aucun prospect ne
  *    peut la porter, rien n'est transmis.
  */
-export type ProspectionHandOff =
-  | "queued"
-  | "patient_address_manual"
-  | "schema_missing"
-  | "not_configured"
-  | "not_applicable";
+export type { ProspectionHandOff };
 
-/** Le texte que l'écran montre pour `patient_address_manual` (design § 7.5.2). */
-export const PATIENT_ADDRESS_NOTICE =
-  "Adresse aussi connue comme patient (consultation ou question santé) : aucune transmission automatique. Si la personne s'oppose aussi à la prospection, inscrivez-la depuis l'onglet Prospection en confirmant qu'il s'agit de son adresse professionnelle.";
+export { PATIENT_ADDRESS_NOTICE };
 
 /** Le message journalisé quand la boîte de dépôt n'existe pas (schéma non installé). */
 export const PROSPECTION_SCHEMA_MISSING_LOG =

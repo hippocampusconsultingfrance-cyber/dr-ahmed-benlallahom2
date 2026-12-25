@@ -674,3 +674,16 @@ export const STATUS_FINDING_CODES = [
   "compliance_counter",
 ] as const;
 export type StatusFindingCode = (typeof STATUS_FINDING_CODES)[number];
+
+/**
+ * Ce que l'effacement RGPD du site a fait de la transmission scellée au
+ * robot, pour une adresse contact d'au moins une mission employeur
+ * (server/prospectionAdmin/handoff.ts). Le site l'affiche par
+ * PROSPECTION_HAND_OFF_LABELS (labels.ts).
+ */
+export type ProspectionHandOff =
+  | "queued"
+  | "patient_address_manual"
+  | "schema_missing"
+  | "not_configured"
+  | "not_applicable";
