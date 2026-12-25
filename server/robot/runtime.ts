@@ -7,6 +7,19 @@ import {
   type RobotEnv,
   type RobotPass,
 } from "./config";
+import {
+  ROBOT_CORE_SCHEMA_VERSION,
+  ROBOT_SCHEMA_VERSION,
+} from "../../shared/prospection/constants";
+import { logError } from "../_core/logError";
+import { dispatchUrgentAlerts, raiseAlert } from "./db/alerts";
+import type { RobotDb, RobotDbFactory } from "./db/client";
+import { readGuard, triggerStop } from "./db/guard";
+import { verifyPepperCheck } from "./db/pepperCheck";
+import { recoverStaleJobs } from "./db/queue";
+import { checkRobotRole } from "./db/roleCheck";
+import { expireAiReservations } from "./db/spend";
+import { writeDailyMark, writeHeartbeat } from "./db/status";
 import { createUrgentChannel, type UrgentChannel } from "./urgentChannel";
 
 /**
@@ -15,11 +28,37 @@ import { createUrgentChannel, type UrgentChannel } from "./urgentChannel";
  * The gates are evaluated once per instance and again every 10 minutes.
  * A fresh core refusal sends one urgent alert `configuration_refused`
  * (codes only), which the urgent channel itself holds to one per hour.
- * In this version the gates are those of the configuration alone: the
- * database checks (role, schema version, pepper check) come with the
- * database, and until then every pass returns `skipped`.
+ *
+ * With a database (the `database` option: the deployed handlers give
+ * createRobotDb), the core gate also holds the database checks of § 4.3:
+ * the login's role (least privilege, recognised by is_robot_role), the core
+ * schema version, and the pepper check (written once, then compared; a
+ * mismatch also stops the robot and raises `pepper_mismatch`). A schema
+ * older than ROBOT_SCHEMA_VERSION refuses only the full gate. Without the
+ * option (the configuration tests, `pnpm robot:dev`), every pass returns
+ * `skipped` with `database_not_installed`, as before the database existed.
+ *
+ * A refusal that only comes from a database that did not answer (codes of
+ * TRANSIENT_CORE_CODES) is evaluated again after GATE_RETRY_MS, not 10
+ * minutes: a short outage must not hold the oppositions for that long.
  */
 export const GATE_REFRESH_MS = 10 * 60_000;
+export const GATE_RETRY_MS = 60_000;
+
+/** Core codes of a database that did not answer, not of a wrong configuration or role. */
+export const TRANSIENT_CORE_CODES: readonly string[] = [
+  "database_unreachable",
+  "role_check_failed:unreadable",
+  "schema_unreadable",
+  "pepper_check_unreadable",
+];
+
+function isTransientRefusal(state: GateState): boolean {
+  return (
+    !state.core.ok &&
+    state.core.codes.every(code => TRANSIENT_CORE_CODES.includes(code))
+  );
+}
 
 /** The time a pass may use, under its function's maxDuration (deploy/robot/vercel.json), keeping room for the probe's ping. */
 export const PASS_BUDGET_MS: Readonly<Record<RobotPass, number>> = {
@@ -28,31 +67,78 @@ export const PASS_BUDGET_MS: Readonly<Record<RobotPass, number>> = {
   daily: 280_000,
 };
 
-export type GateState = RobotConfigReport & { evaluatedAt: number };
+export type GateState = RobotConfigReport & {
+  evaluatedAt: number;
+  /** The robot's database, once the core gate (database checks included) passed. */
+  db: RobotDb | null;
+};
 
 export type PassSkipReason =
   | "database_not_installed"
   | "configuration_incomplete"
-  | "outside_collection_window";
+  | "outside_collection_window"
+  | "general_stop";
 
-export type PassResult = {
-  pass: RobotPass;
-  outcome: "skipped";
-  reason: PassSkipReason;
-  /** Whether the gated steps (push, collection, extraction) may run once the database exists. */
-  gatedWork: boolean;
-};
+/** Each step's outcome, as a code (`ok`, `failed`, `sent:1,waiting:0`…). */
+export type PassSteps = Record<string, string>;
+
+export type PassResult =
+  | {
+      pass: RobotPass;
+      outcome: "skipped";
+      reason: PassSkipReason;
+      /** Whether the gated steps (push, collection, extraction) may run. */
+      gatedWork: boolean;
+    }
+  | {
+      pass: RobotPass;
+      outcome: "done";
+      steps: PassSteps;
+      gatedWork: boolean;
+    };
 
 export type PassRunner = (state: GateState) => Promise<PassResult>;
 
-/** Every minute. The ungated steps need only the core gate; the gated ones also the full gate (and, later, the stop off). */
-export async function runTick(state: GateState): Promise<PassResult> {
-  return {
-    pass: "tick",
-    outcome: "skipped",
-    reason: "database_not_installed",
-    gatedWork: state.full.ok,
-  };
+/** Runs one step; a failure is logged and recorded, and the next steps still run. */
+async function step(
+  steps: PassSteps,
+  name: string,
+  run: () => Promise<string>
+): Promise<void> {
+  try {
+    steps[name] = await run();
+  } catch (error) {
+    logError(`[Robot] step ${name} failed`, error);
+    steps[name] = "failed";
+  }
+}
+
+/**
+ * Every minute. The ungated steps need only the core gate; the gated ones
+ * also the full gate and the stop off. This version runs the heartbeat and
+ * the urgent alerts; the other steps of § 3.4 come with their lanes.
+ */
+export async function runTick(
+  state: GateState,
+  channel: () => UrgentChannel = () => createUrgentChannel({ url: null })
+): Promise<PassResult> {
+  if (!state.db)
+    return {
+      pass: "tick",
+      outcome: "skipped",
+      reason: "database_not_installed",
+      gatedWork: state.full.ok,
+    };
+  const db = state.db;
+  const steps: PassSteps = {};
+  await step(steps, "heartbeat", async () =>
+    (await writeHeartbeat(db)) ? "ok" : "status_row_missing"
+  );
+  await step(steps, "urgentAlerts", async () => {
+    const { sent, waiting } = await dispatchUrgentAlerts(db, channel());
+    return `sent:${sent},waiting:${waiting}`;
+  });
+  return { pass: "tick", outcome: "done", steps, gatedWork: state.full.ok };
 }
 
 /** Every 10 minutes: collection and extraction, full gate and collection window only. */
@@ -79,22 +165,103 @@ export async function runWork(
       reason: "outside_collection_window",
       gatedWork: true,
     };
-  return {
-    pass: "work",
-    outcome: "skipped",
-    reason: "database_not_installed",
-    gatedWork: true,
-  };
+  if (!state.db)
+    return {
+      pass: "work",
+      outcome: "skipped",
+      reason: "database_not_installed",
+      gatedWork: true,
+    };
+  const db = state.db;
+  // Unreadable settings count as a stop (readGuard fails closed).
+  if ((await readGuard(db)).stopped)
+    return {
+      pass: "work",
+      outcome: "skipped",
+      reason: "general_stop",
+      gatedWork: true,
+    };
+  const steps: PassSteps = {};
+  await step(steps, "staleJobs", async () => {
+    const { retried, quarantined } = await recoverStaleJobs(db);
+    return `retried:${retried},quarantined:${quarantined}`;
+  });
+  return { pass: "work", outcome: "done", steps, gatedWork: true };
 }
 
-/** Once a day: reconciliation, erasures and purges, core gate only, never held by the stop. */
+/**
+ * Once a day: core gate only, never held by the stop. This version expires
+ * the AI reservations left open and stamps the daily mark; reconciliation,
+ * erasures and purges come with their lanes.
+ */
 export async function runDaily(state: GateState): Promise<PassResult> {
-  return {
-    pass: "daily",
-    outcome: "skipped",
-    reason: "database_not_installed",
-    gatedWork: state.full.ok,
-  };
+  if (!state.db)
+    return {
+      pass: "daily",
+      outcome: "skipped",
+      reason: "database_not_installed",
+      gatedWork: state.full.ok,
+    };
+  const db = state.db;
+  const steps: PassSteps = {};
+  await step(steps, "expireAiReservations", async () =>
+    String(await expireAiReservations(db))
+  );
+  await step(steps, "dailyMark", async () =>
+    (await writeDailyMark(db)) ? "ok" : "status_row_missing"
+  );
+  return { pass: "daily", outcome: "done", steps, gatedWork: state.full.ok };
+}
+
+/** The database checks of the core gate (§ 4.3); codes only. */
+export async function databaseGate(
+  db: RobotDb,
+  exclusionPepper: Buffer
+): Promise<{ core: string[]; full: string[]; warnings: string[] }> {
+  const role = await checkRobotRole(db);
+  if (!role.ok) {
+    // Best effort: an over-privileged login can still record it. A check the
+    // database could not answer is no finding about the role: no alert.
+    const findings = role.codes.filter(
+      code => !TRANSIENT_CORE_CODES.includes(code)
+    );
+    if (findings.length > 0)
+      await raiseAlert(db, {
+        kind: "role_check_failed",
+        dedupeKey: "role_check_failed",
+        details: { codes: findings.join(",") },
+      }).catch(() => undefined);
+    return { core: role.codes, full: [], warnings: role.warnings };
+  }
+  const guard = await readGuard(db);
+  if (guard.schemaVersion === null)
+    return { core: ["schema_unreadable"], full: [], warnings: role.warnings };
+  if (guard.schemaVersion < ROBOT_CORE_SCHEMA_VERSION)
+    return {
+      core: ["schema_version_too_old"],
+      full: [],
+      warnings: role.warnings,
+    };
+  const full =
+    guard.schemaVersion < ROBOT_SCHEMA_VERSION
+      ? ["schema_version_too_old"]
+      : [];
+  const pepper = await verifyPepperCheck(db, exclusionPepper);
+  if (pepper === "mismatch") {
+    await triggerStop(db, {
+      actorKind: "system",
+      actorRef: "robot:pepper_check",
+      reason: "pepper_mismatch",
+    }).catch(() => undefined);
+    await raiseAlert(db, {
+      kind: "pepper_mismatch",
+      dedupeKey: "pepper_mismatch",
+    }).catch(() => undefined);
+    return { core: ["pepper_mismatch"], full, warnings: role.warnings };
+  }
+  if (pepper === "unreadable")
+    return { core: ["pepper_check_unreadable"], full, warnings: role.warnings };
+  return { core: [], full, warnings: role.warnings };
 }
 
 export type RobotRuntimeOptions = ReadRobotConfigOptions & {
@@ -104,6 +271,8 @@ export type RobotRuntimeOptions = ReadRobotConfigOptions & {
   fetchImpl?: typeof fetch;
   /** Replaces the channel built from ROBOT_URGENT_ALERT_URL (memory channel of `pnpm robot:dev`, tests). */
   urgentChannel?: UrgentChannel;
+  /** Opens the robot's database (createRobotDb when deployed); absent, the passes skip. */
+  database?: RobotDbFactory;
 };
 
 export type RobotRuntime = {
@@ -113,23 +282,50 @@ export type RobotRuntime = {
 
 export function createRobotRuntime(options: RobotRuntimeOptions): RobotRuntime {
   const now = options.now ?? Date.now;
-  let current: { state: Promise<GateState>; startedAt: number } | null = null;
+  let current: {
+    state: Promise<GateState>;
+    startedAt: number;
+    refreshMs: number;
+  } | null = null;
   let channel: UrgentChannel | null = options.urgentChannel ?? null;
+
+  const urgentChannel = (report: RobotConfigReport) =>
+    (channel ??= createUrgentChannel({
+      url: report.config.urgentAlertUrl,
+      adminBaseUrl: report.config.adminBaseUrl,
+      fetchImpl: options.fetchImpl,
+      now,
+    }));
 
   const evaluate = async (): Promise<GateState> => {
     const report = readRobotConfig(options.env, options.context, {
       handoffPublicKey: options.handoffPublicKey,
     });
-    const state: GateState = { ...report, evaluatedAt: now() };
+    let state: GateState = { ...report, evaluatedAt: now(), db: null };
+    const { databaseUrl, exclusionPepper } = state.config;
+    if (state.core.ok && options.database && databaseUrl && exclusionPepper) {
+      let db: RobotDb | null = null;
+      try {
+        db = options.database(databaseUrl);
+      } catch (error) {
+        logError("[Robot] database client refused", error);
+      }
+      const checks = db
+        ? await databaseGate(db, exclusionPepper)
+        : { core: ["database_unreachable"], full: [], warnings: [] };
+      const core = [...state.core.codes, ...checks.core];
+      const full = [...state.full.codes, ...checks.full];
+      state = {
+        ...state,
+        core: { ok: core.length === 0, codes: core },
+        full: { ok: full.length === 0, codes: full },
+        warnings: [...state.warnings, ...checks.warnings],
+        db: core.length === 0 ? db : null,
+      };
+    }
     if (!state.core.ok) {
       console.error(`[Robot] refused to start: ${state.core.codes.join(", ")}`);
-      channel ??= createUrgentChannel({
-        url: state.config.urgentAlertUrl,
-        adminBaseUrl: state.config.adminBaseUrl,
-        fetchImpl: options.fetchImpl,
-        now,
-      });
-      await channel.send({
+      await urgentChannel(state).send({
         kind: "configuration_refused",
         reference: state.core.codes.join(","),
       });
@@ -140,14 +336,26 @@ export function createRobotRuntime(options: RobotRuntimeOptions): RobotRuntime {
   return {
     gates() {
       // Concurrent requests share one evaluation.
-      if (!current || now() - current.startedAt >= GATE_REFRESH_MS)
-        current = { state: evaluate(), startedAt: now() };
+      if (!current || now() - current.startedAt >= current.refreshMs) {
+        const entry = {
+          state: evaluate(),
+          startedAt: now(),
+          refreshMs: GATE_REFRESH_MS,
+        };
+        void entry.state.then(
+          state => {
+            if (isTransientRefusal(state)) entry.refreshMs = GATE_RETRY_MS;
+          },
+          () => undefined
+        );
+        current = entry;
+      }
       return current.state;
     },
     runPass(pass, state) {
       switch (pass) {
         case "tick":
-          return runTick(state);
+          return runTick(state, () => urgentChannel(state));
         case "work":
           return runWork(state, now);
         case "daily":

@@ -36,7 +36,7 @@ export default async function globalSetup() {
       `e2e: the database is in ${encoding}; create it in UTF8 (CREATE DATABASE … ENCODING 'UTF8' TEMPLATE template0)`
     );
   await pool.query(
-    "DROP SCHEMA IF EXISTS public CASCADE; DROP SCHEMA IF EXISTS drizzle CASCADE; CREATE SCHEMA public;"
+    "DROP SCHEMA IF EXISTS prospection CASCADE; DROP SCHEMA IF EXISTS public CASCADE; DROP SCHEMA IF EXISTS drizzle CASCADE; CREATE SCHEMA public;"
   );
   await migrate(drizzle(pool), {
     migrationsFolder: path.join(root, "drizzle/pg"),

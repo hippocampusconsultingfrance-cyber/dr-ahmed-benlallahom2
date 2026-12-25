@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { getTableConfig, PgTable } from "drizzle-orm/pg-core";
+import * as prospectionSchema from "../drizzle/prospectionSchema";
 import * as schema from "../drizzle/schema";
 
 const read = (relative: string) =>
@@ -25,15 +26,23 @@ function latestPgSnapshot(): Snapshot {
   ) as Snapshot;
 }
 
-const schemaTables = Object.values(schema as Record<string, unknown>)
-  .filter((value): value is PgTable => value instanceof PgTable)
-  .map(table => getTableConfig(table));
+const tablesOf = (module: Record<string, unknown>) =>
+  Object.values(module)
+    .filter((value): value is PgTable => value instanceof PgTable)
+    .map(table => getTableConfig(table));
+
+/** Les tables du site (drizzle/schema.ts). */
+const siteTables = tablesOf(schema);
+/** Toutes les tables que drizzle-kit suit : le site et le schéma prospection du robot. */
+const allTables = [...siteTables, ...tablesOf(prospectionSchema)];
+const snapshotKey = (table: (typeof allTables)[number]) =>
+  `${table.schema ?? "public"}.${table.name}`;
 
 describe("source de vérité des migrations Drizzle (M32)", () => {
-  it("fait écrire à drizzle-kit les migrations PostgreSQL dans drizzle/pg, depuis drizzle/schema.ts", async () => {
+  it("fait écrire à drizzle-kit les migrations PostgreSQL dans drizzle/pg, depuis drizzle/schema.ts et drizzle/prospectionSchema.ts", async () => {
     const { default: config } = await import("../drizzle.config");
     expect(config).toMatchObject({
-      schema: "./drizzle/schema.ts",
+      schema: ["./drizzle/schema.ts", "./drizzle/prospectionSchema.ts"],
       out: "./drizzle/pg",
       dialect: "postgresql",
     });
@@ -67,11 +76,11 @@ describe("source de vérité des migrations Drizzle (M32)", () => {
   it("couvre chaque table et chaque colonne de drizzle/schema.ts (sinon : pnpm db:generate)", () => {
     const snapshot = latestPgSnapshot();
     expect(snapshot.dialect).toBe("postgresql");
-    expect(schemaTables.length).toBeGreaterThanOrEqual(36);
+    expect(siteTables.length).toBeGreaterThanOrEqual(36);
 
     const missing: string[] = [];
-    for (const table of schemaTables) {
-      const snapshotTable = snapshot.tables[`public.${table.name}`];
+    for (const table of allTables) {
+      const snapshotTable = snapshot.tables[snapshotKey(table)];
       if (!snapshotTable) {
         missing.push(table.name);
         continue;
@@ -94,7 +103,7 @@ describe("source de vérité des migrations Drizzle (M32)", () => {
     ).toEqual([]);
 
     const extra = Object.keys(snapshot.tables).filter(
-      name => !schemaTables.some(table => `public.${table.name}` === name)
+      name => !allTables.some(table => snapshotKey(table) === name)
     );
     expect(extra).toEqual([]);
   });
@@ -164,7 +173,7 @@ describe("source de vérité des migrations Drizzle (M32)", () => {
   it("0004 pose chaque clé étrangère et CHECK du schéma NOT VALID puis VALIDATE, et ses index uniques sans supprimer de candidature (DATA-01, DATA-11)", () => {
     const migration = read("drizzle/pg/0004_integrity_constraints.sql");
     const statements = migration.split("--> statement-breakpoint");
-    const constraints = schemaTables.flatMap(table => [
+    const constraints = siteTables.flatMap(table => [
       ...table.foreignKeys.map(key => key.getName()),
       ...table.checks.map(check => check.name),
     ]);
@@ -247,8 +256,8 @@ describe("source de vérité des migrations Drizzle (M32)", () => {
       entries: { idx: number; tag: string }[];
     };
     expect(journal.entries.at(-1)).toMatchObject({
-      idx: 5,
-      tag: "0005_country_codes",
+      idx: 7,
+      tag: "0007_prospection_roles_rules",
     });
     const withoutIds = (file: string) => {
       const {

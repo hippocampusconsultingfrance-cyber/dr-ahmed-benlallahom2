@@ -6,6 +6,7 @@ import {
 } from "../../_core/scheduledJobMonitor";
 import { runWithProcessingDeadline } from "../../processingDeadline";
 import type { RobotContext, RobotEnv, RobotPass } from "../config";
+import { createRobotDb, type RobotDbFactory } from "../db/client";
 import {
   createRobotRuntime,
   PASS_BUDGET_MS,
@@ -51,6 +52,8 @@ export type RobotHandlersOptions = {
   fetchImpl?: typeof fetch;
   handoffPublicKey?: string | null;
   urgentChannel?: UrgentChannel;
+  /** Opens the robot's database: createRobotDb when deployed; absent (tests), passes skip. */
+  database?: RobotDbFactory;
   /** Replaces a pass (tests). */
   passes?: Partial<Record<RobotPass, PassRunner>>;
 };
@@ -94,6 +97,7 @@ export function createRobotHandlers(
     fetchImpl: options.fetchImpl,
     handoffPublicKey: options.handoffPublicKey,
     urgentChannel: options.urgentChannel,
+    database: options.database,
   });
 
   const refused = (state: GateState) =>
@@ -179,7 +183,11 @@ export function createRobotHandlers(
 /** The deployed handlers: process.env is read at the first request, never at import. */
 let deployed: RobotHandlers | null = null;
 const handlers = () =>
-  (deployed ??= createRobotHandlers({ env: process.env, context: "vercel" }));
+  (deployed ??= createRobotHandlers({
+    env: process.env,
+    context: "vercel",
+    database: createRobotDb,
+  }));
 
 export const tickGET: RobotHandler = request => handlers().tickGET(request);
 export const workGET: RobotHandler = request => handlers().workGET(request);

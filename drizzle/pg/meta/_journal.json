@@ -43,6 +43,20 @@
       "when": 1794141835459,
       "tag": "0005_country_codes",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1798154174914,
+      "tag": "0006_prospection_schema",
+      "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1798154176089,
+      "tag": "0007_prospection_roles_rules",
+      "breakpoints": true
     }
   ]
 }

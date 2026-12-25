@@ -30,6 +30,9 @@ const NON_SECRET_VARIABLES: Readonly<Record<string, string>> = {
   PATH: "executable search path",
   PORT: "local server port",
   VITEST: "set by vitest",
+  CI: "set by continuous integration: the PostgreSQL tests fail there instead of skipping",
+  REQUIRE_POSTGRES:
+    "local switch: the PostgreSQL tests fail instead of skipping (design § 9.2)",
   CHROMIUM: "browser path of the visual and browser tests",
   RUN_EXTERNAL_SECURITY_TESTS:
     "opt-in switch of tests that reach real services",
