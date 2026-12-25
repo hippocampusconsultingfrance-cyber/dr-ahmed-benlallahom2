@@ -369,7 +369,8 @@ describe("imbrications fautives, comme un navigateur", () => {
     const start = performance.now();
     for (const html of hostile) htmlVisibleText(html);
     expect(performance.now() - start).toBeLessThan(15_000);
-  });
+    // The bound above is the check: vitest's 5 s default would cut it first on a slower CI runner.
+  }, 30_000);
 
   it("reste linéaire avec un grand <style> et beaucoup d'éléments (règles indexées, travail borné)", () => {
     const half = 2 * 1024 * 1024;
@@ -391,7 +392,7 @@ describe("imbrications fautives, comme un navigateur", () => {
     expect(readings[0]!.discard).toBe("too_complex");
     expect(readings[1]!.text).toBe("vu");
     expect(readings[2]!.discard).toBe("too_complex");
-  });
+  }, 30_000);
 });
 
 describe("ce qu'un navigateur cache aussi", () => {

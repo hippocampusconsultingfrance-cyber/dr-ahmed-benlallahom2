@@ -76,7 +76,8 @@ describe("le site n’importe pas le robot et ne lit aucune de ses variables", (
       )
     );
     expect(found).toEqual([]);
-  });
+    // Reads every site file: close to vitest's 5 s default on a CI runner.
+  }, 30_000);
 
   it("ne lit aucune variable du robot", () => {
     const found = files.flatMap(file =>
@@ -87,7 +88,7 @@ describe("le site n’importe pas le robot et ne lit aucune de ses variables", (
       ).map(name => `${file}: ${name}`)
     );
     expect(found).toEqual([]);
-  });
+  }, 30_000);
 
   it("repère un import du robot et une variable du robot, sous chaque forme", () => {
     const variable = ["ROBOT", "DATABASE", "URL"].join("_");
