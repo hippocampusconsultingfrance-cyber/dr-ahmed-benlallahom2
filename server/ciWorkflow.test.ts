@@ -1406,21 +1406,19 @@ async function expectEslintLintsEverySource(options: ESLint.Options = {}) {
   const leftOut: string[] = [];
   const turnedDown = new Map<string, string>();
   for (const file of lintedFiles()) {
-    const config = (await eslint.calculateConfigForFile(file)) as
-      | Linter.Config
-      | undefined;
+    const config = await eslint.calculateConfigForFile(file);
     if (!config) {
       leftOut.push(file);
       continue;
     }
     const kind = path.extname(file);
     if (!recommendedByKind.has(kind)) {
-      const rules =
-        (
-          (await recommended.calculateConfigForFile(
-            `file${kind}`
-          )) as Linter.Config
-        ).rules ?? {};
+      const recommendedConfig = await recommended.calculateConfigForFile(
+        `file${kind}`
+      );
+      if (!recommendedConfig)
+        throw new Error(`eslint: no recommended configuration for ${kind}`);
+      const rules = recommendedConfig.rules ?? {};
       recommendedByKind.set(
         kind,
         Object.keys(rules).filter(name => ruleLevel(rules[name]) === 2)
