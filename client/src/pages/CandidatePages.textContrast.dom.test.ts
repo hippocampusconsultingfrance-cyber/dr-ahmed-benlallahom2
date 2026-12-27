@@ -91,9 +91,13 @@ function hexColor(hex: string): Paint {
   };
 }
 
-/** oklch(55.4% 0.046 257.417), oklch(0.66 0.2 25), #fff, rgba(8,145,178,0.26). */
+/**
+ * oklch(55.4% 0.046 257.417), oklch(0.66 0.2 25), oklch(98.5% 0 none), #fff, rgba(8,145,178,0.26).
+ * A hue `none` is a missing component, which CSS Color 4 converts as 0: Tailwind writes so the
+ * hue of its greys, which has no effect at chroma 0.
+ */
 function cssColor(value: string): Paint {
-  const oklch = /^oklch\(\s*([\d.]+)(%?)\s+([\d.]+)\s+([\d.]+)\s*\)$/.exec(
+  const oklch = /^oklch\(\s*([\d.]+)(%?)\s+([\d.]+)\s+([\d.]+|none)\s*\)$/.exec(
     value.trim()
   );
   if (oklch)
@@ -102,7 +106,7 @@ function cssColor(value: string): Paint {
         oklchToSrgb([
           Number(oklch[1]) / (oklch[2] ? 100 : 1),
           Number(oklch[3]),
-          Number(oklch[4]),
+          oklch[4] === "none" ? 0 : Number(oklch[4]),
         ]),
       ],
       alpha: 1,
