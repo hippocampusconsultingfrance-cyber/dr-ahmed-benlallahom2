@@ -410,6 +410,10 @@ describe("logError", () => {
     fresh.keepPasswordOutOfLogs(
       `postgresql://neondb_owner:${password}@ep-x.example.test/neondb`
     );
+    // One that ends with what reads as a scheme.
+    fresh.keepPasswordOutOfLogs(
+      "postgresql://robot_user:npg_Kx7Qm2Lp9Rhttps@ep-y.example.test/robot"
+    );
     const emails = (count: number) =>
       "camille.candidate@example.test ".repeat(count);
     for (const message of [
@@ -419,6 +423,9 @@ describe("logError", () => {
       // The read limit falls inside the password in use: what is glued before it goes too.
       `${emails(31)}${"y".repeat(11)} https://neondb_owner:${password}@ep-x.example.test/sql failed`,
       `${emails(31)}${"y".repeat(6)} jean.dupont+${password}@clinic.example.test`,
+      // An address or a password took the scheme of the URL split there.
+      `${emails(30)}${"y".repeat(33)} bob@clinic.fr.https://svcuser:othertoken123@host.example.test/x tail`,
+      `${emails(30)}${"y".repeat(36)} npg_Kx7Qm2Lp9Rhttps://svcuser:tok_live_abcdef@api.example.test/x`,
     ])
       fresh.logError("[Test] Read limit", new Error(message));
     // A body without spaces: only the address after the last quote goes.
@@ -427,17 +434,19 @@ describe("logError", () => {
       .join(",")}]}`;
     fresh.logError("[Test] Body", new Error(body));
     const messages = loggedLines().map(line => line.message);
-    expect(messages.slice(0, 4)).toEqual([
+    expect(messages.slice(0, 6)).toEqual([
       `${"[email] ".repeat(30)}${"y".repeat(41)}`,
       `${"[email] ".repeat(30)}${"y".repeat(29)}`,
       `${"[email] ".repeat(31)}${"y".repeat(11)} [redacted]`,
       `${"[email] ".repeat(31)}${"y".repeat(6)} [redacted]`,
+      `${"[email] ".repeat(30)}${"y".repeat(33)}`,
+      `${"[email] ".repeat(30)}${"y".repeat(36)} [redacted]`,
     ]);
-    expect(messages[4]).toBe(
+    expect(messages[6]).toBe(
       `{"name":"validation_error","to":[${'"[email]",'.repeat(19)}"`
     );
     expect(JSON.stringify(consoleError.mock.calls)).not.toMatch(
-      /jean|dupont|svc|synthetic|neondb_owner|npg_|longname/
+      /jean|dupont|svc|synthetic|neondb_owner|npg_|longname|othert|tok_/
     );
   });
 
@@ -471,6 +480,30 @@ describe("logError", () => {
     );
   });
 
+  it("coupe une URL qui porte des identifiants quand le mot de passe en usage y contient une barre oblique ou une espace", async () => {
+    vi.resetModules();
+    const fresh = await import("./logError");
+    fresh.keepPasswordOutOfLogs(
+      "postgresql://app_user:kept%2Fout%40password-1@db.example.test/app"
+    );
+    fresh.keepPasswordOutOfLogs(
+      "postgresql://robot_user:pa%20ss%20word9@db.example.test/robot"
+    );
+    for (const message of [
+      // The password's tail and the URL's host read as an address.
+      "webhook https://svc:kept/out@password-1@hooks.example.com/v1?sig=abc123 failed",
+      "redis error redis://default:pa ss word9@cache.example.com:6379/0 session=sess_abcdef123456 retry",
+    ])
+      fresh.logError("[Test] Credentials", new Error(message));
+    expect(loggedLines().map(line => line.message)).toEqual([
+      "webhook",
+      "redis error",
+    ]);
+    expect(JSON.stringify(consoleError.mock.calls)).not.toMatch(
+      /svc|default|kept|word9|hooks|sess_|sig=/
+    );
+  });
+
   it("trouve un repère collé au mot d’avant ou qui commence dans un mot de passe en usage, et un mot de passe donné par une clé préfixée ou entre guillemets", async () => {
     vi.resetModules();
     const fresh = await import("./logError");
@@ -487,6 +520,7 @@ describe("logError", () => {
       'Resend 422: {"email":"x","password":"other-synthetic-secret"}',
       "spawn psql failed: PGPASSWORD=other-synthetic-secret psql -h db",
       "config error db_password: other-synthetic-secret",
+      'Request failed: "{\\"email\\":\\"x\\",\\"password\\":\\"other-synthetic-secret\\"}"',
     ])
       fresh.logError("[Test] Marker", new Error(message));
     expect(loggedLines().map(line => line.message)).toEqual([
@@ -496,6 +530,7 @@ describe("logError", () => {
       'Resend 422: {"email":"x","',
       "spawn psql failed: PG",
       "config error db_",
+      'Request failed: "{\\"email\\":\\"x\\",\\"',
     ]);
     expect(JSON.stringify(consoleError.mock.calls)).not.toMatch(
       /synthetic|Glued|rams:|ord=/

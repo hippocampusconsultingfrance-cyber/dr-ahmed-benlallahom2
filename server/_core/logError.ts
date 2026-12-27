@@ -26,9 +26,10 @@ const MESSAGE_READ_LIMIT = 1_000;
 // in an invalid one); a URL of any other scheme with credentials
 // (https://user:token@…, REDIS_URL_rediss://…: from the start of the
 // scheme's run of characters, in linear time); a password given as a
-// keyword (password=…, PGPASSWORD=…, password: …, "password":…).
+// keyword (password=…, PGPASSWORD=…, password: …, "password":…, escaped
+// once more \"password\":…).
 const PRINTED_VALUES =
-  /params:|(?:neon-)?connection[\s_-]*string\s*[:=]|postgres(?:ql)?:\/\/|(?<![a-z0-9+.-])[a-z0-9+.-]+:\/\/[^\s/?#@]*@|password["']?\s*[:=]/i;
+  /params:|(?:neon-)?connection[\s_-]*string\s*[:=]|postgres(?:ql)?:\/\/|(?<![a-z0-9+.-])[a-z0-9+.-]+:\/\/[^\s/?#@]*@|password\\?["']?\s*[:=]/i;
 // A password shorter than this is not looked for alone in a message: it
 // would hide common words (local passwords such as « smoke »). Neon draws
 // passwords of 16 characters.
@@ -43,11 +44,12 @@ const WRITTEN_CREDENTIALS = /^\s*[a-z][a-z0-9+.-]*:\/\/([^/?#]*)@/i;
 const EMAIL_ADDRESS =
   /[^\s@<>()[\]"'`,;:/\\]+@[^\s@<>()[\]"'`,;:/\\]+\.[a-z]{2,}/gi;
 // What a word that the read limit splits can end with, its addresses and
-// passwords already marks (counted as characters of either): a URL up to its
-// credentials, or an address, a part of 64 characters at most (RFC 5321)
-// after a character that ends one, then its domain.
+// passwords already marks (\uE000, \uE001: characters of a scheme or of an
+// address here): a URL up to its credentials, whatever mark took its
+// scheme; or a run of 64 characters at most (an address's local part, RFC
+// 5321) after a character that ends one, then the domain after its @.
 const SPLIT_PIECE =
-  /(?:(?<![a-z0-9+.-])[a-z0-9+.-]+:\/\/[^\s/?#@]*|(?<![^\s@<>()[\]"'`,;:/\\])[^\s@<>()[\]"'`,;:/\\]{1,64}(?:@[^\s@<>()[\]"'`,;:/\\]{0,255})?)$/i;
+  /(?:(?<![a-z0-9+.\uE000\uE001-])[a-z0-9+.\uE000\uE001-]+:\/\/[^\s/?#@]*|(?<![^\s@<>()[\]"'`,;:/\\])[^\s@<>()[\]"'`,;:/\\]{1,64}(?:@[^\s@<>()[\]"'`,;:/\\]{0,255})?)$/i;
 
 const requestLogStorage = new AsyncLocalStorage<{ vercelId?: string }>();
 
@@ -108,7 +110,25 @@ export function keepPasswordOutOfLogs(connectionString: string): void {
 // a password if one is among them.
 type Hidden = { start: number; stop: number; mark: string };
 
-function hiddenParts(message: string, read: string): Hidden[] {
+function merged(parts: Hidden[]): Hidden[] {
+  const sorted = [...parts].sort((a, b) => a.start - b.start);
+  const runs: Hidden[] = [];
+  for (const part of sorted) {
+    const last = runs.at(-1);
+    if (last && part.start <= last.stop) {
+      last.stop = Math.max(last.stop, part.stop);
+      if (part.mark === KEPT_OUT_MARK) last.mark = KEPT_OUT_MARK;
+    } else runs.push({ ...part });
+  }
+  return runs;
+}
+
+// The passwords in use where they start within what is read, and these
+// with the addresses read.
+function hiddenParts(
+  message: string,
+  read: string
+): { passwords: Hidden[]; hidden: Hidden[] } {
   const parts: Hidden[] = [];
   for (const password of keptOutPasswords) {
     // An occurrence that starts within what is read ends before this.
@@ -124,34 +144,26 @@ function hiddenParts(message: string, read: string): Hidden[] {
         mark: KEPT_OUT_MARK,
       });
   }
+  const passwords = merged(parts);
   for (const address of read.matchAll(EMAIL_ADDRESS))
     parts.push({
       start: address.index,
       stop: address.index + address[0].length,
       mark: EMAIL_MARK,
     });
-  parts.sort((a, b) => a.start - b.start);
-  const merged: Hidden[] = [];
-  for (const part of parts) {
-    const last = merged.at(-1);
-    if (last && part.start <= last.stop) {
-      last.stop = Math.max(last.stop, part.stop);
-      if (part.mark === KEPT_OUT_MARK) last.mark = KEPT_OUT_MARK;
-    } else merged.push({ ...part });
-  }
-  return merged;
+  return { passwords, hidden: merged(parts) };
 }
 
 function safeMessage(message: string): string {
   const read = message.slice(0, MESSAGE_READ_LIMIT);
-  const hidden = hiddenParts(message, read);
+  const { passwords, hidden } = hiddenParts(message, read);
   // Where the values printed start, looked for in the message as written,
-  // and with the passwords in use blanked (length kept: one that holds a
-  // space or a slash must not hide the credentials of a URL): the earlier.
+  // and with the passwords in use alone blanked (length kept: one that holds
+  // a space or a slash must not hide the credentials of a URL, nor an
+  // address its tail and the URL's host make): the earlier.
   let blanked = "";
   let from = 0;
-  for (const { start, stop, mark } of hidden) {
-    if (mark !== KEPT_OUT_MARK) continue;
+  for (const { start, stop } of passwords) {
     const blankedStop = Math.min(stop, read.length);
     blanked += `${read.slice(from, start)}${"\u0001".repeat(blankedStop - start)}`;
     from = blankedStop;
@@ -163,17 +175,18 @@ function safeMessage(message: string): string {
       .filter(at => at >= 0)
   );
   let end = Number.isFinite(printedAt) ? printedAt : read.length;
-  // A password or an address that the cut, or the read limit, would split
-  // goes whole, as its mark, and the cut moves just after it (they are
-  // apart: one at most). Otherwise, cut before what was printed, and the
-  // spaces or the bracket that open it.
+  // A password or an address that the cut would split, or a password that
+  // the read limit splits, goes whole, as its mark, and the cut moves just
+  // after it (they are apart: one at most). Otherwise, cut before what was
+  // printed, and the spaces or the bracket that open it.
   const split = hidden.find(({ start, stop }) => start < end && end < stop);
   if (split) end = split.stop;
   else if (Number.isFinite(printedAt))
     while (end > 0 && /[\s([{]/.test(read[end - 1])) end--;
   // Each part that starts before the cut goes whole, as its mark; `marked`
-  // is the same text, of the same length, with a password's mark as \u0001
-  // and an address's as \u0002.
+  // is the same text, of the same length, with a password's mark as \uE000
+  // and an address's as \uE001 (private use: one written in the message
+  // can only make more of it hidden).
   let shown = "";
   let marked = "";
   from = 0;
@@ -181,16 +194,16 @@ function safeMessage(message: string): string {
     if (start >= end) break;
     const before = message.slice(from, start);
     shown += `${before}${mark}`;
-    marked += `${before}${(mark === KEPT_OUT_MARK ? "\u0001" : "\u0002").repeat(mark.length)}`;
+    marked += `${before}${(mark === KEPT_OUT_MARK ? "\uE000" : "\uE001").repeat(mark.length)}`;
     from = stop;
   }
   const rest = message.slice(from, Math.max(from, end));
   shown += rest;
   marked += rest;
-  // The read limit split the last word kept: what it ends with, a piece of an
-  // address or of a URL's credentials that no pattern recognizes any more,
-  // is left out as soon as it starts within the characters kept, or becomes
-  // the mark when a password in use is among it.
+  // The read limit split the last word kept: what it ends with that could be
+  // a piece of an address or of a URL's credentials no pattern recognizes
+  // any more (SPLIT_PIECE) is left out as soon as it starts within the
+  // characters kept, or becomes the mark when a password in use is among it.
   const splitAtReadLimit =
     end > read.length ||
     (end === read.length &&
@@ -200,7 +213,7 @@ function safeMessage(message: string): string {
   if (splitAtReadLimit) {
     const piece = marked.search(SPLIT_PIECE);
     if (piece >= 0 && piece < MESSAGE_LIMIT)
-      shown = marked.slice(piece).includes("\u0001")
+      shown = marked.slice(piece).includes("\uE000")
         ? `${shown.slice(0, piece)}${KEPT_OUT_MARK}`
         : shown.slice(0, piece).trimEnd();
   }
