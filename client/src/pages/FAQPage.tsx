@@ -15,7 +15,7 @@ import {
   CircleHelp,
   ShieldCheck,
 } from "lucide-react";
-import { useState } from "react";
+import { useId, useState } from "react";
 import { Link } from "wouter";
 import { getFaqContent, type FaqLocale } from "./faqContent";
 
@@ -25,6 +25,9 @@ export default function FAQPage() {
   // Réponses gardées dans la page, repliées ou non, pour les moteurs de recherche ; `hidden` les
   // masque et les retire de la lecture tant que leur question est fermée (SEOP-03).
   const [openEntry, setOpenEntry] = useState("");
+  // Radix ne relie plus une question fermée à sa réponse (aria-controls seulement une fois
+  // ouverte) : la réponse restant dans la page, chaque question la nomme toujours, ouverte ou non.
+  const answerIdPrefix = useId();
 
   return (
     <div className="min-h-screen bg-background text-foreground">
@@ -85,12 +88,14 @@ export default function FAQPage() {
                 <AccordionItem key={entry.question} value={`faq-${index}`}>
                   <AccordionTrigger
                     headingLevel={2}
+                    aria-controls={`${answerIdPrefix}-answer-${index}`}
                     className="py-5 text-base text-foreground hover:no-underline"
                   >
                     {entry.question}
                   </AccordionTrigger>
                   <AccordionContent
                     forceMount
+                    id={`${answerIdPrefix}-answer-${index}`}
                     hidden={openEntry !== `faq-${index}`}
                     className="max-w-3xl text-base leading-relaxed text-muted-foreground"
                   >
