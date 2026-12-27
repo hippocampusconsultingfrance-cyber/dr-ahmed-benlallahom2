@@ -44,9 +44,8 @@ vi.mock("@/lib/trpc", () => ({
   },
 }));
 
-const { default: SecurityOperationsTab } = await import(
-  "./SecurityOperationsTab"
-);
+const { default: SecurityOperationsTab } =
+  await import("./SecurityOperationsTab");
 
 const createdAt = new Date("2026-10-26T07:51:00Z");
 const event = (

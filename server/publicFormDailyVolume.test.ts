@@ -321,9 +321,8 @@ describe("seuil quotidien global : demandes gardées, effets coûteux coupés (A
   });
 
   it("coupe les accusés de brief employeur au-delà de leur plafond du jour, et le dit une seule fois au propriétaire (REC-12)", async () => {
-    const { countClientBriefAcknowledgement } = await import(
-      "./publicFormAcknowledgements"
-    );
+    const { countClientBriefAcknowledgement } =
+      await import("./publicFormAcknowledgements");
     const counted: boolean[] = [];
     for (let index = 1; index <= 52; index += 1)
       counted.push(await countClientBriefAcknowledgement());

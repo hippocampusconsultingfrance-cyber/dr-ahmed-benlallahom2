@@ -546,11 +546,7 @@ const fitsColumn = (text: string) =>
   Buffer.byteLength(text, "utf8") <= IMPORT_CSV_MAX_BYTES;
 
 export type ImportOutcome =
-  | "done"
-  | "refused"
-  | "missing"
-  | "forward_pending"
-  | "interrupted";
+  "done" | "refused" | "missing" | "forward_pending" | "interrupted";
 export type ImportRun = {
   outcome: ImportOutcome;
   /** forward_pending : le code de l'échec de transmission. */

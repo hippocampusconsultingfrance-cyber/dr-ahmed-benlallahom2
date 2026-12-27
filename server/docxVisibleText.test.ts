@@ -640,12 +640,10 @@ describe("DOCX : texte que sa place peut couper (IA-01)", () => {
         paragraph("") +
           table(
             9000,
-            FAKE.flatMap(
-              (line): Array<[string, string]> => [
-                ["", paragraph(line)],
-                ["", cover],
-              ]
-            )
+            FAKE.flatMap((line): Array<[string, string]> => [
+              ["", paragraph(line)],
+              ["", cover],
+            ])
           ),
       ],
       [
@@ -2292,13 +2290,10 @@ describe("DOCX : texte que sa place peut couper (IA-01)", () => {
             exact(300),
             runs(
               "",
-              ...Array.from(
-                { length: 6 },
-                (): Array<[string, string]> => [
-                  ["MMMM ", font(first)],
-                  ["eeee ", font(second)],
-                ]
-              ).flat(),
+              ...Array.from({ length: 6 }, (): Array<[string, string]> => [
+                ["MMMM ", font(first)],
+                ["eeee ", font(second)],
+              ]).flat(),
               ["Fin.", font(first)]
             ),
           ],

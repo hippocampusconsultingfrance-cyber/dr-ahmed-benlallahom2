@@ -87,9 +87,8 @@ vi.mock("@/lib/trpc", () => {
 const { default: BookingPage, bookingContent } = await import("./BookingPage");
 const { getBookingFormCopy } = await import("@/lib/publicFormCopy");
 const { TurnstileWidget } = await import("@/components/TurnstileWidget");
-const { default: BookingLegalNotice } = await import(
-  "@/components/BookingLegalNotice"
-);
+const { default: BookingLegalNotice } =
+  await import("@/components/BookingLegalNotice");
 const { default: Footer } = await import("@/components/Footer");
 const { SEOHead } = await import("@/components/SEOHead");
 

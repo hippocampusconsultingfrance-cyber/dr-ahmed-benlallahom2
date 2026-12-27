@@ -25,9 +25,8 @@ vi.mock("./_core/notification", () => ({
 
 const { runSecurityPostureReview } = await import("./scheduledJobs");
 const { notifyOwner } = await import("./_core/notification");
-const { AI_ANALYSIS_BILLING_UNAVAILABLE_ERROR } = await import(
-  "./recruitmentAnalysis"
-);
+const { AI_ANALYSIS_BILLING_UNAVAILABLE_ERROR } =
+  await import("./recruitmentAnalysis");
 
 const HOUR_MS = 60 * 60 * 1000;
 

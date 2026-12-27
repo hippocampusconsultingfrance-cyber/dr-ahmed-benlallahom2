@@ -111,12 +111,10 @@ export async function runRecruitmentProcessingWorker(
     processDueCvGoogleDriveExports,
     recoverStaleCvGoogleDriveExportJobs,
   } = await import("./googleDriveExport");
-  const { retryDueFailedCvConfirmationEmails } = await import(
-    "./recruitmentEmailTrace"
-  );
-  const { retryPendingGoogleDriveErasures } = await import(
-    "./recruitmentErasure"
-  );
+  const { retryDueFailedCvConfirmationEmails } =
+    await import("./recruitmentEmailTrace");
+  const { retryPendingGoogleDriveErasures } =
+    await import("./recruitmentErasure");
 
   const analysisRecovery = await recoverStaleCvAnalysisJobs();
   const driveRecovery = await recoverStaleCvGoogleDriveExportJobs();

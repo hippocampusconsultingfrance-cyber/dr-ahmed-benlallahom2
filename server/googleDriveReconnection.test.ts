@@ -80,9 +80,8 @@ const {
   requeueGoogleDriveExportsAfterReconnection,
   saveGoogleDriveConnection,
 } = await import("./googleDriveExport");
-const { retryPendingGoogleDriveErasures } = await import(
-  "./recruitmentErasure"
-);
+const { retryPendingGoogleDriveErasures } =
+  await import("./recruitmentErasure");
 const { appRouter } = await import("./routers");
 
 let memory: MemoryPg;

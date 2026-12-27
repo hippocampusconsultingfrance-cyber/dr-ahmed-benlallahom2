@@ -112,9 +112,8 @@ vi.mock("@/lib/trpc", () => {
 });
 
 const { default: AdminDashboard } = await import("./AdminDashboard");
-const { default: AppointmentsTab } = await import(
-  "@/components/AppointmentsTab"
-);
+const { default: AppointmentsTab } =
+  await import("@/components/AppointmentsTab");
 const { default: ContactsTab } = await import("@/components/ContactsTab");
 const { default: GdprTab } = await import("@/components/GdprTab");
 

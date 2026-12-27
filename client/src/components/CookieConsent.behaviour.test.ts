@@ -28,9 +28,8 @@ const {
   cookieCopy,
   openCookiePreferences,
 } = await import("./CookieConsent");
-const { COOKIE_CONSENT_STORAGE_KEY, createCookieConsent } = await import(
-  "./cookieConsentState"
-);
+const { COOKIE_CONSENT_STORAGE_KEY, createCookieConsent } =
+  await import("./cookieConsentState");
 const { Dialog, DialogContent } = await import("@/components/ui/dialog");
 const { default: WhatsAppButton } = await import("./WhatsAppButton");
 

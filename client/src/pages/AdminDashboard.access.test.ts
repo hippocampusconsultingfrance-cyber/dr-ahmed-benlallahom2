@@ -79,17 +79,14 @@ vi.mock("@/lib/trpc", () => ({
 
 const { default: AdminDashboard } = await import("./AdminDashboard");
 const { default: OverviewTab } = await import("@/components/OverviewTab");
-const { default: AppointmentsTab } = await import(
-  "@/components/AppointmentsTab"
-);
+const { default: AppointmentsTab } =
+  await import("@/components/AppointmentsTab");
 const { default: ContactsTab } = await import("@/components/ContactsTab");
 const { default: GdprTab } = await import("@/components/GdprTab");
-const { default: AdminConfigurationBanner } = await import(
-  "@/components/AdminConfigurationBanner"
-);
-const { default: MedicalQuestionsAdminTab } = await import(
-  "@/components/MedicalQuestionsAdminTab"
-);
+const { default: AdminConfigurationBanner } =
+  await import("@/components/AdminConfigurationBanner");
+const { default: MedicalQuestionsAdminTab } =
+  await import("@/components/MedicalQuestionsAdminTab");
 // Candidatures is loaded on demand: the dashboard mounts its lazy component.
 const { RecruitmentTab } = await import("./adminLazyTabs");
 const { SignInButton } = await import("@clerk/react");

@@ -14,16 +14,13 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 // de thème et de langue.
 const { default: Navigation } = await import("./Navigation");
 const { ThemeProvider } = await import("@/contexts/ThemeContext");
-const { LanguageProvider, useLanguage } = await import(
-  "@/contexts/LanguageContext"
-);
+const { LanguageProvider, useLanguage } =
+  await import("@/contexts/LanguageContext");
 const { englishSuggestionCopy } = await import("./LanguageMenu");
-const { HIGH_READABILITY_STORAGE_KEY } = await import(
-  "@/contexts/readabilityPreference"
-);
-const { navigationAccessibilityCopy } = await import(
-  "./navigationAccessibilityCopy"
-);
+const { HIGH_READABILITY_STORAGE_KEY } =
+  await import("@/contexts/readabilityPreference");
+const { navigationAccessibilityCopy } =
+  await import("./navigationAccessibilityCopy");
 const { contentEn } = await import("@/data/content-en");
 const { contentFr } = await import("@/data/content-fr");
 

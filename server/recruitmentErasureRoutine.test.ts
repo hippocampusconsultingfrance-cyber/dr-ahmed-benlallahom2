@@ -647,9 +647,8 @@ describe("effacement RGPD complet d’un dossier candidat", () => {
     ]);
 
     // A retention run within two minutes leaves it alone: the attempt may still be running.
-    const { runRecruitmentRetentionCleanup } = await import(
-      "./recruitmentRetention"
-    );
+    const { runRecruitmentRetentionCleanup } =
+      await import("./recruitmentRetention");
     await expect(
       runRecruitmentRetentionCleanup("vercel-cron", {
         dependencies: dependencies(),

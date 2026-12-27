@@ -50,12 +50,7 @@ import { PARIS_TIME_ZONE } from "@shared/parisTime";
  * started), « Tout afficher » for every one, or a payment status.
  */
 type AppointmentListFilter =
-  | "useful"
-  | "all"
-  | "pending"
-  | "completed"
-  | "failed"
-  | "refunded";
+  "useful" | "all" | "pending" | "completed" | "failed" | "refunded";
 
 const LIST_FILTERS: AppointmentListFilter[] = [
   "useful",

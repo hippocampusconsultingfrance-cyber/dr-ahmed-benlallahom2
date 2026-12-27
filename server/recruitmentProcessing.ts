@@ -98,10 +98,7 @@ type CvPipelineInput = {
   cvSizeBytes: number;
   fileChecksum: string | null;
   fileValidationStatus:
-    | "quarantined"
-    | "accepted"
-    | "rejected"
-    | "validation_failed";
+    "quarantined" | "accepted" | "rejected" | "validation_failed";
   trackingId: string;
   firstName: string;
   lastName: string;

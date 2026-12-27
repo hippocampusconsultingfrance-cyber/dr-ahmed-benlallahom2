@@ -54,9 +54,8 @@ vi.mock("@/lib/trpc", () => {
   };
 });
 
-const { default: CandidateDocumentsAdminTab } = await import(
-  "./CandidateDocumentsAdminTab"
-);
+const { default: CandidateDocumentsAdminTab } =
+  await import("./CandidateDocumentsAdminTab");
 
 /** The text of the document's « points to verify » line. */
 function flagsLine(language: typeof view.language) {

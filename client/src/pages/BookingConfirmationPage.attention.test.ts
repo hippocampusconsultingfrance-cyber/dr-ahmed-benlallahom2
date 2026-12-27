@@ -40,9 +40,8 @@ vi.mock("@/lib/trpc", () => ({
   },
 }));
 
-const { default: BookingConfirmationPage, confirmationContent } = await import(
-  "./BookingConfirmationPage"
-);
+const { default: BookingConfirmationPage, confirmationContent } =
+  await import("./BookingConfirmationPage");
 const { siteConfig } = await import("@/data/site-config");
 
 afterEach(() => {

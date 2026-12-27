@@ -51,9 +51,7 @@ export type CheckoutCompletionResult = {
 };
 
 export type UnconfirmablePaymentReason =
-  | "session_mismatch"
-  | "already_paid_other_session"
-  | "hold_released";
+  "session_mismatch" | "already_paid_other_session" | "hold_released";
 
 const INVALID_WEBHOOK = { error: "Invalid webhook" } as const;
 

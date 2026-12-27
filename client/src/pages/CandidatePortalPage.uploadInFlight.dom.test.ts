@@ -73,9 +73,8 @@ vi.mock("@/components/TurnstileWidget", () => ({
   },
 }));
 
-const { default: CandidatePortalPage, candidatePortalCopy } = await import(
-  "./CandidatePortalPage"
-);
+const { default: CandidatePortalPage, candidatePortalCopy } =
+  await import("./CandidatePortalPage");
 const languages = ["fr", "en", "de", "zh"] as const;
 
 type Deferred = {

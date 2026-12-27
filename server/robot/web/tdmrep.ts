@@ -30,12 +30,7 @@ export const TDMREP_MAX_BYTES = 64 * 1024;
 type TdmRule = { location: string; reserved: boolean };
 
 export type TdmBasis =
-  | "rules"
-  | "none"
-  | "unreadable"
-  | "unavailable"
-  | "transient"
-  | "skipped";
+  "rules" | "none" | "unreadable" | "unavailable" | "transient" | "skipped";
 
 export type TdmPolicy = {
   basis: TdmBasis;

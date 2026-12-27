@@ -304,11 +304,7 @@ const initialBrief: BriefFormState = {
 
 /** Required fields of the brief, in the order they appear on the form. */
 type EmployerField =
-  | "organizationName"
-  | "contactName"
-  | "email"
-  | "specialtyNeeded"
-  | "country";
+  "organizationName" | "contactName" | "email" | "specialtyNeeded" | "country";
 const employerFieldId = (field: EmployerField) => `employer-${field}`;
 
 /** Required fields left empty, and an email that is not an address, in the order of the form. */

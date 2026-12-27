@@ -55,8 +55,7 @@ async function captureResendEmails(
         `emails:preview sends nothing: request to ${url.host} refused`
       );
     const body = JSON.parse(String(init.body)) as
-      | ResendMessage
-      | ResendMessage[];
+      ResendMessage | ResendMessage[];
     const messages = Array.isArray(body) ? body : [body];
     captured.push(...messages);
     const answer = Array.isArray(body)
@@ -80,23 +79,19 @@ export async function renderEmailPreviews(): Promise<PreviewEmail[]> {
   // Resend's client needs a key to be built; none reaches Resend, whatever the environment holds.
   process.env.RESEND_API_KEY = "re_emails_preview_never_sent";
   const notifications = await import("../server/_core/notifications");
-  const { buildOwnerNotificationEmail } = await import(
-    "../server/_core/notification"
-  );
+  const { buildOwnerNotificationEmail } =
+    await import("../server/_core/notification");
   const {
     sendMedicalQuestionAcknowledgementEmail,
     sendMedicalQuestionResponseEmail,
     buildMedicalQuestionOwnerNotification,
   } = await import("../server/medicalQuestionEmails");
-  const { sendPublicFormAcknowledgement } = await import(
-    "../server/publicFormAcknowledgements"
-  );
-  const { buildClientBriefOwnerNotification } = await import(
-    "../server/clientBriefNotification"
-  );
-  const { buildGdprRequestOwnerNotification } = await import(
-    "../server/gdprRequestNotification"
-  );
+  const { sendPublicFormAcknowledgement } =
+    await import("../server/publicFormAcknowledgements");
+  const { buildClientBriefOwnerNotification } =
+    await import("../server/clientBriefNotification");
+  const { buildGdprRequestOwnerNotification } =
+    await import("../server/gdprRequestNotification");
 
   const emails: PreviewEmail[] = [];
   const add = (name: string, language: Language, email: ResendMessage) =>

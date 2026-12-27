@@ -83,9 +83,8 @@ vi.mock("@/lib/trpc", () => ({
   },
 }));
 
-const { default: BookingConfirmationPage, confirmationContent } = await import(
-  "./BookingConfirmationPage"
-);
+const { default: BookingConfirmationPage, confirmationContent } =
+  await import("./BookingConfirmationPage");
 const { siteConfig } = await import("@/data/site-config");
 const copy = confirmationContent.fr;
 
@@ -190,9 +189,8 @@ describe("page de confirmation de réservation", () => {
   });
 
   it("affiche l’information légale de réservation et le pied de page", async () => {
-    const { default: BookingLegalNotice } = await import(
-      "@/components/BookingLegalNotice"
-    );
+    const { default: BookingLegalNotice } =
+      await import("@/components/BookingLegalNotice");
     const { default: Footer } = await import("@/components/Footer");
     view.status = CONFIRMED;
     vi.stubGlobal("window", {

@@ -31,11 +31,7 @@ import { toast } from "sonner";
 const MIN_PRIVATE_RESPONSE_LENGTH = 20;
 
 type MedicalQuestionStatus =
-  | "submitted"
-  | "drafting"
-  | "answered"
-  | "published"
-  | "rejected";
+  "submitted" | "drafting" | "answered" | "published" | "rejected";
 
 /**
  * ADM-01: the tab opens on the questions to answer (new and drafts), oldest

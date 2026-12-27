@@ -45,9 +45,8 @@ vi.mock("wouter", async () => {
 const { default: AboutSection } = await import("./components/AboutSection");
 const { default: Footer } = await import("./components/Footer");
 const { default: Navigation } = await import("./components/Navigation");
-const { default: ServicesSection } = await import(
-  "./components/ServicesSection"
-);
+const { default: ServicesSection } =
+  await import("./components/ServicesSection");
 const { default: VenturePage } = await import("./pages/VenturePage");
 const { venturesFr } = await import("./data/ventures-fr");
 const { venturesEn } = await import("./data/ventures-en");

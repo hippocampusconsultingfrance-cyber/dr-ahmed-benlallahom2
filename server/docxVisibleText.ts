@@ -437,7 +437,7 @@ const FIELD_NUMBER_FORMATS: Record<
 const DATE_NAME_LENGTH = 18;
 function pictureLength(picture: string) {
   let length = 0;
-  for (let at = 0; at < picture.length; ) {
+  for (let at = 0; at < picture.length;) {
     const rest = picture.slice(at);
     const quoted = /^'([^']*)'?/.exec(rest);
     const meridiem = /^(am\/pm|a\/p)/i.exec(rest);
@@ -689,7 +689,7 @@ function withoutComments(text: string) {
   let copied = 0;
   let dataCloses = true;
   let commentsClose = true;
-  for (let at = text.indexOf("<!"); at !== -1; ) {
+  for (let at = text.indexOf("<!"); at !== -1;) {
     let end = -1;
     let data = "";
     if (dataCloses && text.startsWith("<![CDATA[", at)) {
@@ -2855,13 +2855,7 @@ const WIDE_CHARACTER = new RegExp(
 );
 /** Kinds of characters of different widths (LAYOUTS). */
 type CharacterKind =
-  | "capital"
-  | "figure"
-  | "letter"
-  | "punctuation"
-  | "sign"
-  | "space"
-  | "wide";
+  "capital" | "figure" | "letter" | "punctuation" | "sign" | "space" | "wide";
 const NARROW_PUNCTUATION = /^[.,:;'"!|()[\]{}`-]$/;
 const CHARACTER_KINDS: Array<[RegExp, CharacterKind]> = [
   [new RegExp("^\\s$", "u"), "space"],
@@ -3450,7 +3444,7 @@ function familyOf(name: string) {
   if (heavyName(name)) return undefined;
   /** The words after the family read so far, glued (ExtraBold read as Extra and Bold). */
   let words = "";
-  for (let end = name.length; end > 0; ) {
+  for (let end = name.length; end > 0;) {
     let start = end;
     while (start > 0 && !NAME_SEPARATOR.test(name[start - 1]!)) start -= 1;
     let cut = start;
@@ -4909,7 +4903,6 @@ function resolveStyle(
   for (
     let current: string | undefined = start;
     current !== undefined && !onPath.has(current);
-
   ) {
     const merged = styles.resolved.get(current);
     if (merged) {
@@ -4958,10 +4951,7 @@ const SEVERITY: Record<Visibility, number> = {
  * with it, nests too deep to be read (`nested`, DOCX_MAX_NESTING_DEPTH).
  */
 export type DocxUnverifiableReason =
-  | "drawing"
-  | "layout"
-  | "layout_unfinished"
-  | "nested";
+  "drawing" | "layout" | "layout_unfinished" | "nested";
 /** A verdict, and why when unverifiable. */
 type Judgement = { verdict: Visibility; reason?: DocxUnverifiableReason };
 const VISIBLE: Judgement = { verdict: "visible" };
@@ -5313,7 +5303,7 @@ function textOffsets(
   let first = 0;
   let last = 0;
   let unit = 0;
-  for (let index = 0; index < raw.length; ) {
+  for (let index = 0; index < raw.length;) {
     const code = raw.charCodeAt(index);
     if (
       code === LESS &&
@@ -5602,7 +5592,7 @@ function cutInvisibleRuns(
   /** How many of these indices of the stack are below `at`. */
   const countBelow = (indices: number[], at: number) => {
     let low = 0;
-    for (let high = indices.length; low < high; ) {
+    for (let high = indices.length; low < high;) {
       const middle = (low + high) >> 1;
       if (indices[middle]! < at) low = middle + 1;
       else high = middle;
@@ -6117,7 +6107,7 @@ function cutInvisibleRuns(
     // The cells of unknown width holding the text, out to one of known width or to what holds their tables; then each from the outermost.
     const cells: Array<{ cell: Frame; table?: Frame }> = [];
     let width: Pair;
-    for (let at = index; ; ) {
+    for (let at = index; ;) {
       const frame = stack[at];
       if (frame?.width) {
         width = frame.width;
@@ -6239,7 +6229,7 @@ function cutInvisibleRuns(
       rows: Pair;
     }> = [];
     let limit: Pair;
-    for (let at = index; ; ) {
+    for (let at = index; ;) {
       const frame = stack[at]!;
       if (frame.limit) {
         limit = frame.limit;
@@ -6524,7 +6514,7 @@ function cutInvisibleRuns(
       const column = start + line.x;
       // The first stop past the text, in the stops in order.
       let low = 0;
-      for (let high = stops.length; low < high; ) {
+      for (let high = stops.length; low < high;) {
         const middle = (low + high) >> 1;
         if (stops[middle]![0] > column + 0.01) high = middle;
         else low = middle + 1;
@@ -6857,7 +6847,7 @@ function cutInvisibleRuns(
       if (budget.units <= 0) return Number.POSITIVE_INFINITY;
       if (measure.several) measure.chooseFonts(text, 0, text.length);
       let width = 0;
-      for (let at = 0; at < text.length; ) {
+      for (let at = 0; at < text.length;) {
         const code = text.codePointAt(at)!;
         at += code > 0xffff ? 2 : 1;
         width += measure.advance(MOST, code);
@@ -7239,7 +7229,7 @@ function cutInvisibleRuns(
           let widest = -1;
           for (let font = 0; font < fonts.length; font += 1) {
             let width = 0;
-            for (let at = from; at < to; ) {
+            for (let at = from; at < to;) {
               const code = text.codePointAt(at)!;
               at += code > 0xffff ? 2 : 1;
               const shown = effective.capitals ? upperCase(code) : code;
@@ -7316,7 +7306,7 @@ function cutInvisibleRuns(
     let stretch = 1;
     if (effective.fitText !== undefined && text.length) {
       let measured = 0;
-      for (let at = 0; at < text.length; ) {
+      for (let at = 0; at < text.length;) {
         const code = text.codePointAt(at)!;
         at += code > 0xffff ? 2 : 1;
         measured += advance(MOST, code);
@@ -7400,7 +7390,7 @@ function cutInvisibleRuns(
     }> = [];
     /** Where the passage stops being laid out, the work allowed spent, and whether a word starts there. */
     let stopped: { unit: number; word: boolean } | undefined;
-    passage: for (let unit = 0; unit < text.length; ) {
+    passage: for (let unit = 0; unit < text.length;) {
       const space = breaksLine(text.charCodeAt(unit));
       let end = unit;
       let width = 0;
@@ -9499,7 +9489,7 @@ function withoutTagCharacters(xml: string) {
       });
   let result = "";
   let copied = 0;
-  for (let at = xml.indexOf("<"); at !== -1; ) {
+  for (let at = xml.indexOf("<"); at !== -1;) {
     result += clean(xml.slice(copied, at));
     let end: number;
     if (xml.startsWith("<![CDATA[", at)) {

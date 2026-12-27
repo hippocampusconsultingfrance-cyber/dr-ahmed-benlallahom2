@@ -49,9 +49,8 @@ vi.mock("@/lib/trpc", () => ({
 vi.mock("./TurnstileWidget", () => ({ TurnstileWidget: () => null }));
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: toastError } }));
 
-const { default: GDPRRequestForm, gdprRequestCopy } = await import(
-  "./GDPRRequestForm"
-);
+const { default: GDPRRequestForm, gdprRequestCopy } =
+  await import("./GDPRRequestForm");
 
 const SERVER_MESSAGE = "Texte français écrit par le serveur.";
 /** Alert of a field refused for its characters, as the pages show it in each language. */

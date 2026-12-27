@@ -1276,9 +1276,8 @@ describe("ABUS-03 — l’alerte « Échec d’envoi » que Resend ne prend pas 
   });
 
   it("l’effacement RGPD du patient ferme l’alerte en file et l’email, sans garder l’adresse refusée", async () => {
-    const { closeErasedPatientFulfillment } = await import(
-      "./appointmentFulfillment"
-    );
+    const { closeErasedPatientFulfillment } =
+      await import("./appointmentFulfillment");
     const { id } = seedAppointment("APTALERT0004");
     seedJob(id, "owner", { status: "completed", attempts: 1 });
     seedJob(id, "confirmation");
@@ -1333,9 +1332,8 @@ describe("ABUS-03 — l’alerte « Échec d’envoi » que Resend ne prend pas 
   });
 
   it("l’alerte en file qui abandonne, ou dont le dernier essai est interrompu, ne garde pas l’adresse refusée ; un essai interrompu avant la fin la garde", async () => {
-    const { recoverStaleAppointmentFulfillmentJobs } = await import(
-      "./appointmentFulfillment"
-    );
+    const { recoverStaleAppointmentFulfillmentJobs } =
+      await import("./appointmentFulfillment");
     const refusedAddress = "aptalert0006@example.test";
     const { id } = seedAppointment("APTALERT0006");
     seedJob(id, "owner", { status: "completed", attempts: 1 });

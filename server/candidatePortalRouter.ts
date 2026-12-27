@@ -289,8 +289,7 @@ const turnstileInput = z.object({
 async function logCandidateEmailDelivery(input: {
   candidateId: number;
   category:
-    | "candidate_verification_delivery"
-    | "candidate_password_reset_delivery";
+    "candidate_verification_delivery" | "candidate_password_reset_delivery";
   outcome: "allowed" | "failed";
   ipHash: string | null;
   providerMessageId?: string;

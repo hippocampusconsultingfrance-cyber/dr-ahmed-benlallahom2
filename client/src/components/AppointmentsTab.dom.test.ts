@@ -38,9 +38,8 @@ vi.mock("sonner", () => ({
   toast: { success: vi.fn(), error: vi.fn(), info: vi.fn(), warning: vi.fn() },
 }));
 vi.mock("@/lib/trpc", async () => {
-  const { useQueries, useQuery, useQueryClient } = await import(
-    "@tanstack/react-query"
-  );
+  const { useQueries, useQuery, useQueryClient } =
+    await import("@tanstack/react-query");
   /** The server's rule (server/routers/admin/appointments.ts): held, failed, or pending without a payment. */
   const abandoned = (row: Row) =>
     row.appointmentStatus === "held" ||

@@ -16,10 +16,7 @@ import { sequencerErrorCode, type SequencerPort } from "./port";
  * séquenceur (double geste).
  */
 export type PauseOutcome =
-  | "paused"
-  | "not_stopped"
-  | "already_paused"
-  | "sequencer_unconfigured";
+  "paused" | "not_stopped" | "already_paused" | "sequencer_unconfigured";
 
 export async function propagateStop(
   db: RobotDb,

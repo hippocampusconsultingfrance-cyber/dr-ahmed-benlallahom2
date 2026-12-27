@@ -48,11 +48,7 @@
  */
 
 export type PdfUnverifiableReason =
-  | "faint"
-  | "font"
-  | "image"
-  | "unfinished"
-  | "unmatched";
+  "faint" | "font" | "image" | "unfinished" | "unmatched";
 export type PdfVisibilityFindings = {
   invisibleText: string[];
   unverifiableText: Array<{
@@ -505,13 +501,11 @@ export async function visibleTextContent(
       const font = fontOf(item.fontName);
       // The height of the item, and its width per character: a Type3 font keeps its scale in its own
       // matrix, which pdf.js applies to the height of the item but not to its horizontal scale.
-      if (
-        !(
-          along > 0 &&
-          up / viewport.scale >= MIN_FONT_SIZE_PT &&
-          item.width / item.str!.length >= MIN_ADVANCE_PT
-        )
-      ) {
+      if (!(
+        along > 0 &&
+        up / viewport.scale >= MIN_FONT_SIZE_PT &&
+        item.width / item.str!.length >= MIN_ADVANCE_PT
+      )) {
         for (const char of chars) if (!char.space) char.status = "invisible";
         continue;
       }
@@ -1116,14 +1110,12 @@ export async function visibleTextContent(
     for (const run of silentRuns) {
       const box = run
         .map(found => found.box)
-        .reduce(
-          (left, right): Box => [
-            Math.min(left[0], right[0]),
-            Math.min(left[1], right[1]),
-            Math.max(left[2], right[2]),
-            Math.max(left[3], right[3]),
-          ]
-        );
+        .reduce((left, right): Box => [
+          Math.min(left[0], right[0]),
+          Math.min(left[1], right[1]),
+          Math.max(left[2], right[2]),
+          Math.max(left[3], right[3]),
+        ]);
       silentBoxes.push({
         box,
         chars: run.flatMap(found => found.chars),

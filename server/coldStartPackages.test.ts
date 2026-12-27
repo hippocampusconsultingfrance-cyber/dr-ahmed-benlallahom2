@@ -189,9 +189,8 @@ describe("svix introuvable au premier évènement Resend (EXPL-15)", () => {
     const error = vi
       .spyOn(console, "error")
       .mockImplementation(() => undefined);
-    const { registerResendWebhookRoute: register } = await import(
-      "./routes/resendWebhook"
-    );
+    const { registerResendWebhookRoute: register } =
+      await import("./routes/resendWebhook");
     const app = express();
     register(app);
     const listening = await listen(app as never);

@@ -96,9 +96,8 @@ vi.mock("@/lib/trpc", () => ({
 const { default: AdminDashboard } = await import("@/pages/AdminDashboard");
 const { default: OverviewTab } = await import("./OverviewTab");
 const { default: AppointmentsTab } = await import("./AppointmentsTab");
-const { default: MedicalQuestionsAdminTab } = await import(
-  "./MedicalQuestionsAdminTab"
-);
+const { default: MedicalQuestionsAdminTab } =
+  await import("./MedicalQuestionsAdminTab");
 const { default: ContactsTab } = await import("./ContactsTab");
 const { default: GdprTab } = await import("./GdprTab");
 // Candidatures and Missions are loaded on demand: the dashboard mounts their lazy components.

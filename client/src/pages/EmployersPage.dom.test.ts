@@ -10,9 +10,8 @@ import {
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 // Page Employeurs montée par React dans un DOM, dans chacune des quatre langues.
-const { default: EmployersPage, employerCopy } = await import(
-  "./EmployersPage"
-);
+const { default: EmployersPage, employerCopy } =
+  await import("./EmployersPage");
 const { ThemeProvider } = await import("@/contexts/ThemeContext");
 const { LanguageProvider } = await import("@/contexts/LanguageContext");
 const { siteConfig } = await import("@/data/site-config");

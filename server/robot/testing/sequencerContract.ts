@@ -36,8 +36,7 @@ export type SequencerContractSubject = {
   }): Promise<boolean>;
   /** null quand l'adaptateur ne reçoit pas de webhook. */
   signWebhook:
-    | ((events: SequencerEvent[], at: Date) => SequencerWebhookRequest)
-    | null;
+    ((events: SequencerEvent[], at: Date) => SequencerWebhookRequest) | null;
 };
 
 type Register = (name: string, run: () => Promise<void>) => void;

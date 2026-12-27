@@ -152,12 +152,7 @@ export type NormalizedCertification = {
 export type NormalizedLanguage = {
   language: string;
   proficiency:
-    | "basic"
-    | "working"
-    | "professional"
-    | "fluent"
-    | "native"
-    | "unknown";
+    "basic" | "working" | "professional" | "fluent" | "native" | "unknown";
   evidence: string;
   sourceLocation: string;
   confidence: number;
@@ -407,8 +402,7 @@ export type CvExtractionResult = {
 
 /** Why text was set aside without being counted as hidden: see pdfVisibleText, and docxVisibleText for `drawing`, `layout`, `layout_unfinished` and `nested`. */
 export type UnverifiableTextReason =
-  | PdfUnverifiableReason
-  | DocxUnverifiableReason;
+  PdfUnverifiableReason | DocxUnverifiableReason;
 
 export type InvisibleTextSummary = {
   characters: number;
@@ -457,8 +451,8 @@ export function unverifiableTextRequiresReview(
   const unverifiable = invisibleText?.unverifiable;
   return Boolean(
     unverifiable &&
-      unverifiable.characters > INVISIBLE_TEXT_REVIEW_THRESHOLD &&
-      unverifiable.share >= UNVERIFIABLE_TEXT_REVIEW_SHARE
+    unverifiable.characters > INVISIBLE_TEXT_REVIEW_THRESHOLD &&
+    unverifiable.share >= UNVERIFIABLE_TEXT_REVIEW_SHARE
   );
 }
 
@@ -2000,17 +1994,15 @@ export function normalizeRecruitmentAnalysis(
         ) === index
     )
     .filter(item => contradictionMatchesDeclaredContext(item, declared))
-    .map(
-      (item): CvContradiction => ({
-        ...markEvidence(
-          item,
-          sourceText,
-          [item.documentValue],
-          declared.extractionConfidence
-        ),
-        ...transcriptionMark(item.sourceLocation),
-      })
-    );
+    .map((item): CvContradiction => ({
+      ...markEvidence(
+        item,
+        sourceText,
+        [item.documentValue],
+        declared.extractionConfidence
+      ),
+      ...transcriptionMark(item.sourceLocation),
+    }));
   const evidenceExperiences = distinctExperiencesByFact(normalizedExperiences);
   const allEvidence = distinctEvidence([
     ...evidenceExperiences,

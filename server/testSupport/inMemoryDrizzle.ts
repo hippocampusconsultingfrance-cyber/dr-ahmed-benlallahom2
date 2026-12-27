@@ -1023,8 +1023,8 @@ class InsertQuery extends Thenable<Row[] | { rowCount: number; rows: Row[] }> {
     // An explicit target names one constraint; without one, any unique constraint conflicts.
     const constraints = this.conflict.target.length
       ? [
-          this.conflict.target.map(
-            column => meta.columnsByDbName.get(column.name)!
+          this.conflict.target.map(column =>
+            meta.columnsByDbName.get(column.name)!
           ),
         ]
       : meta.uniqueKeys.filter(

@@ -34,9 +34,8 @@ vi.mock("@/lib/trpc", () => ({
 const { default: TestimonialsPage } = await import("./TestimonialsPage");
 const { ThemeProvider } = await import("@/contexts/ThemeContext");
 const { LanguageProvider } = await import("@/contexts/LanguageContext");
-const { navigationAccessibilityCopy } = await import(
-  "@/components/navigationAccessibilityCopy"
-);
+const { navigationAccessibilityCopy } =
+  await import("@/components/navigationAccessibilityCopy");
 
 afterEach(() => {
   cleanup();

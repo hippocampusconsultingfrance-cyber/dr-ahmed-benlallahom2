@@ -3,9 +3,8 @@ import { describe, expect, it } from "vitest";
 // The page itself (environments, CV picker, sending) is used in VvipOffshorePage.application.test.ts.
 describe("candidature VVIP — erreurs publiques", () => {
   it("maps safe server errors to an actionable localized message", async () => {
-    const { vvipOffshoreCopy, vvipSubmissionErrorMessage } = await import(
-      "./VvipOffshorePage"
-    );
+    const { vvipOffshoreCopy, vvipSubmissionErrorMessage } =
+      await import("./VvipOffshorePage");
     const cvRefused = {
       error:
         "Le contenu du CV ne correspond pas à un document PDF ou DOCX valide. Réenregistrez votre CV en DOCX ou imprimez-le en PDF depuis votre navigateur, puis réessayez.",

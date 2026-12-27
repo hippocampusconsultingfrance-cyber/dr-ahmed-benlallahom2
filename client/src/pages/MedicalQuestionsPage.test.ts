@@ -2,9 +2,8 @@ import { describe, expect, it } from "vitest";
 
 describe("page de questions médicales — confirmation", () => {
   it("ne promet l’accusé de réception par email que s’il est parti (ABUS-01)", async () => {
-    const { medicalQuestionSuccessBody } = await import(
-      "./MedicalQuestionsPage"
-    );
+    const { medicalQuestionSuccessBody } =
+      await import("./MedicalQuestionsPage");
     const emailWords = {
       fr: /email/i,
       en: /email/i,
@@ -27,9 +26,8 @@ describe("page de questions médicales — confirmation", () => {
 
 describe("page de questions médicales — refus de l’envoi", () => {
   it("distingue le plafond d’envois par connexion d’un anti-robot à renouveler (MAIL-01)", async () => {
-    const { medicalQuestionSubmitError } = await import(
-      "./MedicalQuestionsPage"
-    );
+    const { medicalQuestionSubmitError } =
+      await import("./MedicalQuestionsPage");
     expect(medicalQuestionSubmitError("TOO_MANY_REQUESTS")).toBe(
       "tooManyRequests"
     );

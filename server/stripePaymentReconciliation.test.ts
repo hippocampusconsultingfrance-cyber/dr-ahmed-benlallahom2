@@ -193,15 +193,12 @@ vi.mock("./invoiceNumbering", () => ({
 const { createApp } = await import("./_core/index");
 const { appRouter } = await import("./routers");
 const { refundAppointmentPayment } = await import("./appointmentAdminActions");
-const { paymentStatusPageFulfillment } = await import(
-  "./appointmentPublicStatus"
-);
-const { KEPT_HOLD_RECHECK_MS, bookingHoldSettlementFulfillment } = await import(
-  "./appointmentHolds"
-);
-const { pauseWithinDeadline, waitFitsDeadline } = await import(
-  "./processingDeadline"
-);
+const { paymentStatusPageFulfillment } =
+  await import("./appointmentPublicStatus");
+const { KEPT_HOLD_RECHECK_MS, bookingHoldSettlementFulfillment } =
+  await import("./appointmentHolds");
+const { pauseWithinDeadline, waitFitsDeadline } =
+  await import("./processingDeadline");
 const { generateInvoicePDF } = await import("./invoice");
 const {
   APPOINTMENT_FULFILLMENT_STALE_AFTER_MS,
@@ -1568,9 +1565,8 @@ describe("RES-06 — remboursements et contestations faits dans Stripe", () => {
   });
 
   it("n’écrit pas au patient d’un rendez-vous anonymisé remboursé dans Stripe, le dit au médecin et ne relance que son alerte (RGPD-12)", async () => {
-    const { retryAppointmentFulfillment } = await import(
-      "./appointmentFulfillment"
-    );
+    const { retryAppointmentFulfillment } =
+      await import("./appointmentFulfillment");
     const appointmentDate = new Date(Date.now() - 48 * HOUR);
     // Reduced to its accounting record by an erasure (anonymisedAppointmentFields).
     const { id } = seedAppointment({
@@ -1839,9 +1835,8 @@ describe("RES-06 — remboursements et contestations faits dans Stripe", () => {
   });
 
   it("met en file l’email au patient d’un remboursement fait depuis le tableau de bord pendant une panne, le réessaie et ne l’envoie qu’une fois (EXPL-02)", async () => {
-    const { listAppointmentDeliveriesToHandle } = await import(
-      "./appointmentFulfillment"
-    );
+    const { listAppointmentDeliveriesToHandle } =
+      await import("./appointmentFulfillment");
     seedAppointment(paid);
     emails.sendRefundConfirmationEmail.mockRejectedValue(
       new Error("refund_email_failed")
@@ -1928,9 +1923,8 @@ describe("RES-06 — remboursements et contestations faits dans Stripe", () => {
 
   it("met en file à la relivraison les envois d’un remboursement enregistré dont la mise en file avait échoué", async () => {
     // Remboursement enregistré par une livraison interrompue juste après la mise à jour.
-    const { STRIPE_UNCONFIRMED_REFUND_CANCELLATION_REASON } = await import(
-      "./appointmentPaymentWebhook"
-    );
+    const { STRIPE_UNCONFIRMED_REFUND_CANCELLATION_REASON } =
+      await import("./appointmentPaymentWebhook");
     seedAppointment({
       paymentStatus: "refunded",
       appointmentStatus: "cancelled",

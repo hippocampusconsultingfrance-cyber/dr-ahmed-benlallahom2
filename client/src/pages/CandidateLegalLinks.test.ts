@@ -86,17 +86,14 @@ vi.mock("@/lib/trpc", () => {
   };
 });
 
-const { default: CandidateAccessPage, candidateAccessCopy } = await import(
-  "./CandidateAccessPage"
-);
+const { default: CandidateAccessPage, candidateAccessCopy } =
+  await import("./CandidateAccessPage");
 const { default: CandidateVerifyPage } = await import("./CandidateVerifyPage");
-const { default: CandidateResetPasswordPage } = await import(
-  "./CandidateResetPasswordPage"
-);
+const { default: CandidateResetPasswordPage } =
+  await import("./CandidateResetPasswordPage");
 const { default: CandidatePortalPage } = await import("./CandidatePortalPage");
-const { candidateLegalFooterCopy, candidateLegalLinks } = await import(
-  "../components/CandidateLegalFooter"
-);
+const { candidateLegalFooterCopy, candidateLegalLinks } =
+  await import("../components/CandidateLegalFooter");
 const { siteConfig } = await import("@/data/site-config");
 
 function render(page: () => unknown, search = "") {

@@ -30,9 +30,8 @@ const turnstile = vi.hoisted(() => ({
   removed: [] as string[],
 }));
 
-const { TurnstileWidget, TurnstileLoadError } = await import(
-  "./TurnstileWidget"
-);
+const { TurnstileWidget, TurnstileLoadError } =
+  await import("./TurnstileWidget");
 const { getTurnstileWidgetCopy } = await import("@/lib/publicFormCopy");
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- the props of any element of the tree, read and called as each test needs

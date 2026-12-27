@@ -93,9 +93,8 @@ vi.mock("./googleDriveExport", async importOriginal => ({
 const { appRouter } = await import("./routers");
 const { retryCvConfirmationEmail } = await import("./recruitmentEmailTrace");
 const { eraseCandidateApplication } = await import("./recruitmentErasure");
-const { enqueueCvAnalysis, processDueCvAnalysisJobs } = await import(
-  "./recruitmentProcessing"
-);
+const { enqueueCvAnalysis, processDueCvAnalysisJobs } =
+  await import("./recruitmentProcessing");
 const { processDueCvGoogleDriveExports, retryCvGoogleDriveExport } =
   await import("./googleDriveExport");
 
@@ -236,9 +235,8 @@ describe("effacement RGPD d’une candidature", () => {
   });
 
   it("dit à l’administrateur qu’un effacement interrompu est partiel et repris automatiquement, et non une erreur interne (DATA-08)", async () => {
-    const { CandidateErasureInterruptedError } = await import(
-      "./recruitmentErasure"
-    );
+    const { CandidateErasureInterruptedError } =
+      await import("./recruitmentErasure");
     const consoleError = vi
       .spyOn(console, "error")
       .mockImplementation(() => undefined);

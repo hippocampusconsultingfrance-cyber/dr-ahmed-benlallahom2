@@ -142,9 +142,8 @@ describe("vérification Turnstile côté serveur, dans tous les environnements",
   it("ignore TURNSTILE_EXTRA_HOSTNAMES en production Vercel, et le dit une seule fois dans les journaux (SECU-02)", async () => {
     // A fresh module: the warning is logged once per server.
     vi.resetModules();
-    const { verifyCandidateTurnstile: verify } = await import(
-      "./candidateTurnstile"
-    );
+    const { verifyCandidateTurnstile: verify } =
+      await import("./candidateTurnstile");
     const preview = "dr-ahmed-git-lot5-hippocampus.vercel.app";
     vi.stubEnv("TURNSTILE_EXTRA_HOSTNAMES", preview);
     vi.stubEnv("VERCEL_ENV", "production");

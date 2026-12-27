@@ -1251,9 +1251,8 @@ async function runJob(id: number) {
             ? "refused"
             : "pending";
       const patientDataErased = hasErasedPatientData(appointment);
-      const { buildStripeRefundAlert } = await import(
-        "./appointmentPaymentWebhook"
-      );
+      const { buildStripeRefundAlert } =
+        await import("./appointmentPaymentWebhook");
       await waitForJobSendSlot();
       const delivered = await notifyOwner(
         buildStripeRefundAlert({

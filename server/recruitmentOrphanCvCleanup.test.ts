@@ -77,9 +77,8 @@ vi.mock("./recruitmentRetention", () => ({
 }));
 
 const { createApp } = await import("./_core/index");
-const { removeOrphanApplicationCvFiles } = await import(
-  "./recruitmentOrphanCvCleanup"
-);
+const { removeOrphanApplicationCvFiles } =
+  await import("./recruitmentOrphanCvCleanup");
 
 let baseUrl = "";
 let close: () => Promise<void> = async () => undefined;

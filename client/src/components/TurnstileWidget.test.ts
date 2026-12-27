@@ -11,9 +11,8 @@ vi.mock("@/contexts/LanguageContext", () => ({
   useLanguage: () => ({ language: view.language }),
 }));
 
-const { TurnstileLoadError, TurnstileWidget } = await import(
-  "./TurnstileWidget"
-);
+const { TurnstileLoadError, TurnstileWidget } =
+  await import("./TurnstileWidget");
 const languages = ["fr", "en", "de", "zh"] as const;
 const french = publicFormCopy.turnstile.fr;
 

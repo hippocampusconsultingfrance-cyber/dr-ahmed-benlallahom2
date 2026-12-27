@@ -104,9 +104,8 @@ vi.mock("@/lib/trpc", async () => {
   };
 });
 
-const { default: SecurityOperationsTab, SECURITY_LOG_PAGE_SIZE } = await import(
-  "./SecurityOperationsTab"
-);
+const { default: SecurityOperationsTab, SECURITY_LOG_PAGE_SIZE } =
+  await import("./SecurityOperationsTab");
 
 const createdAt = new Date("2026-11-12T09:30:00Z");
 const event = (

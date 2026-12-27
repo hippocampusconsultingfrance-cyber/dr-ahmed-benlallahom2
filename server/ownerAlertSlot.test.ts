@@ -15,12 +15,7 @@ process.env.CANDIDATE_AUTH_PEPPER ||= TEST_PEPPER;
 // « taken_5xx » : Resend prend l’email mais répond 500 ; « network » : la
 // requête n’atteint pas Resend (réseau, délai dépassé).
 type Outcome =
-  | "ok"
-  | "rate_limited"
-  | "down"
-  | "quota"
-  | "taken_5xx"
-  | "network";
+  "ok" | "rate_limited" | "down" | "quota" | "taken_5xx" | "network";
 const RESEND_KEY_RETENTION_MS = 24 * 60 * 60 * 1000;
 const state = vi.hoisted(() => ({
   db: null as unknown,
@@ -122,12 +117,10 @@ vi.mock("./db", () => ({ getDb: async () => state.db }));
 const { bookingChallengeRequired } = await import("./appointmentHoldAbuse");
 const { countPublicFormDailyVolume, PUBLIC_FORM_DAILY_VOLUME_THRESHOLDS } =
   await import("./publicFormRateLimit");
-const { logSecurityEvent, OWNER_ALERT_RETRY_AFTER_FAILURE_MS } = await import(
-  "./candidateSecurity"
-);
-const { notifyOwnerOfAiAnalysisUnavailable } = await import(
-  "./recruitmentProcessing"
-);
+const { logSecurityEvent, OWNER_ALERT_RETRY_AFTER_FAILURE_MS } =
+  await import("./candidateSecurity");
+const { notifyOwnerOfAiAnalysisUnavailable } =
+  await import("./recruitmentProcessing");
 
 const MINUTE = 60_000;
 const HELD_SLOTS_TITLE =

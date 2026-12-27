@@ -5,11 +5,7 @@ import { trpc } from "@/lib/trpc";
 import { downloadInvoicePdf } from "./invoicePdfDownload";
 
 export type AppointmentDeliveryJob =
-  | "confirmation"
-  | "invoice"
-  | "owner"
-  | "refund"
-  | "refund_owner";
+  "confirmation" | "invoice" | "owner" | "refund" | "refund_owner";
 export type AppointmentDeliveryState =
   | "sent"
   | "failed"
@@ -21,9 +17,7 @@ export type AppointmentDeliveryState =
   | "not_sent"
   | "bounced";
 export type AppointmentDeliveryNotSentReason =
-  | "appointment_past"
-  | "not_paid"
-  | "patient_data_erased";
+  "appointment_past" | "not_paid" | "patient_data_erased";
 export type AppointmentDeliveryView = {
   jobType: AppointmentDeliveryJob;
   state: AppointmentDeliveryState;

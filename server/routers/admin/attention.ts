@@ -20,9 +20,8 @@ export const adminAttentionProcedure = adminProcedure.query(async () => {
       code: "INTERNAL_SERVER_ERROR",
       message: "Base de données indisponible.",
     });
-  const { listAppointmentDeliveriesToHandle } = await import(
-    "../../appointmentFulfillment"
-  );
+  const { listAppointmentDeliveriesToHandle } =
+    await import("../../appointmentFulfillment");
   const deliveries = await listAppointmentDeliveriesToHandle();
   // Same rule as isUnconfirmedPaidAppointment (server/appointmentAdminActions.ts).
   const unconfirmed = and(

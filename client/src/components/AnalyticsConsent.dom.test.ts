@@ -5,12 +5,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 // Mesure d'audience montée par React, l'adresse suivie par wouter comme dans le navigateur :
 // chargée après accord sur le site public, jamais sur /admin ni /candidate (ADM-16).
-const { default: AnalyticsConsent, ANALYTICS_SCRIPT_ID } = await import(
-  "./AnalyticsConsent"
-);
-const { COOKIE_CONSENT_STORAGE_KEY, createCookieConsent } = await import(
-  "./cookieConsentState"
-);
+const { default: AnalyticsConsent, ANALYTICS_SCRIPT_ID } =
+  await import("./AnalyticsConsent");
+const { COOKIE_CONSENT_STORAGE_KEY, createCookieConsent } =
+  await import("./cookieConsentState");
 const { COOKIE_CONSENT_CHANGE_EVENT } = await import("./analyticsConsentLogic");
 
 const script = () =>

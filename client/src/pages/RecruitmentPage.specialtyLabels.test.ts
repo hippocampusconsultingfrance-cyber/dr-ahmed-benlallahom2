@@ -14,9 +14,8 @@ vi.mock("@/components/Footer", () => ({ default: () => null }));
 vi.mock("@/components/SEOHead", () => ({ SEOHead: () => null }));
 
 const { default: RecruitmentPage } = await import("./RecruitmentPage");
-const { recruitmentSpecialtyCategories } = await import(
-  "./recruitmentSpecialties"
-);
+const { recruitmentSpecialtyCategories } =
+  await import("./recruitmentSpecialties");
 
 function render(language: "fr" | "en" | "de" | "zh") {
   view.language = language;

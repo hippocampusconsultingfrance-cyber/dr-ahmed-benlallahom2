@@ -96,9 +96,8 @@ vi.mock("./Candidate360Dialog", () => ({
   },
 }));
 vi.mock("@/lib/trpc", async () => {
-  const { useMutation, useQuery, useQueryClient } = await import(
-    "@tanstack/react-query"
-  );
+  const { useMutation, useQuery, useQueryClient } =
+    await import("@tanstack/react-query");
   const breakdown = {
     specialty: 35,
     mobility: 0,

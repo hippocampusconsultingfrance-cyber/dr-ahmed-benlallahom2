@@ -4,9 +4,8 @@ import { act, cleanup, render } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 // Héros de l'accueil monté par React dans un DOM, avec le vrai contexte de langue.
-const { default: HeroSection, HERO_ROLE_INTERVAL_MS } = await import(
-  "./HeroSection"
-);
+const { default: HeroSection, HERO_ROLE_INTERVAL_MS } =
+  await import("./HeroSection");
 const { LanguageProvider } = await import("@/contexts/LanguageContext");
 const { contentFr } = await import("@/data/content-fr");
 const { contentEn } = await import("@/data/content-en");

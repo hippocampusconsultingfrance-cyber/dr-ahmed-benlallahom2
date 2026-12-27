@@ -87,8 +87,7 @@ export function adminFilterContains(
 
 /** A list's name: its first and last name columns, or the one column holding the whole name. */
 type AdminSearchNames =
-  | { firstName: AnyColumn; lastName: AnyColumn }
-  | { fullName: AnyColumn };
+  { firstName: AnyColumn; lastName: AnyColumn } | { fullName: AnyColumn };
 
 /**
  * Condition of the admin search on these columns, undefined without search:

@@ -845,9 +845,8 @@ describe("DATA-01 — une action faite au-dehors dont la ligne d'audit est refus
     expect([state.queued, state.analysed]).toEqual([[id], [id]]);
 
     // Already running, nothing was queued nor analysed.
-    const { enqueueCvAnalysis, processDueCvAnalysisJobs } = await import(
-      "./recruitmentProcessing"
-    );
+    const { enqueueCvAnalysis, processDueCvAnalysisJobs } =
+      await import("./recruitmentProcessing");
     vi.mocked(enqueueCvAnalysis).mockResolvedValueOnce({
       queued: false,
       accelerated: false,

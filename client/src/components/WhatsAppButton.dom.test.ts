@@ -5,9 +5,8 @@ import { afterEach, describe, expect, it } from "vitest";
 
 // Bouton WhatsApp monté par React à côté d'un formulaire de la page, comme celui de contact de
 // l'accueil : il s'efface pendant la saisie et revient ensuite (PUB-12).
-const { default: WhatsAppButton, whatsappCopy } = await import(
-  "./WhatsAppButton"
-);
+const { default: WhatsAppButton, whatsappCopy } =
+  await import("./WhatsAppButton");
 const { LanguageProvider } = await import("@/contexts/LanguageContext");
 
 afterEach(() => {

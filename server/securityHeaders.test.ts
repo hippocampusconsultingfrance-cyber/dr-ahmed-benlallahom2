@@ -36,9 +36,8 @@ vi.mock("@clerk/express", () => ({
 }));
 
 const { createApp } = await import("./_core/index");
-const { OBSERVED_INLINE_SCRIPT_HASHES } = await import(
-  "./_core/contentSecurityPolicy"
-);
+const { OBSERVED_INLINE_SCRIPT_HASHES } =
+  await import("./_core/contentSecurityPolicy");
 
 const vercel = JSON.parse(
   readFileSync(resolve(process.cwd(), "vercel.json"), "utf8")

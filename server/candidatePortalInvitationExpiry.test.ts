@@ -54,9 +54,8 @@ vi.mock("./_core/notifications", async importOriginal => ({
 }));
 
 const { candidatePortalRouter } = await import("./candidatePortalRouter");
-const { sendCvApplicationConfirmationEmail } = await import(
-  "./_core/notifications"
-);
+const { sendCvApplicationConfirmationEmail } =
+  await import("./_core/notifications");
 type Api = ReturnType<typeof candidatePortalRouter.createCaller>;
 const client = () =>
   new CandidateClient<Api>(

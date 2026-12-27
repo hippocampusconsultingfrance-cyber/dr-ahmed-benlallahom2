@@ -38,11 +38,7 @@ export type UrgentAlertPayload = {
 };
 
 export type UrgentSendOutcome =
-  | "sent"
-  | "unconfigured"
-  | "throttled"
-  | "refused"
-  | "failed";
+  "sent" | "unconfigured" | "throttled" | "refused" | "failed";
 
 export interface UrgentChannel {
   send(alert: UrgentAlert): Promise<UrgentSendOutcome>;

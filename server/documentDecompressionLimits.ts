@@ -659,7 +659,7 @@ export function assertPdfDecompressionWithinLimits(
   // Start of the raw bytes not yet in `parts`.
   let searchedFrom = 0;
   const reachedByValue = valueReachFinder(dictionaries.values);
-  for (let at = source.indexOf("stream"); at !== -1; ) {
+  for (let at = source.indexOf("stream"); at !== -1;) {
     const lineEnd = nextLineEnd(at + 6);
     // No end of line left: no keyword further on starts stream data either.
     if (lineEnd === -1) break;

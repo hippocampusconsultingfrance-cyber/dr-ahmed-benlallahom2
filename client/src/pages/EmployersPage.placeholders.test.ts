@@ -49,9 +49,8 @@ describe("aides de saisie Employeurs", () => {
   it.each(["fr", "en", "de", "zh"] as const)(
     "donne les exemples de l’établissement, du responsable et des certifications dans la langue de la page (REC-04, %s)",
     async language => {
-      const { default: EmployersPage, employerCopy } = await import(
-        "./EmployersPage"
-      );
+      const { default: EmployersPage, employerCopy } =
+        await import("./EmployersPage");
       const t = employerCopy[language];
       view.language = language;
       const html = renderToStaticMarkup(createElement(EmployersPage)).replace(

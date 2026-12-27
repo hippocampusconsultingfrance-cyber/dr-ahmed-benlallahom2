@@ -34,8 +34,10 @@ describe("écarts du rapprochement (shared/prospection/reconciliation.ts)", () =
     // Aucune clé ne dépasse la colonne gap_key.
     const longest = Math.max(...GAP_KINDS.map(kind => kind.length));
     expect(
-      gapKey(GAP_KINDS.find(kind => kind.length === longest)!, "A".repeat(40))
-        .length
+      gapKey(
+        GAP_KINDS.find(kind => kind.length === longest)!,
+        "A".repeat(40)
+      ).length
     ).toBeLessThanOrEqual(GAP_KEY_MAX_LENGTH);
   });
 

@@ -27,10 +27,7 @@ import {
  *   tells them apart.
  */
 export type ResendDeliveryFailureCode =
-  | "provider_rejected"
-  | "delivery_exception"
-  | "rate_limited"
-  | "quota";
+  "provider_rejected" | "delivery_exception" | "rate_limited" | "quota";
 
 type ResendError = { name?: string; statusCode?: number | null };
 

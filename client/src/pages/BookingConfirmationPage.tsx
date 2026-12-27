@@ -503,9 +503,9 @@ export default function BookingConfirmationPage() {
   const cancelPending = trpc.appointments.cancelPending.useMutation();
   const hasVerifiableSession = Boolean(
     trackingId &&
-      /^APT[A-Z0-9]{6,17}$/.test(trackingId) &&
-      sessionId &&
-      /^cs_[A-Za-z0-9_]{6,250}$/.test(sessionId)
+    /^APT[A-Z0-9]{6,17}$/.test(trackingId) &&
+    sessionId &&
+    /^cs_[A-Za-z0-9_]{6,250}$/.test(sessionId)
   );
   const publicStatus = trpc.appointments.publicStatus.useQuery(
     { trackingId: trackingId ?? "", sessionId: sessionId ?? "" },

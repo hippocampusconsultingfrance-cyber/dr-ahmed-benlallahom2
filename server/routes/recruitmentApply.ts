@@ -232,9 +232,8 @@ export function registerRecruitmentApplyRoute(app: Express) {
           parsed.data.diplomaCountry;
 
         recruitmentStage = "security-protection";
-        const { verifyCandidateTurnstile } = await import(
-          "../candidateTurnstile"
-        );
+        const { verifyCandidateTurnstile } =
+          await import("../candidateTurnstile");
         const {
           enforcePersistentRateLimit,
           hashSecurityValue,
@@ -334,12 +333,10 @@ export function registerRecruitmentApplyRoute(app: Express) {
         try {
           await enforcePublicEmailIpRateLimit("recruitmentApply", emailIpHash);
         } catch (protectionError) {
-          if (
-            !(
-              protectionError instanceof Error &&
-              protectionError.message === "candidate_security_rate_limited"
-            )
-          )
+          if (!(
+            protectionError instanceof Error &&
+            protectionError.message === "candidate_security_rate_limited"
+          ))
             throw protectionError;
           await refuseProtection(protectionError);
           return;
@@ -562,9 +559,8 @@ export function registerRecruitmentApplyRoute(app: Express) {
         if (insertedId) {
           const { deferCvAnalysisForDailyVolume, enqueueCvAnalysis } =
             await import("../recruitmentProcessing");
-          const { enqueueCvGoogleDriveExport } = await import(
-            "../googleDriveExport"
-          );
+          const { enqueueCvGoogleDriveExport } =
+            await import("../googleDriveExport");
           const queueResults = await Promise.allSettled([
             withinDailyVolume
               ? enqueueCvAnalysis(Number(insertedId))

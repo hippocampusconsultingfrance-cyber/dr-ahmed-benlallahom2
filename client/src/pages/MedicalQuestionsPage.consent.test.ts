@@ -51,9 +51,8 @@ vi.mock("@/lib/trpc", () => ({
   },
 }));
 
-const { default: MedicalQuestionsPage } = await import(
-  "./MedicalQuestionsPage"
-);
+const { default: MedicalQuestionsPage } =
+  await import("./MedicalQuestionsPage");
 const { TurnstileWidget } = await import("@/components/TurnstileWidget");
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- the props of any element of the tree, read and called as each test needs

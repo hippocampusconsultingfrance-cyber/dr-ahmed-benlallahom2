@@ -32,12 +32,10 @@ describe("témoignages masqués du site public (M22 / LEGAL-08)", () => {
   });
 
   it("ne pré-rendent pas /testimonials : la route répond 404 et n'est pas dans le sitemap", async () => {
-    const { getPrerenderRoutes, getRouteSeo, renderSitemapXml } = await import(
-      "./routeSeo"
-    );
-    const { buildPrerenderedPages } = await import(
-      "../scripts/prerender-route-seo"
-    );
+    const { getPrerenderRoutes, getRouteSeo, renderSitemapXml } =
+      await import("./routeSeo");
+    const { buildPrerenderedPages } =
+      await import("../scripts/prerender-route-seo");
 
     expect(getPrerenderRoutes()).not.toContain("/testimonials");
     expect(getRouteSeo("/testimonials")).toMatchObject({

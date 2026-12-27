@@ -155,9 +155,8 @@ const {
   PersonalDataResult,
   revealPersonalDataSearch,
 } = await import("@/components/PersonalDataSearchPanel");
-const { PATIENT_ADDRESS_NOTICE, PROSPECTION_HAND_OFF_LABELS } = await import(
-  "@shared/prospection/labels"
-);
+const { PATIENT_ADDRESS_NOTICE, PROSPECTION_HAND_OFF_LABELS } =
+  await import("@shared/prospection/labels");
 const { formatGdprRequestDate, gdprRequestDeadline, isGdprRequestOverdue } =
   await import("@/components/gdprRequestAdmin");
 

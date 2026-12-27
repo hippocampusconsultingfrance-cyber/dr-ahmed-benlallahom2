@@ -47,9 +47,8 @@ vi.mock("sonner", () => ({
 
 const { default: ContactSection } = await import("./ContactSection");
 const { LanguageProvider } = await import("@/contexts/LanguageContext");
-const { getContactFormCopy, getTurnstileWidgetCopy } = await import(
-  "@/lib/publicFormCopy"
-);
+const { getContactFormCopy, getTurnstileWidgetCopy } =
+  await import("@/lib/publicFormCopy");
 const { contentFr } = await import("@/data/content-fr");
 const { TURNSTILE_DEFER_ROOT_MARGIN } = await import("./TurnstileWidget");
 

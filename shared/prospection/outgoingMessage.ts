@@ -127,9 +127,7 @@ export type FooterSettings = {
 };
 
 export type FooterProblem =
-  | "signature_missing"
-  | "rights_contact_missing"
-  | "source_missing";
+  "signature_missing" | "rights_contact_missing" | "source_missing";
 
 /** Ce qui manque pour écrire le pied. */
 export function footerProblems(settings: FooterSettings): FooterProblem[] {

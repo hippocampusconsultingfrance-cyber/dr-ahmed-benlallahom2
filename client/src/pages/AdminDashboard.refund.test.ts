@@ -70,9 +70,8 @@ vi.mock("@/lib/trpc", () => {
   };
 });
 
-const { default: AppointmentsTab } = await import(
-  "@/components/AppointmentsTab"
-);
+const { default: AppointmentsTab } =
+  await import("@/components/AppointmentsTab");
 
 /** Regular spaces, as read on screen (Intl puts a no-break space before €). */
 const shown = (toasts: Array<[string, string]>) =>

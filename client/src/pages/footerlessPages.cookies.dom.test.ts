@@ -29,17 +29,14 @@ vi.mock("@/lib/trpc", () => ({
   },
 }));
 
-const { default: CookieConsent, cookieCopy } = await import(
-  "@/components/CookieConsent"
-);
-const { COOKIE_CONSENT_STORAGE_KEY, createCookieConsent } = await import(
-  "@/components/cookieConsentState"
-);
+const { default: CookieConsent, cookieCopy } =
+  await import("@/components/CookieConsent");
+const { COOKIE_CONSENT_STORAGE_KEY, createCookieConsent } =
+  await import("@/components/cookieConsentState");
 const { LanguageProvider } = await import("@/contexts/LanguageContext");
 const { default: NotFound } = await import("./NotFound");
-const { default: RecruitmentUnsubscribePage } = await import(
-  "./RecruitmentUnsubscribePage"
-);
+const { default: RecruitmentUnsubscribePage } =
+  await import("./RecruitmentUnsubscribePage");
 const { default: ServiceStatusPage } = await import("./ServiceStatusPage");
 
 const pages: Array<[string, ComponentType]> = [

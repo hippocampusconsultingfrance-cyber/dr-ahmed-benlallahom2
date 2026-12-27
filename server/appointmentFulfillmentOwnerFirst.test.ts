@@ -1102,9 +1102,8 @@ describe("page de statut aux valeurs de production : un 429 passager garde son n
   );
 
   it("l’alerte de remboursement au médecin, dont la réponse incertaine arrive après le budget de la page, n’est pas redemandée après la réponse : son job retourne en file et le passage suivant l’envoie sous la même clé", async () => {
-    const { STRIPE_REFUND_CANCELLATION_REASON } = await import(
-      "./appointmentPaymentWebhook"
-    );
+    const { STRIPE_REFUND_CANCELLATION_REASON } =
+      await import("./appointmentPaymentWebhook");
     resend.latencyMs = 3_000;
     resend.script.push("5xx");
     const { jobs } = memoryDatabase(
@@ -1336,9 +1335,8 @@ describe("alertes au médecin envoyées depuis un job : dans le créneau d’env
   });
 
   it("le nouvel essai d’une alerte sous sa clé, après une réponse incertaine, attend lui aussi une pause après le premier", async () => {
-    const { STRIPE_REFUND_CANCELLATION_REASON } = await import(
-      "./appointmentPaymentWebhook"
-    );
+    const { STRIPE_REFUND_CANCELLATION_REASON } =
+      await import("./appointmentPaymentWebhook");
     // Alerte de remboursement (job refund_owner), puis alerte d’échec d’une confirmation refusée.
     resend.script.push("5xx", "ok", "422", "5xx", "ok");
     memoryDatabase(
@@ -1442,10 +1440,13 @@ describe("alerte « Échec d’envoi » remise en file (ABUS-03) : écrite à so
     });
 
     // Ce nouvel essai a échoué à son tour : l’email attend le suivant.
-    Object.assign(jobs.find(row => row.id === 2)!, {
-      status: "retry",
-      scheduledFor: new Date(Date.now() + 60 * 60_000),
-    });
+    Object.assign(
+      jobs.find(row => row.id === 2)!,
+      {
+        status: "retry",
+        scheduledFor: new Date(Date.now() + 60 * 60_000),
+      }
+    );
     await processDueAppointmentFulfillmentJobs();
     expect(subjects()).toEqual(["Échec d’envoi après paiement (APTOWNER0001)"]);
     expect(resend.calls[0].options?.idempotencyKey).toBe(

@@ -44,9 +44,8 @@ const {
   VVIP_OTHER_SPECIALTY,
   VVIP_SPECIALTY_VALUES,
 } = await import("./VvipOffshorePage");
-const { countryOptions, professionalLanguageOptions } = await import(
-  "./RecruitmentPage"
-);
+const { countryOptions, professionalLanguageOptions } =
+  await import("./RecruitmentPage");
 const { TurnstileWidget } = await import("@/components/TurnstileWidget");
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- the props of any element of the tree, read and called as each test needs

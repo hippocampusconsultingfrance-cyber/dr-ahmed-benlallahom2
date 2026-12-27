@@ -1009,9 +1009,7 @@ export async function sendCustomerConfirmationSMS(
 }
 
 export type RefundEmailContext =
-  | "refund"
-  | "practitioner_cancellation"
-  | "unconfirmed_payment";
+  "refund" | "practitioner_cancellation" | "unconfirmed_payment";
 
 export function buildRefundEmail(
   input: {
@@ -1456,8 +1454,7 @@ export type CvApplicationConfirmationDelivery = {
 };
 
 export type RecruitmentEmailTemplate =
-  | "profile_interest"
-  | "additional_information";
+  "profile_interest" | "additional_information";
 export type RecruitmentEmailLanguage = "fr" | "en";
 
 type RecruitmentTemplateOptions = {

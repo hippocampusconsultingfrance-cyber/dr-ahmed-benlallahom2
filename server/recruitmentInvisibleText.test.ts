@@ -121,9 +121,8 @@ const {
   visibilityRequiresReview,
 } = await import("./recruitmentAnalysis");
 const { processDueCvAnalysisJobs } = await import("./recruitmentProcessing");
-const { PdfReaderUnavailableError, readPdfIsolated } = await import(
-  "./pdfExtractionSandbox"
-);
+const { PdfReaderUnavailableError, readPdfIsolated } =
+  await import("./pdfExtractionSandbox");
 /** The isolated reader asked for a file's text, one of its two overloads. */
 const readPdfText = vi.mocked(
   readPdfIsolated as (
@@ -131,9 +130,8 @@ const readPdfText = vi.mocked(
     task: { kind: "text"; first: number }
   ) => Promise<PdfTextReading>
 );
-const { ProcessingDeadlineError, runWithProcessingDeadline } = await import(
-  "./processingDeadline"
-);
+const { ProcessingDeadlineError, runWithProcessingDeadline } =
+  await import("./processingDeadline");
 const { analyzeCandidateDocument, CandidateDocumentTextSetAsideError } =
   await import("./candidateDocumentAnalysis");
 const { invokeLLM } = await import("./_core/llm");
