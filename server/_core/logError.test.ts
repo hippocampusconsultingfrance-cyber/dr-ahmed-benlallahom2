@@ -1,9 +1,9 @@
-import { neon } from "@neondatabase/serverless";
+import { neon, neonConfig, NeonDbError } from "@neondatabase/serverless";
 import { DrizzleQueryError } from "drizzle-orm";
 import Stripe from "stripe";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createTestContext } from "../testSupport/trpcContext";
-import { logError, runWithRequestLog } from "./logError";
+import { keepPasswordOutOfLogs, logError, runWithRequestLog } from "./logError";
 import { formatTrpcErrorShape, publicProcedure, router } from "./trpc";
 
 // EXPL-11 : une seule forme de ligne d’erreur pour tout le serveur, en JSON sur
@@ -38,6 +38,34 @@ function failedQuery() {
     ["camille.candidate@example.test", "scrypt$synthetic-password-hash"],
     lockTimeout
   );
+}
+
+/**
+ * How the installed neon() refuses `connectionString`: when it is created
+ * (1.1), or at the first query (1.2). No request leaves this machine: the
+ * driver's fetch is replaced while the query runs.
+ */
+async function neonRefusal(
+  connectionString: string
+): Promise<{ when: "created" | "queried"; error: unknown }> {
+  let query: ReturnType<typeof neon>;
+  try {
+    query = neon(connectionString);
+  } catch (error) {
+    return { when: "created", error };
+  }
+  const sent = new Error("request reached fetch");
+  const previous = neonConfig.fetchFunction;
+  neonConfig.fetchFunction = () => Promise.reject(sent);
+  try {
+    await query`select 1`;
+  } catch (error) {
+    if ((error as { sourceError?: unknown }).sourceError !== sent)
+      return { when: "queried", error };
+  } finally {
+    neonConfig.fetchFunction = previous;
+  }
+  throw new Error("neon() accepted the connection string");
 }
 
 describe("logError", () => {
@@ -96,7 +124,7 @@ describe("logError", () => {
     ]);
   });
 
-  it("laisse de côté les adresses email d’un message et la chaîne de connexion que neon() répète", () => {
+  it("laisse de côté les adresses email d’un message et la chaîne de connexion que neon() répète", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     logError(
       "Resend refusal",
@@ -104,15 +132,10 @@ describe("logError", () => {
         "You can only send testing emails to your own email address (owner.synthetic@example.test)."
       )
     );
-    let refused: unknown;
-    try {
-      neon(
-        "postgresql://app_user:synthetic-db-password@db host.example.test/app"
-      );
-    } catch (error) {
-      refused = error;
-    }
-    logError("[Database] Failed to connect", refused, { level: "warn" });
+    const refusal = await neonRefusal(
+      "postgresql://app_user:synthetic-db-password@db host.example.test/app"
+    );
+    logError("[Database] Failed to connect", refusal.error, { level: "warn" });
     expect(loggedLines()).toEqual([
       {
         label: "Resend refusal",
@@ -121,16 +144,162 @@ describe("logError", () => {
           "You can only send testing emails to your own email address ([email]).",
       },
     ]);
+    // neon() 1.1 refuses the string when created, 1.2 at the first query: each in its own words.
     expect(loggedLines(warn)).toEqual([
+      refusal.when === "created"
+        ? {
+            label: "[Database] Failed to connect",
+            name: "Error",
+            message:
+              "Database connection string provided to `neon()` is not a valid URL.",
+          }
+        : {
+            label: "[Database] Failed to connect",
+            name: "NeonDbError",
+            message:
+              "Database connection string provided to neon() is not a valid URL",
+          },
+    ]);
+    expect(JSON.stringify(warn.mock.calls)).not.toMatch(
+      /synthetic-db-password|app_user/
+    );
+  });
+
+  it("coupe la chaîne de connexion quelle que soit la façon dont neon la nomme, aussi derrière l’erreur de Drizzle", () => {
+    const url =
+      "postgresql://app_user:synthetic-db-password@db host.example.test/app";
+    for (const message of [
+      // neon() 1.1, at its creation.
+      `Database connection string provided to \`neon()\` is not a valid URL. Connection string: ${url}`,
+      // neon() 1.2, at the first query.
+      `Database connection string provided to neon() is not a valid URL (connection string: ${url})`,
+      `Database connection string provided to neon() is not a valid URL (CONNECTION STRING: ${url})`,
+      `request refused, Neon-Connection-String: ${url}`,
+      `invalid options connectionString=${url}`,
+    ])
+      logError("[Database] Failed to connect", new Error(message));
+    // As the health check and every query see it from 1.2: Drizzle's error, neon's as its cause.
+    logError(
+      "[Health] Database check failed",
+      new DrizzleQueryError(
+        "select 1",
+        [],
+        new NeonDbError(
+          `Database connection string provided to neon() is not a valid URL (connection string: ${url})`
+        )
+      )
+    );
+    expect(loggedLines()).toEqual([
       {
         label: "[Database] Failed to connect",
         name: "Error",
         message:
           "Database connection string provided to `neon()` is not a valid URL.",
       },
+      {
+        label: "[Database] Failed to connect",
+        name: "Error",
+        message:
+          "Database connection string provided to neon() is not a valid URL",
+      },
+      {
+        label: "[Database] Failed to connect",
+        name: "Error",
+        message:
+          "Database connection string provided to neon() is not a valid URL",
+      },
+      {
+        label: "[Database] Failed to connect",
+        name: "Error",
+        message: "request refused,",
+      },
+      {
+        label: "[Database] Failed to connect",
+        name: "Error",
+        message: "invalid options",
+      },
+      {
+        label: "[Health] Database check failed",
+        name: "Error",
+        message: "Failed query: select 1",
+        cause:
+          "NeonDbError: Database connection string provided to neon() is not a valid URL",
+      },
     ]);
-    expect(JSON.stringify(warn.mock.calls)).not.toMatch(
-      /synthetic-db-password|app_user/
+    expect(JSON.stringify(consoleError.mock.calls)).not.toMatch(
+      /synthetic-db-password|app_user|example\.test/
+    );
+  });
+
+  it("coupe une URL postgres:// ou postgresql://, avec ou sans identifiants, toute URL qui en porte, et un mot de passe donné par mot-clé", () => {
+    for (const message of [
+      "connect failed for postgres://app_user:synthetic-db-password@db.example.test:5432/app",
+      "connect failed for POSTGRESQL://app_user:synthetic-db-password@db.example.test/app",
+      "connect failed for postgresql://:synthetic-db-password@db.example.test/app",
+      "connect failed for postgresql://db.example.test/app?password=synthetic-db-password",
+      "upload failed for https://app_user:synthetic-db-password@blob.example.test/file",
+      "connect failed: host=db.example.test password=synthetic-db-password dbname=app",
+      "connect failed: Password: synthetic-db-password",
+    ])
+      logError("[Test] Connection failed", new Error(message));
+    expect(loggedLines().map(line => line.message)).toEqual([
+      "connect failed for",
+      "connect failed for",
+      "connect failed for",
+      "connect failed for",
+      "upload failed for",
+      "connect failed: host=db.example.test",
+      "connect failed:",
+    ]);
+    expect(JSON.stringify(consoleError.mock.calls)).not.toContain(
+      "synthetic-db-password"
+    );
+  });
+
+  it("ne montre jamais le mot de passe d’une chaîne de connexion en usage, même seul, sous chacune de ses formes", () => {
+    keepPasswordOutOfLogs(
+      "postgresql://app_user:kept%2Fout%40password-1@db.example.test/app"
+    );
+    // Not readable as a URL (a space in its host): its password is found as written.
+    keepPasswordOutOfLogs(
+      "postgresql://robot_user:kept-out-password-2@db robot.example.test/robot"
+    );
+    // Too short to be looked for alone: it would hide words.
+    keepPasswordOutOfLogs("postgresql://smoke:smoke@localhost/smoke");
+    logError(
+      "[Test] Authentication failed",
+      new Error(
+        "password authentication failed: kept/out@password-1 (sent as kept%2Fout%40password-1)",
+        { cause: new Error("server said kept-out-password-2 is wrong") }
+      )
+    );
+    logError("[Test] Smoke", new Error("smoke test refused"));
+    expect(loggedLines()).toEqual([
+      {
+        label: "[Test] Authentication failed",
+        name: "Error",
+        message:
+          "password authentication failed: [redacted] (sent as [redacted])",
+        cause: "Error: server said [redacted] is wrong",
+      },
+      { label: "[Test] Smoke", name: "Error", message: "smoke test refused" },
+    ]);
+    expect(JSON.stringify(consoleError.mock.calls)).not.toMatch(
+      /kept.out|password-[12]/
+    );
+  });
+
+  it("retire le mot de passe du message entier avant de le couper : il n’en reste aucun morceau", () => {
+    const password = "kept-out-password-3-long-enough";
+    keepPasswordOutOfLogs(
+      `postgresql://app_user:${password}@db.example.test/app`
+    );
+    logError("[Test] Long", new Error(`${"x".repeat(290)}${password}`));
+    const [line] = loggedLines();
+    // Cut after the password was replaced: 300 characters, of which no part of it.
+    expect(line.message).toBe(`${"x".repeat(290)}[redacted]`);
+    expect(JSON.stringify(consoleError.mock.calls)).not.toContain(
+      "kept-out-pass"
     );
   });
 

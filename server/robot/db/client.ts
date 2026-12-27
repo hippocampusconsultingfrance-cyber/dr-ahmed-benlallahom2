@@ -1,6 +1,8 @@
 import { neon } from "@neondatabase/serverless";
 import { drizzle, type NeonHttpDatabase } from "drizzle-orm/neon-http";
+import { keepPasswordOutOfLogs } from "../../_core/logError";
 import { secureReference } from "../../_core/secureReference";
+import { connectionStringProblem } from "../../guardrails/connectionString";
 import {
   REFERENCE_PREFIXES,
   REFERENCE_RANDOM_LENGTH,
@@ -16,8 +18,15 @@ export type RobotDb = NeonHttpDatabase;
 /** Fabrique de la base : la vraie en production, celle d'un test sinon. */
 export type RobotDbFactory = (url: string) => RobotDb;
 
-export const createRobotDb: RobotDbFactory = url =>
-  drizzle({ client: neon(url) });
+export const createRobotDb: RobotDbFactory = url => {
+  keepPasswordOutOfLogs(url);
+  // neon() accepte toute chaîne depuis la 1.2 et ne la refuse qu'à la première
+  // requête, en la répétant : vérifiée d'abord, une chaîne invalide fait encore
+  // refuser le client aussitôt (« database client refused », sans elle).
+  const problem = connectionStringProblem(url);
+  if (problem) throw new Error(problem);
+  return drizzle({ client: neon(url) });
+};
 
 /** Une référence publique (CTC-…, ALR-…) : 12 caractères tirés comme ceux du site. */
 export function newReference(

@@ -17,10 +17,25 @@ const MESSAGE_LIMIT = 300;
 // base64 body without spaces). An address that starts within the
 // MESSAGE_LIMIT characters kept is still read whole.
 const MESSAGE_READ_LIMIT = 1_000;
-// Where a library prints the values it was given after its text: Drizzle's
-// query parameters (emails, password or session hashes), neon's connection
-// string (the database password).
-const PRINTED_VALUES = /\bparams:|Connection string:/;
+// Where a library prints the values it was given after its text, in any
+// case: Drizzle's query parameters (emails, password or session hashes);
+// a connection string, the database password in it, however neon names it
+// ("Connection string: …" up to 1.1, "(connection string: …)" from 1.2, the
+// Neon-Connection-String header, connectionString=…); any postgres: or
+// postgresql: URL, with or without credentials (its password can hide in
+// its query, ?password=…, or anywhere in an invalid one); a URL of any
+// other scheme with credentials (https://user:token@…); a password given
+// as a keyword (password=…, password: …).
+const PRINTED_VALUES =
+  /\bparams:|(?:\bneon-)?connection[\s_-]*string\s*[:=]|postgres(?:ql)?:\/\/|\b[a-z][a-z0-9+.-]*:\/\/[^\s/?#@]*@|\bpassword\s*[:=]/i;
+// A password shorter than this is not looked for alone in a message: it
+// would hide common words (local passwords such as « smoke »). Neon draws
+// passwords of 16 characters.
+const MIN_KEPT_OUT_PASSWORD_LENGTH = 8;
+const KEPT_OUT_MARK = "[redacted]";
+// The user and password of a connection string as written, even when no
+// URL parser can read it: from the scheme to the last @ of the authority.
+const WRITTEN_CREDENTIALS = /^\s*[a-z][a-z0-9+.-]*:\/\/([^/?#]*)@/i;
 // Neither side holds a slash: a path through a scoped package or pnpm's store
 // (node_modules/@vercel/blob, .pnpm/pdfkit@0.17.2/…) stays readable.
 const EMAIL_ADDRESS =
@@ -46,10 +61,53 @@ export function runWithRequestLog<T>(
   return requestLogStorage.run({ vercelId: vercelIdOf(req) }, run);
 }
 
+// The passwords of the connection strings in use (keepPasswordOutOfLogs),
+// longest first, so that one holding another is removed whole.
+let keptOutPasswords: string[] = [];
+
+/**
+ * The password of `connectionString` never appears in a line logged from
+ * now on, even alone, in any of its forms: as written, decoded, or as a URL
+ * parser writes it back. Called by the code that creates a database client
+ * (getDb, the robot's createRobotDb) before it uses the string, valid or not.
+ */
+export function keepPasswordOutOfLogs(connectionString: string): void {
+  const written = WRITTEN_CREDENTIALS.exec(connectionString)?.[1];
+  const forms = new Set<string>(keptOutPasswords);
+  if (written?.includes(":")) {
+    const password = written.slice(written.indexOf(":") + 1);
+    forms.add(password);
+    try {
+      forms.add(decodeURIComponent(password));
+    } catch {
+      // Not decodable: as written only.
+    }
+  }
+  try {
+    const { password } = new URL(connectionString.trim());
+    forms.add(password);
+    forms.add(decodeURIComponent(password));
+  } catch {
+    // Not readable as a URL: as written only.
+  }
+  keptOutPasswords = [...forms]
+    .filter(form => form.length >= MIN_KEPT_OUT_PASSWORD_LENGTH)
+    .sort((a, b) => b.length - a.length);
+}
+
 function safeMessage(message: string): string {
-  const read = message.slice(0, MESSAGE_READ_LIMIT);
+  // The whole message, before it is cut, so that no part of a password is
+  // left at a cut: a search for fixed strings, in linear time.
+  let text = message;
+  for (const password of keptOutPasswords)
+    text = text.replaceAll(password, KEPT_OUT_MARK);
+  const read = text.slice(0, MESSAGE_READ_LIMIT);
   const printedAt = read.search(PRINTED_VALUES);
-  return (printedAt < 0 ? read : read.slice(0, printedAt).trimEnd())
+  let end = printedAt < 0 ? read.length : printedAt;
+  // Cut before what was printed, and the spaces or the bracket that open it.
+  if (printedAt >= 0) while (end > 0 && /[\s([{]/.test(read[end - 1])) end--;
+  return read
+    .slice(0, end)
     .replace(EMAIL_ADDRESS, "[email]")
     .slice(0, MESSAGE_LIMIT);
 }
@@ -80,7 +138,8 @@ function errorCode(error: unknown): string | undefined {
  * constant, never data); then `ref`, the error's `name` and `code`
  * (PostgreSQL's SQLSTATE, Stripe's or Node's code, the error name Resend
  * answered), its `message` and `cause` cut before the values printed after
- * them and without any email address, and the request's `vercelId`, from
+ * them, without any email address nor the password of a connection string
+ * in use (keepPasswordOutOfLogs), and the request's `vercelId`, from
  * `req` or the tRPC call or scheduled job under way. Never the error object
  * itself: its fields (Drizzle's params, PostgreSQL's detail) hold the rows' values.
  */
