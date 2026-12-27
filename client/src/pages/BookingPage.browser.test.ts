@@ -1220,13 +1220,15 @@ describe.skipIf(!executablePath)(
     }, 60_000);
 
     it("relance aussi le tarif avec « Réessayer », et dit dans le statut quand le tarif n'a pas pu être calculé ou est en cours de nouvel essai (RES-02)", async () => {
-      // Deux horaires du premier jour pris sont cochés tour à tour : des jours encore entiers, pas
-      // aujourd'hui quand le délai de 2 h n'y laisse qu'un horaire (de 18:00 à 18:30 à Paris).
+      // Deux horaires du premier jour pris sont cochés tour à tour : des jours encore entiers, donc
+      // pas aujourd'hui dès que le délai de 2 h y retire un horaire (de 18:00 à 18:30 à Paris, il
+      // n'en reste qu'un).
       const bookable = listBookableSlots(EVENING_SLOTS, []);
+      const days = Array.from(new Set(bookable.map(slot => slot.dayKey)));
       const slotCount = (day: string) =>
         bookable.filter(slot => slot.dayKey === day).length;
-      const fullDay = Math.max(...openDays().map(slotCount));
-      const [firstDay, secondDay] = openDays().filter(
+      const fullDay = Math.max(...days.map(slotCount));
+      const [firstDay, secondDay] = days.filter(
         day => slotCount(day) === fullDay
       );
       const copy = getBookingFormCopy("de");

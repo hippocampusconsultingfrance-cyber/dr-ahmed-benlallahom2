@@ -14,8 +14,9 @@ export type LogErrorOptions = {
 const MESSAGE_LIMIT = 300;
 // Only the start of a message is read: nothing past it is kept, and the
 // patterns below then take a bounded time on any message (a long token or
-// base64 body without spaces). An address that starts within the
-// MESSAGE_LIMIT characters kept is still read whole.
+// base64 body without spaces). A word that this limit splits (an address,
+// a URL's credentials) is left out when what was shortened before it brings
+// it within the MESSAGE_LIMIT characters kept.
 const MESSAGE_READ_LIMIT = 1_000;
 // Where a library prints the values it was given after its text, in any
 // case: Drizzle's query parameters (emails, password or session hashes);
@@ -117,31 +118,53 @@ function keptOutSpans(text: string, limit: number): Array<[number, number]> {
 }
 
 function safeMessage(message: string): string {
-  // The cut is looked for in the message as written: a password in use that
-  // a marker holds (« postgres », « password ») must not hide that marker.
   const read = message.slice(0, MESSAGE_READ_LIMIT);
-  const printedAt = read.search(PRINTED_VALUES);
-  let end = printedAt < 0 ? read.length : printedAt;
-  let cutBefore = printedAt >= 0;
-  // No part of a password is left at a cut: one that the cut would split,
-  // or that holds the marker, goes whole (the spans are apart: one at most).
-  const spans = keptOutSpans(message, end);
-  for (const [start, stop] of spans)
-    if (start < end && end < stop) {
-      end = start;
-      cutBefore = true;
-    }
-  // Cut before what was printed, and the spaces or the bracket that open it.
-  if (cutBefore) while (end > 0 && /[\s([{]/.test(read[end - 1])) end--;
-  let kept = "";
+  const spans = keptOutSpans(message, read.length);
+  // Where the values printed start, looked for in the message as written (a
+  // password in use that a marker holds, « postgres » in « postgres:// »,
+  // must not hide it) and with the passwords in use blanked, length kept (one
+  // glued before a marker, « …params: », must not hide its word boundary):
+  // the earlier of the two.
+  let blanked = "";
   let from = 0;
+  for (const [start, stop] of spans) {
+    const blankedStop = Math.min(stop, read.length);
+    blanked += `${read.slice(from, start)}${"\u0001".repeat(blankedStop - start)}`;
+    from = blankedStop;
+  }
+  blanked += read.slice(from);
+  const markers = [read.search(PRINTED_VALUES), blanked.search(PRINTED_VALUES)];
+  const printedAt = Math.min(...markers.filter(at => at >= 0));
+  let end = Number.isFinite(printedAt) ? printedAt : read.length;
+  // A password in use that the cut would split, or that holds the marker,
+  // goes whole, as the mark, and the cut moves just after it (the spans are
+  // apart: one at most).
+  const split = spans.find(([start, stop]) => start < end && end < stop);
+  if (split) end = split[1];
+  // Otherwise, cut before what was printed, and the spaces or the bracket
+  // that open it.
+  else if (Number.isFinite(printedAt))
+    while (end > 0 && /[\s([{]/.test(read[end - 1])) end--;
+  let kept = "";
+  from = 0;
   for (const [start, stop] of spans) {
     if (start >= end) break;
     kept += `${message.slice(from, start)}${KEPT_OUT_MARK}`;
     from = stop;
   }
   kept += message.slice(from, end);
-  return kept.replace(EMAIL_ADDRESS, "[email]").slice(0, MESSAGE_LIMIT);
+  const shown = kept.replace(EMAIL_ADDRESS, "[email]");
+  // The read limit split a word, and what was shortened before it brings it
+  // within the characters kept: a piece of an address or of a URL's
+  // credentials that no pattern recognizes any more. It is left out.
+  const wordSplitAtReadLimit =
+    !split &&
+    end === MESSAGE_READ_LIMIT &&
+    /\S/.test(read[end - 1]) &&
+    /\S/.test(message[end] ?? " ");
+  if (wordSplitAtReadLimit && shown.length <= MESSAGE_LIMIT)
+    return shown.replace(/\s*\S+$/, "");
+  return shown.slice(0, MESSAGE_LIMIT);
 }
 
 function errorCode(error: unknown): string | undefined {

@@ -356,10 +356,50 @@ describe("logError", () => {
       )
     );
     const [holds, straddling] = loggedLines();
-    expect(holds.message).toBe("authentication with");
-    expect(straddling.message).toBe("[email] ".repeat(32).trimEnd());
+    expect(holds.message).toBe("authentication with [redacted]");
+    expect(straddling.message).toBe(`${"[email] ".repeat(32)}[redacted]`);
     expect(JSON.stringify(consoleError.mock.calls)).not.toMatch(
       /synthetic-long|kept-out-str|kept:pass/
+    );
+  });
+
+  it("trouve un repère collé derrière un mot de passe en usage, qui n’a plus de limite de mot dans le message tel qu’écrit", async () => {
+    vi.resetModules();
+    const fresh = await import("./logError");
+    // Neon's passwords start with « npg_ »: « _ » keeps a scheme from starting inside it.
+    fresh.keepPasswordOutOfLogs(
+      "postgresql://app_user:npg_Glued123secret@db.example.test/app"
+    );
+    for (const message of [
+      "query failed npg_Glued123secretparams: [camille.candidate@example.test, scrypt$synthetic-hash]",
+      "auth npg_Glued123secretpassword=other-synthetic-secret rest",
+      "fetch npg_Glued123secrethttps://svc:other-synthetic-token@10.0.0.5/x failed",
+    ])
+      fresh.logError("[Test] Glued", new Error(message));
+    expect(loggedLines().map(line => line.message)).toEqual([
+      "query failed [redacted]",
+      "auth [redacted]",
+      "fetch [redacted]",
+    ]);
+    expect(JSON.stringify(consoleError.mock.calls)).not.toMatch(
+      /synthetic|Glued123/
+    );
+  });
+
+  it("laisse de côté le mot que la limite de lecture partage quand ce qui a été raccourci avant lui le ramène dans ce qui est gardé", () => {
+    // 1 000 characters are read; each address shrinks to « [email] ».
+    const before = `${"camille.candidate@example.test ".repeat(31)}${"y".repeat(21)} `;
+    for (const straddling of [
+      "jean.dupont@example-clinic.test tail",
+      "https://svc:other-synthetic-token-123456@api.example.test/x",
+    ])
+      logError("[Test] Read limit", new Error(`${before}${straddling}`));
+    expect(loggedLines().map(line => line.message)).toEqual([
+      `${"[email] ".repeat(31)}${"y".repeat(21)}`,
+      `${"[email] ".repeat(31)}${"y".repeat(21)}`,
+    ]);
+    expect(JSON.stringify(consoleError.mock.calls)).not.toMatch(
+      /jean|dupont|svc:|synthetic/
     );
   });
 
