@@ -55,6 +55,8 @@ function AccordionTrigger({
 /**
  * Avec `forceMount`, Radix garde le contenu dans la page même replié, mais ne le masque plus :
  * l'appelant passe alors `hidden` quand l'élément est fermé (réponses de la FAQ, SEOP-03).
+ * Radix ne met `aria-controls` sur le bouton que lorsque l'élément est ouvert : l'appelant passe
+ * aussi un `id` au contenu et le même `aria-controls` au bouton, qui nomme ainsi le contenu replié.
  */
 function AccordionContent({
   className,
