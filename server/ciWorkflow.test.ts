@@ -736,11 +736,11 @@ const QUALITY_JOB: Readonly<Record<string, string>> = {
  * no `with:` but Node's version and cache (not `ref:` checking out another commit).
  */
 const QUALITY_STEPS: readonly Readonly<Record<string, string>>[] = [
-  { name: "Check out source", uses: "actions/checkout@v4" },
-  { name: "Set up pnpm", uses: "pnpm/action-setup@v4" },
+  { name: "Check out source", uses: "actions/checkout@v7" },
+  { name: "Set up pnpm", uses: "pnpm/action-setup@v6" },
   {
     name: "Set up Node.js",
-    uses: "actions/setup-node@v4",
+    uses: "actions/setup-node@v7",
     "with.node-version-file": ".nvmrc",
     "with.cache": "pnpm",
   },
@@ -914,11 +914,11 @@ const E2E_SERVICES = [
 ].join("\n");
 
 const E2E_STEPS: readonly Readonly<Record<string, string>>[] = [
-  { name: "Check out source", uses: "actions/checkout@v4" },
-  { name: "Set up pnpm", uses: "pnpm/action-setup@v4" },
+  { name: "Check out source", uses: "actions/checkout@v7" },
+  { name: "Set up pnpm", uses: "pnpm/action-setup@v6" },
   {
     name: "Set up Node.js",
-    uses: "actions/setup-node@v4",
+    uses: "actions/setup-node@v7",
     "with.node-version-file": ".nvmrc",
     "with.cache": "pnpm",
   },
@@ -930,7 +930,7 @@ const E2E_STEPS: readonly Readonly<Record<string, string>>[] = [
   {
     name: "Keep the server log and traces of a failed run",
     if: "failure()",
-    uses: "actions/upload-artifact@v4",
+    uses: "actions/upload-artifact@v7",
     "with.name": "e2e-results",
     "with.path": "tmp/e2e",
     "with.retention-days": "7",
@@ -1980,11 +1980,11 @@ jobs:
 
     steps:
       - name: Check out source
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
       - name: Set up pnpm
-        uses: pnpm/action-setup@v4
+        uses: pnpm/action-setup@v6
       - name: Set up Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version-file: .nvmrc
       - name: Install dependencies
@@ -2069,7 +2069,7 @@ describe("intégration continue GitHub", () => {
     expect(workflow).not.toContain("pnpm db:push");
     expect(pnpmVersion).toBeTruthy();
     expect(packageManager).toMatch(/^pnpm@[0-9.]+\+sha512\./);
-    expect(workflow).not.toMatch(/pnpm\/action-setup@v4\s+with:\s+version:/);
+    expect(workflow).not.toMatch(/pnpm\/action-setup@v6\s+with:\s+version:/);
   });
 
   it("vérifie après le build les budgets, le démarrage réel du serveur, la concordance des migrations et le code mort (CODE-14)", async () => {
@@ -2991,8 +2991,8 @@ describe("intégration continue GitHub", () => {
     for (const changedWorkflow of [
       edit(check, `${check}        env:\n          FORCE_COLOR: "0"\n`),
       edit(
-        "        uses: actions/checkout@v4\n",
-        "        uses: actions/checkout@v4\n        with:\n          ref: main\n"
+        "        uses: actions/checkout@v7\n",
+        "        uses: actions/checkout@v7\n        with:\n          ref: main\n"
       ),
       edit(
         check,
@@ -4077,8 +4077,8 @@ describe("intégration continue GitHub", () => {
         ""
       ),
       edit(
-        "    steps:\n      - name: Check out source\n        uses: actions/checkout@v4\n      - name: Set up pnpm\n        uses: pnpm/action-setup@v4\n      - name: Set up Node.js\n        uses: actions/setup-node@v4\n        with:\n          node-version-file: .nvmrc\n          cache: pnpm\n      - name: Install dependencies\n        run: pnpm install --frozen-lockfile --ignore-scripts --ignore-pnpmfile\n      - name: Verify the scenarios' types",
-        "    steps:\n      - name: Check out source\n        uses: actions/checkout@v4\n      - name: Set up pnpm\n        uses: pnpm/action-setup@v4\n      - name: Set up Node.js\n        uses: actions/setup-node@v4\n        with:\n          node-version-file: .nvmrc\n          cache: pnpm\n      - name: Install dependencies\n        run: pnpm install --frozen-lockfile\n      - name: Verify the scenarios' types"
+        "    steps:\n      - name: Check out source\n        uses: actions/checkout@v7\n      - name: Set up pnpm\n        uses: pnpm/action-setup@v6\n      - name: Set up Node.js\n        uses: actions/setup-node@v7\n        with:\n          node-version-file: .nvmrc\n          cache: pnpm\n      - name: Install dependencies\n        run: pnpm install --frozen-lockfile --ignore-scripts --ignore-pnpmfile\n      - name: Verify the scenarios' types",
+        "    steps:\n      - name: Check out source\n        uses: actions/checkout@v7\n      - name: Set up pnpm\n        uses: pnpm/action-setup@v6\n      - name: Set up Node.js\n        uses: actions/setup-node@v7\n        with:\n          node-version-file: .nvmrc\n          cache: pnpm\n      - name: Install dependencies\n        run: pnpm install --frozen-lockfile\n      - name: Verify the scenarios' types"
       ),
     ]) {
       expect(verify(changedWorkflow)).toThrow(
@@ -4188,7 +4188,7 @@ describe("intégration continue GitHub", () => {
     expect(nvmrc.trim()).toBe("22");
     const setups =
       workflow.match(
-        /uses: actions\/setup-node@v4\s+with:\s+node-version-file: \.nvmrc\b/g
+        /uses: actions\/setup-node@v7\s+with:\s+node-version-file: \.nvmrc\b/g
       ) ?? [];
     expect(setups).toHaveLength(
       workflow.match(/uses: actions\/setup-node@/g)?.length ?? 0
