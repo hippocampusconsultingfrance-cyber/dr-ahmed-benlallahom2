@@ -61,8 +61,7 @@ export function runWithRequestLog<T>(
   return requestLogStorage.run({ vercelId: vercelIdOf(req) }, run);
 }
 
-// The passwords of the connection strings in use (keepPasswordOutOfLogs),
-// longest first, so that one holding another is removed whole.
+// The passwords of the connection strings in use (keepPasswordOutOfLogs).
 let keptOutPasswords: string[] = [];
 
 /**
@@ -90,26 +89,59 @@ export function keepPasswordOutOfLogs(connectionString: string): void {
   } catch {
     // Not readable as a URL: as written only.
   }
-  keptOutPasswords = [...forms]
-    .filter(form => form.length >= MIN_KEPT_OUT_PASSWORD_LENGTH)
-    .sort((a, b) => b.length - a.length);
+  keptOutPasswords = [...forms].filter(
+    form => form.length >= MIN_KEPT_OUT_PASSWORD_LENGTH
+  );
+}
+
+// Where the passwords in use stand in `text`, up to `limit`: the spans of
+// all their occurrences, overlapping or touching ones merged, in order. A
+// search for fixed strings, in linear time.
+function keptOutSpans(text: string, limit: number): Array<[number, number]> {
+  const spans: Array<[number, number]> = [];
+  for (const password of keptOutPasswords)
+    for (
+      let at = text.indexOf(password);
+      at >= 0 && at < limit;
+      at = text.indexOf(password, at + 1)
+    )
+      spans.push([at, at + password.length]);
+  spans.sort((a, b) => a[0] - b[0]);
+  const merged: Array<[number, number]> = [];
+  for (const [start, end] of spans) {
+    const last = merged.at(-1);
+    if (last && start <= last[1]) last[1] = Math.max(last[1], end);
+    else merged.push([start, end]);
+  }
+  return merged;
 }
 
 function safeMessage(message: string): string {
-  // The whole message, before it is cut, so that no part of a password is
-  // left at a cut: a search for fixed strings, in linear time.
-  let text = message;
-  for (const password of keptOutPasswords)
-    text = text.replaceAll(password, KEPT_OUT_MARK);
-  const read = text.slice(0, MESSAGE_READ_LIMIT);
+  // The cut is looked for in the message as written: a password in use that
+  // a marker holds (« postgres », « password ») must not hide that marker.
+  const read = message.slice(0, MESSAGE_READ_LIMIT);
   const printedAt = read.search(PRINTED_VALUES);
   let end = printedAt < 0 ? read.length : printedAt;
+  let cutBefore = printedAt >= 0;
+  // No part of a password is left at a cut: one that the cut would split,
+  // or that holds the marker, goes whole (the spans are apart: one at most).
+  const spans = keptOutSpans(message, end);
+  for (const [start, stop] of spans)
+    if (start < end && end < stop) {
+      end = start;
+      cutBefore = true;
+    }
   // Cut before what was printed, and the spaces or the bracket that open it.
-  if (printedAt >= 0) while (end > 0 && /[\s([{]/.test(read[end - 1])) end--;
-  return read
-    .slice(0, end)
-    .replace(EMAIL_ADDRESS, "[email]")
-    .slice(0, MESSAGE_LIMIT);
+  if (cutBefore) while (end > 0 && /[\s([{]/.test(read[end - 1])) end--;
+  let kept = "";
+  let from = 0;
+  for (const [start, stop] of spans) {
+    if (start >= end) break;
+    kept += `${message.slice(from, start)}${KEPT_OUT_MARK}`;
+    from = stop;
+  }
+  kept += message.slice(from, end);
+  return kept.replace(EMAIL_ADDRESS, "[email]").slice(0, MESSAGE_LIMIT);
 }
 
 function errorCode(error: unknown): string | undefined {

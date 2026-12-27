@@ -303,6 +303,66 @@ describe("logError", () => {
     );
   });
 
+  it("cherche où couper dans le message tel qu’écrit : un mot de passe en usage que contient un repère ne le cache pas", async () => {
+    // A module of its own: the passwords registered here would hide words
+    // in the other tests.
+    vi.resetModules();
+    const fresh = await import("./logError");
+    // The local, CI and end-to-end password, held by « postgres:// ».
+    fresh.keepPasswordOutOfLogs(
+      "postgresql://postgres:postgres@127.0.0.1:5432/e2e"
+    );
+    // One held by « password= ».
+    fresh.keepPasswordOutOfLogs(
+      "postgresql://app_user:password@db.example.test/app"
+    );
+    for (const message of [
+      "failed postgres://other:other-synthetic-secret@db.example.test/db",
+      "connect failed: password=other-synthetic-secret",
+      "role postgres refused",
+    ])
+      fresh.logError("[Test] Marker", new Error(message));
+    expect(loggedLines().map(line => line.message)).toEqual([
+      "failed",
+      "connect failed:",
+      "role [redacted] refused",
+    ]);
+    expect(JSON.stringify(consoleError.mock.calls)).not.toContain(
+      "other-synthetic-secret"
+    );
+  });
+
+  it("ne laisse aucun morceau d’un mot de passe en usage qui contient lui-même un repère ou que la coupe partagerait", async () => {
+    vi.resetModules();
+    const fresh = await import("./logError");
+    const holdsMarker = "kept:password=synthetic-long";
+    fresh.keepPasswordOutOfLogs(
+      `postgresql://app_user:${holdsMarker}@db.example.test/app`
+    );
+    const straddles = "kept-out-straddling-password";
+    fresh.keepPasswordOutOfLogs(
+      `postgresql://robot_user:${straddles}@db.example.test/robot`
+    );
+    fresh.logError(
+      "[Test] Holds",
+      new Error(`authentication with ${holdsMarker} refused`)
+    );
+    // Past the 1,000 characters read, emails shrunk to « [email] » bring it
+    // within the 300 kept.
+    fresh.logError(
+      "[Test] Straddles",
+      new Error(
+        `${"camille.candidate@example.test ".repeat(32)}${straddles} refused`
+      )
+    );
+    const [holds, straddling] = loggedLines();
+    expect(holds.message).toBe("authentication with");
+    expect(straddling.message).toBe("[email] ".repeat(32).trimEnd());
+    expect(JSON.stringify(consoleError.mock.calls)).not.toMatch(
+      /synthetic-long|kept-out-str|kept:pass/
+    );
+  });
+
   it("garde lisibles les chemins d’un paquet scopé ou du store pnpm, où « @ » n’est pas une adresse", () => {
     logError(
       "[Reminder] Vercel cron error",
