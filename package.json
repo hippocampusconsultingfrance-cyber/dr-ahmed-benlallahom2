@@ -26,8 +26,8 @@
     "robot:dev": "tsx scripts/robot-dev.ts"
   },
   "dependencies": {
-    "@clerk/express": "2.1.63",
-    "@clerk/react": "6.14.7",
+    "@clerk/express": "2.1.112",
+    "@clerk/react": "6.22.4",
     "@fontsource-variable/dm-sans": "^5.3.1",
     "@fontsource/playfair-display": "^5.3.1",
     "@neondatabase/serverless": "1.1.0",
