@@ -92,7 +92,7 @@
     "eslint-plugin-react-hooks": "7.1.1",
     "globals": "17.15.1",
     "happy-dom": "^21.0.4",
-    "knip": "6.57.0",
+    "knip": "6.58.0",
     "pg": "8.23.1",
     "pixelmatch": "^7.2.0",
     "playwright-core": "^1.66.1",
