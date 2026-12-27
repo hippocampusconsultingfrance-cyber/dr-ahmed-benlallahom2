@@ -403,6 +403,105 @@ describe("logError", () => {
     );
   });
 
+  it("laisse de côté ce morceau aussi quand il dépasse des caractères gardés, qu’un mot de passe en usage le termine ou qu’il suit des guillemets", async () => {
+    vi.resetModules();
+    const fresh = await import("./logError");
+    const password = "npg_Straddle1234secret";
+    fresh.keepPasswordOutOfLogs(
+      `postgresql://neondb_owner:${password}@ep-x.example.test/neondb`
+    );
+    const emails = (count: number) =>
+      "camille.candidate@example.test ".repeat(count);
+    for (const message of [
+      // The split word starts within the 300 characters kept and ends past them.
+      `${emails(30)}${"y".repeat(41)} jean.dupont@example-clinic.test`,
+      `${emails(30)}${"y".repeat(29)} https://svc:other-synthetic-token-123456@api.example.test/x tail`,
+      // The read limit falls inside the password in use: what is glued before it goes too.
+      `${emails(31)}${"y".repeat(11)} https://neondb_owner:${password}@ep-x.example.test/sql failed`,
+      `${emails(31)}${"y".repeat(6)} jean.dupont+${password}@clinic.example.test`,
+    ])
+      fresh.logError("[Test] Read limit", new Error(message));
+    // A body without spaces: only the address after the last quote goes.
+    const body = `{"name":"validation_error","to":[${Array(30)
+      .fill('"camille.candidate.longname@example-clinic.test"')
+      .join(",")}]}`;
+    fresh.logError("[Test] Body", new Error(body));
+    const messages = loggedLines().map(line => line.message);
+    expect(messages.slice(0, 4)).toEqual([
+      `${"[email] ".repeat(30)}${"y".repeat(41)}`,
+      `${"[email] ".repeat(30)}${"y".repeat(29)}`,
+      `${"[email] ".repeat(31)}${"y".repeat(11)} [redacted]`,
+      `${"[email] ".repeat(31)}${"y".repeat(6)} [redacted]`,
+    ]);
+    expect(messages[4]).toBe(
+      `{"name":"validation_error","to":[${'"[email]",'.repeat(19)}"`
+    );
+    expect(JSON.stringify(consoleError.mock.calls)).not.toMatch(
+      /jean|dupont|svc|synthetic|neondb_owner|npg_|longname/
+    );
+  });
+
+  it("remplace en entier une adresse qui contient un mot de passe en usage, et ne coupe jamais au milieu d’une adresse", async () => {
+    vi.resetModules();
+    const fresh = await import("./logError");
+    fresh.keepPasswordOutOfLogs(
+      "postgresql://postgres:postgres@127.0.0.1:5432/e2e"
+    );
+    fresh.keepPasswordOutOfLogs(
+      "postgresql://app_user:npg_Kx7Qm2Lp9Rt4@ep-x.example.test/neondb"
+    );
+    for (const message of [
+      "bounce from postgres@clinic-sante.example.test",
+      "invitation sent to alice.martin@postgresql.example.test",
+      "user jean.dupontnpg_Kx7Qm2Lp9Rt4@clinic.example.test refused",
+      // The credentials of a URL glued to an address start inside its domain.
+      "notify bob.martin@clinic.fr-redis://default:tok123@cache.example.test",
+      "user bob@clinic.fr.https://svc:tok@api.example.test/x",
+    ])
+      fresh.logError("[Test] Address", new Error(message));
+    expect(loggedLines().map(line => line.message)).toEqual([
+      "bounce from [redacted]",
+      "invitation sent to [redacted]",
+      "user [redacted] refused",
+      "notify [email]",
+      "user [email]",
+    ]);
+    expect(JSON.stringify(consoleError.mock.calls)).not.toMatch(
+      /alice|martin|bob|clinic|jean|dupont|npg_|tok/
+    );
+  });
+
+  it("trouve un repère collé au mot d’avant ou qui commence dans un mot de passe en usage, et un mot de passe donné par une clé préfixée ou entre guillemets", async () => {
+    vi.resetModules();
+    const fresh = await import("./logError");
+    fresh.keepPasswordOutOfLogs(
+      "postgresql://app_user:npg_Glued123pa@db.example.test/app"
+    );
+    fresh.keepPasswordOutOfLogs(
+      "postgresql://robot_user:npg_Glued456passw@db.example.test/robot"
+    );
+    for (const message of [
+      "query failed npg_Glued123params: [camille.candidate@example.test, scrypt$synthetic-hash]",
+      "auth npg_Glued456password=other-synthetic-secret rest",
+      "upstream REDIS_URL_rediss://default:other-synthetic-token@cache.example.test failed",
+      'Resend 422: {"email":"x","password":"other-synthetic-secret"}',
+      "spawn psql failed: PGPASSWORD=other-synthetic-secret psql -h db",
+      "config error db_password: other-synthetic-secret",
+    ])
+      fresh.logError("[Test] Marker", new Error(message));
+    expect(loggedLines().map(line => line.message)).toEqual([
+      "query failed [redacted]",
+      "auth [redacted]",
+      "upstream REDIS_URL_",
+      'Resend 422: {"email":"x","',
+      "spawn psql failed: PG",
+      "config error db_",
+    ]);
+    expect(JSON.stringify(consoleError.mock.calls)).not.toMatch(
+      /synthetic|Glued|rams:|ord=/
+    );
+  });
+
   it("garde lisibles les chemins d’un paquet scopé ou du store pnpm, où « @ » n’est pas une adresse", () => {
     logError(
       "[Reminder] Vercel cron error",
@@ -429,6 +528,20 @@ describe("logError", () => {
     // Read whole, these took seconds (quadratic patterns); read from their start, a few milliseconds.
     expect(performance.now() - startedAt).toBeLessThan(100);
     expect(loggedLines().map(line => line.message.length)).toEqual([300, 300]);
+  });
+
+  it("ne cherche un mot de passe en usage qu’où il peut commencer dans ce qui est lu, quelle que soit la longueur du message", async () => {
+    vi.resetModules();
+    const fresh = await import("./logError");
+    fresh.keepPasswordOutOfLogs(
+      "postgresql://app_user:aaaaaaab@db.example.test/app"
+    );
+    const message = `connect failed ${"a".repeat(20_000_000)}`;
+    const startedAt = performance.now();
+    fresh.logError("[Test] Huge", new Error(message));
+    // Searched to its end, this took about 200 ms.
+    expect(performance.now() - startedAt).toBeLessThan(50);
+    expect(loggedLines()[0].message).toBe(`connect failed ${"a".repeat(285)}`);
   });
 
   it("coupe un message trop long et ne lit rien d’une valeur qui n’est pas une erreur", () => {
