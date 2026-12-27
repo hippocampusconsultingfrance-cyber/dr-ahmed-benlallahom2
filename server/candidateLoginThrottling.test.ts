@@ -32,9 +32,8 @@ vi.mock("./_core/notifications", async importOriginal => ({
   sendCandidatePortalAccessEmail: vi.fn(async () => ({ id: "email_test" })),
 }));
 
-const { candidatePortalRouter, CANDIDATE_LOGIN_POLICY } = await import(
-  "./candidatePortalRouter"
-);
+const { candidatePortalRouter, CANDIDATE_LOGIN_POLICY } =
+  await import("./candidatePortalRouter");
 const {
   enforcePersistentRateLimit,
   recordPersistentRateLimitAttempt,

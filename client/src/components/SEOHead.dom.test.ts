@@ -8,9 +8,8 @@ import { STATIC_ROUTE_METADATA } from "@shared/routeMetadata";
 // hydraté reprend la table partagée en français et les props dans les autres
 // langues, sans balise meta keywords, que Google ignore (SEOP-05).
 const { SEOHead, OG_LOCALES } = await import("./SEOHead");
-const { LanguageProvider, useLanguage } = await import(
-  "@/contexts/LanguageContext"
-);
+const { LanguageProvider, useLanguage } =
+  await import("@/contexts/LanguageContext");
 const { homeSeo } = await import("@/pages/Home");
 
 const meta = (name: string) =>

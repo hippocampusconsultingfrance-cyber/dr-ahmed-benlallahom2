@@ -93,12 +93,10 @@ export const adminAppointmentsRouter = router({
         .where(whereClause);
 
       // Post-payment emails and the issued invoice of each appointment (EXPL-02).
-      const { getAppointmentDeliveries } = await import(
-        "../../appointmentFulfillment"
-      );
-      const { findAppointmentInvoices } = await import(
-        "../../invoiceNumbering"
-      );
+      const { getAppointmentDeliveries } =
+        await import("../../appointmentFulfillment");
+      const { findAppointmentInvoices } =
+        await import("../../invoiceNumbering");
       const appointmentIds = rows.map(row => row.id);
       const deliveries = await getAppointmentDeliveries(appointmentIds);
       const invoices = await findAppointmentInvoices(appointmentIds).catch(
@@ -188,9 +186,8 @@ export const adminAppointmentsRouter = router({
   retryFulfillment: adminProcedure
     .input(z.object({ trackingId: z.string().min(1).max(20) }))
     .mutation(async ({ input }) => {
-      const { retryAppointmentFulfillment } = await import(
-        "../../appointmentFulfillment"
-      );
+      const { retryAppointmentFulfillment } =
+        await import("../../appointmentFulfillment");
       const result = await retryAppointmentFulfillment(input.trackingId);
       if (result.outcome === "not_found")
         throw new TRPCError({
@@ -237,9 +234,8 @@ export const adminAppointmentsRouter = router({
         });
       }
       const customerEmail = parsedEmail.data;
-      const { updateAppointmentCustomerEmailByAdmin } = await import(
-        "../../appointmentAdminActions"
-      );
+      const { updateAppointmentCustomerEmailByAdmin } =
+        await import("../../appointmentAdminActions");
       // The correction is traced with it, both or neither (DATA-01).
       return updateAppointmentCustomerEmailByAdmin({
         trackingId: input.trackingId,
@@ -252,9 +248,8 @@ export const adminAppointmentsRouter = router({
   invoicePdf: adminProcedure
     .input(z.object({ trackingId: z.string().min(1).max(20) }))
     .mutation(async ({ input }) => {
-      const { regenerateAppointmentInvoice } = await import(
-        "../../appointmentFulfillment"
-      );
+      const { regenerateAppointmentInvoice } =
+        await import("../../appointmentFulfillment");
       let invoice: Awaited<ReturnType<typeof regenerateAppointmentInvoice>>;
       try {
         invoice = await regenerateAppointmentInvoice(input.trackingId);
@@ -307,9 +302,8 @@ export const adminAppointmentsRouter = router({
       })
     )
     .mutation(async ({ input }) => {
-      const { updateAppointmentStatusByAdmin } = await import(
-        "../../appointmentAdminActions"
-      );
+      const { updateAppointmentStatusByAdmin } =
+        await import("../../appointmentAdminActions");
       return updateAppointmentStatusByAdmin(input);
     }),
 
@@ -331,9 +325,8 @@ export const adminAppointmentsRouter = router({
       })
     )
     .mutation(async ({ input }) => {
-      const { refundAppointmentPayment } = await import(
-        "../../appointmentAdminActions"
-      );
+      const { refundAppointmentPayment } =
+        await import("../../appointmentAdminActions");
       return refundAppointmentPayment(getStripeClient(), input);
     }),
 
@@ -351,9 +344,8 @@ export const adminAppointmentsRouter = router({
       })
     )
     .mutation(async ({ input }) => {
-      const { refundUnconfirmedCheckoutSession } = await import(
-        "../../appointmentAdminActions"
-      );
+      const { refundUnconfirmedCheckoutSession } =
+        await import("../../appointmentAdminActions");
       return refundUnconfirmedCheckoutSession(getStripeClient(), input);
     }),
 });

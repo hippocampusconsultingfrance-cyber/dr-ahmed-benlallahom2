@@ -6,8 +6,7 @@ const mocks = vi.hoisted(() => ({
   getDb: vi.fn(),
   sendCandidatePortalAccessEmail: vi.fn(),
   realSendCandidatePortalAccessEmail: null as
-    | null
-    | ((input: never) => Promise<{ id: string }>),
+    null | ((input: never) => Promise<{ id: string }>),
   traceRecruitmentActionDone: vi.fn(),
   resendSend: vi.fn(),
 }));

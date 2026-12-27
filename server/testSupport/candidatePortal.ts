@@ -46,8 +46,7 @@ export function seedApplication(
 
 export function accountByEmail(db: InMemoryDrizzle, email: string) {
   return db.rows(candidateAccounts).find(row => row.email === email) as
-    | typeof candidateAccounts.$inferSelect
-    | undefined;
+    typeof candidateAccounts.$inferSelect | undefined;
 }
 
 type CallerFactory<T> = (ctx: unknown) => T;

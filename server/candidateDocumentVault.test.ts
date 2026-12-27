@@ -139,9 +139,8 @@ const {
 } = await import("./candidateDocumentProcessing");
 const { analyzeCandidateDocument, CandidateDocumentTextSetAsideError } =
   await import("./candidateDocumentAnalysis");
-const { runCandidateDocumentProcessingWorker } = await import(
-  "./scheduledJobs"
-);
+const { runCandidateDocumentProcessingWorker } =
+  await import("./scheduledJobs");
 
 const sessionToken = "candidate-session-token-for-upload-tests";
 let baseUrl = "";

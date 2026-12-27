@@ -17,9 +17,8 @@ vi.mock("./_core/notification", () => ({
   notifyOwner: vi.fn(async () => true),
 }));
 
-const { candidatePortalRouter, getCandidateSession } = await import(
-  "./candidatePortalRouter"
-);
+const { candidatePortalRouter, getCandidateSession } =
+  await import("./candidatePortalRouter");
 
 const LAPTOP = "nadia-laptop-session-token-for-last-seen";
 const PHONE = "nadia-phone-session-token-for-last-seen";

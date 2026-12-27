@@ -17,9 +17,8 @@ describe("formulaire VVIP multilingue", () => {
   it.each(["fr", "en", "de", "zh"] as const)(
     "affiche le sur-titre des domaines d’expertise dans la langue de la page (%s)",
     async language => {
-      const { default: VvipOffshorePage, vvipOffshoreCopy } = await import(
-        "./VvipOffshorePage"
-      );
+      const { default: VvipOffshorePage, vvipOffshoreCopy } =
+        await import("./VvipOffshorePage");
       const t = vvipOffshoreCopy[language];
       view.language = language;
       const html = renderToStaticMarkup(
@@ -42,9 +41,8 @@ describe("formulaire VVIP multilingue", () => {
   it.each(["fr", "en", "de", "zh"] as const)(
     "affiche les mentions du formulaire, des missions et des exigences dans la langue de la page (%s)",
     async language => {
-      const { default: VvipOffshorePage, vvipOffshoreCopy } = await import(
-        "./VvipOffshorePage"
-      );
+      const { default: VvipOffshorePage, vvipOffshoreCopy } =
+        await import("./VvipOffshorePage");
       const t = vvipOffshoreCopy[language];
       view.language = language;
       const html = renderToStaticMarkup(

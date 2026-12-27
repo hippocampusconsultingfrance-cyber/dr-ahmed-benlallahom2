@@ -163,9 +163,8 @@ export async function sendDueAppointmentReminders(
   console.log(`[Reminder] Found ${upcoming.length} appointments to remind`);
 
   const { sendReminderEmail } = await import("./_core/notifications");
-  const { patientEmailIdempotencyKey } = await import(
-    "./appointmentFulfillment"
-  );
+  const { patientEmailIdempotencyKey } =
+    await import("./appointmentFulfillment");
   let sent = 0;
   let failed = 0;
   for (const apt of upcoming) {
@@ -328,9 +327,8 @@ export async function requeuePaidAppointmentsWithoutFulfillment(
   const missing = await paidAppointmentsWithoutFulfillment(db, now)
     .orderBy(appointments.id)
     .limit(limit);
-  const { enqueueAppointmentFulfillment } = await import(
-    "./appointmentFulfillment"
-  );
+  const { enqueueAppointmentFulfillment } =
+    await import("./appointmentFulfillment");
   let requeued = 0;
   for (const appointment of missing) {
     try {

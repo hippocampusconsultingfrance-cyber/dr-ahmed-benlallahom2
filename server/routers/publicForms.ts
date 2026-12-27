@@ -293,12 +293,10 @@ export async function enforcePublicFormIpLimit(
   try {
     await enforcePublicEmailIpRateLimit(kind, ipHash);
   } catch (error) {
-    if (
-      !(
-        error instanceof Error &&
-        error.message === "candidate_security_rate_limited"
-      )
-    )
+    if (!(
+      error instanceof Error &&
+      error.message === "candidate_security_rate_limited"
+    ))
       throw error;
     await logSecurityEvent({
       actorKind: "anonymous",

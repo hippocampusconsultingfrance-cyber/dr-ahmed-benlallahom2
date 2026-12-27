@@ -5,12 +5,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 // Menu de langue monté par React avec le vrai contexte de langue : la page change de langue sur
 // place (EN-10), et l'anglais est proposé, jamais imposé, à un navigateur sans français (EN-08).
-const { default: LanguageMenu, englishSuggestionCopy } = await import(
-  "./LanguageMenu"
-);
-const { LanguageProvider, useLanguage } = await import(
-  "@/contexts/LanguageContext"
-);
+const { default: LanguageMenu, englishSuggestionCopy } =
+  await import("./LanguageMenu");
+const { LanguageProvider, useLanguage } =
+  await import("@/contexts/LanguageContext");
 
 /** A form of the page, with its typed text, next to the menu. */
 function Form() {

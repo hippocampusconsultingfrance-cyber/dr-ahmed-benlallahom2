@@ -4,9 +4,8 @@ import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 // Écran d'erreur monté par React dans un DOM, avec le vrai contexte de langue, à la place d'une page qui plante.
-const { default: ErrorBoundary, errorBoundaryCopy } = await import(
-  "./ErrorBoundary"
-);
+const { default: ErrorBoundary, errorBoundaryCopy } =
+  await import("./ErrorBoundary");
 const { LanguageProvider } = await import("@/contexts/LanguageContext");
 
 function Crash(): never {

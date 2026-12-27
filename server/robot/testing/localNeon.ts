@@ -113,8 +113,7 @@ export function useLocalNeon(): LocalNeon {
       pools.set(connectionString, pool);
     }
     const body = JSON.parse(init.body) as
-      | NeonHttpQuery
-      | { queries: NeonHttpQuery[] };
+      NeonHttpQuery | { queries: NeonHttpQuery[] };
     let client: TestClient;
     try {
       client = await pool.connect();

@@ -142,9 +142,8 @@ export function registerClientBriefRoute(app: Express) {
       )`);
 
       try {
-        const { buildClientBriefOwnerNotification } = await import(
-          "../clientBriefNotification"
-        );
+        const { buildClientBriefOwnerNotification } =
+          await import("../clientBriefNotification");
         // « Répondre » écrit à l’employeur, et non plus au propriétaire lui-même (PUB-09).
         await notifyOwner({
           ...buildClientBriefOwnerNotification({ briefId, ...parsed.data }),

@@ -106,9 +106,8 @@ vi.mock("@/lib/trpc", () => {
   };
 });
 
-const { default: MedicalQuestionsAdminTab } = await import(
-  "./MedicalQuestionsAdminTab"
-);
+const { default: MedicalQuestionsAdminTab } =
+  await import("./MedicalQuestionsAdminTab");
 
 const question = (
   id: number,

@@ -58,18 +58,14 @@ const {
   processDueCandidateDocumentAnalysisJobs,
   recoverStaleCandidateDocumentJobs,
 } = await import("./candidateDocumentProcessing");
-const { analyzeCandidateDocument } = await import(
-  "./candidateDocumentAnalysis"
-);
-const { ProcessingDeadlineError, runWithProcessingDeadline } = await import(
-  "./processingDeadline"
-);
-const { runCandidateDocumentProcessingWorker } = await import(
-  "./scheduledJobs"
-);
-const { adminCandidateDocumentsRouter } = await import(
-  "./routers/admin/candidateDocuments"
-);
+const { analyzeCandidateDocument } =
+  await import("./candidateDocumentAnalysis");
+const { ProcessingDeadlineError, runWithProcessingDeadline } =
+  await import("./processingDeadline");
+const { runCandidateDocumentProcessingWorker } =
+  await import("./scheduledJobs");
+const { adminCandidateDocumentsRouter } =
+  await import("./routers/admin/candidateDocuments");
 
 const MINUTE = 60_000;
 const worker = () =>

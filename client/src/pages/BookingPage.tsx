@@ -908,10 +908,7 @@ export function getBookingClockSignature(
 }
 
 export type BookingAvailabilityState =
-  | "select"
-  | "checking"
-  | "unavailable"
-  | "available";
+  "select" | "checking" | "unavailable" | "available";
 
 export function getBookingAvailabilityState({
   selected,
@@ -1139,8 +1136,8 @@ export default function BookingPage() {
   );
   const isBookedSlot = Boolean(
     selectedDate &&
-      bookedSlots.data &&
-      overlapsBookedSlot(selectedDate, bookedSlots.data)
+    bookedSlots.data &&
+    overlapsBookedSlot(selectedDate, bookedSlots.data)
   );
   const availabilityPending =
     blockedDates.isLoading ||
@@ -1152,8 +1149,8 @@ export default function BookingPage() {
   const hasConfiguredSlots = configuredSlots.length > 0;
   const isOutsideConfiguredAvailability = Boolean(
     selectedDate &&
-      availabilitySlots.data &&
-      !isBookableAppointmentTime(selectedDate, configuredSlots, 30)
+    availabilitySlots.data &&
+    !isBookableAppointmentTime(selectedDate, configuredSlots, 30)
   );
   // Grille (RES-02) : jours ouverts des 90 prochains jours, moins les dates
   // bloquées et le délai de 2 h, puis horaires libres du jour choisi. La liste

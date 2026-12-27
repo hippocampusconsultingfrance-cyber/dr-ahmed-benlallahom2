@@ -1460,9 +1460,8 @@ describe("EXPL-02 — encart « À traiter »", () => {
 
 describe("RES-06 — envois d’un remboursement constaté chez Stripe", () => {
   it("les montre dans « À traiter » et « Renvoyer » ne relance qu’eux sur le rendez-vous remboursé", async () => {
-    const { STRIPE_REFUND_CANCELLATION_REASON } = await import(
-      "./appointmentPaymentWebhook"
-    );
+    const { STRIPE_REFUND_CANCELLATION_REASON } =
+      await import("./appointmentPaymentWebhook");
     const refunded = seedAppointment("APTREFUND001", {
       payment_status: "refunded",
       appointment_status: "cancelled",

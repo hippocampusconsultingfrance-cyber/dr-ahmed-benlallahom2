@@ -32,10 +32,7 @@ export const PATIENT_REFUND_DEADLINE_HOURS =
 export type RefundInitiator = "patient" | "practitioner";
 
 export type AdminAppointmentStatus =
-  | "confirmed"
-  | "cancelled"
-  | "completed"
-  | "no_show";
+  "confirmed" | "cancelled" | "completed" | "no_show";
 
 type Appointment = typeof appointments.$inferSelect;
 

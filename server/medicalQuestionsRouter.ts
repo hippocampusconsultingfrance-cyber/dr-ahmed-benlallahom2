@@ -291,12 +291,10 @@ export const medicalQuestionsRouter = router({
           blockMs: 24 * 60 * 60 * 1000,
         });
       } catch (error) {
-        if (
-          !(
-            error instanceof Error &&
-            error.message === "candidate_security_rate_limited"
-          )
-        )
+        if (!(
+          error instanceof Error &&
+          error.message === "candidate_security_rate_limited"
+        ))
           throw error;
         await logSecurityEvent({
           actorKind: "anonymous",
@@ -342,12 +340,10 @@ export const medicalQuestionsRouter = router({
       try {
         await enforcePublicEmailIpRateLimit("medicalQuestion", emailIpHash);
       } catch (error) {
-        if (
-          !(
-            error instanceof Error &&
-            error.message === "candidate_security_rate_limited"
-          )
-        )
+        if (!(
+          error instanceof Error &&
+          error.message === "candidate_security_rate_limited"
+        ))
           throw error;
         await logSecurityEvent({
           actorKind: "anonymous",

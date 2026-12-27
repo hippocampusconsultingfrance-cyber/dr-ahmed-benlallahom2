@@ -34,9 +34,7 @@ import { emailLanguageFor, type EmailLanguage } from "./emailLanguage";
  * Texts to have the owner read before production (lot 6 decision).
  */
 export type PublicFormAcknowledgementKind =
-  | "contact"
-  | "clientBrief"
-  | "gdprRequest";
+  "contact" | "clientBrief" | "gdprRequest";
 
 /**
  * Indicative answer delay of each acknowledgement, e.g. « sous 2 jours

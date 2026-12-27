@@ -68,9 +68,8 @@ const { default: App, candidatePortalSeo } = await import("./App");
 const { skipToContentCopy } = await import("@/components/SkipToContent");
 const { homeSeo } = await import("@/pages/Home");
 const { searchSeo } = await import("@/pages/SearchPage");
-const { recruitmentUnsubscribeSeo } = await import(
-  "@/pages/RecruitmentUnsubscribePage"
-);
+const { recruitmentUnsubscribeSeo } =
+  await import("@/pages/RecruitmentUnsubscribePage");
 const { contentEn } = await import("@/data/content-en");
 const { venturesFr } = await import("@/data/ventures-fr");
 

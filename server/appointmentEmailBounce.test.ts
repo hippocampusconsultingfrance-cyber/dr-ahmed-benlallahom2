@@ -109,9 +109,8 @@ const {
   sendReminderEmail,
 } = await import("./_core/notifications");
 const { anonymisedAppointmentFields } = await import("./personalDataRetention");
-const { APPOINTMENT_INVOICE_SCHEMA_OBJECTS } = await import(
-  "./invoiceNumbering"
-);
+const { APPOINTMENT_INVOICE_SCHEMA_OBJECTS } =
+  await import("./invoiceNumbering");
 
 const dialect = new PgDialect();
 let memory: MemoryPg;
@@ -649,9 +648,8 @@ describe("EXPL-13 — email patient refusé après acceptation", () => {
       .update(appointments)
       .set({ paymentStatus: "refunded", appointmentStatus: "cancelled" })
       .where(eq(appointments.trackingId, "APTBOUNCE005"));
-    const { closeUnsentAppointmentFulfillment } = await import(
-      "./appointmentFulfillment"
-    );
+    const { closeUnsentAppointmentFulfillment } =
+      await import("./appointmentFulfillment");
     await closeUnsentAppointmentFulfillment(paid.id as number);
     await memory.db
       .update(appointmentFulfillmentJobs)

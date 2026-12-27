@@ -1,10 +1,7 @@
 export type CvDownloadRecord = {
   cvFileKey: string;
   fileValidationStatus:
-    | "quarantined"
-    | "accepted"
-    | "rejected"
-    | "validation_failed";
+    "quarantined" | "accepted" | "rejected" | "validation_failed";
 };
 
 /**

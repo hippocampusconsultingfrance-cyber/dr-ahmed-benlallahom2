@@ -17,9 +17,8 @@ const state = vi.hoisted(() => ({
 vi.mock("./db", () => ({ getDb: async () => state.db }));
 vi.mock("./_core/notification", () => ({ notifyOwner: state.notifyOwner }));
 
-const { logSecurityEvent, SECURITY_ALERT_EMAIL_WINDOW_MS } = await import(
-  "./candidateSecurity"
-);
+const { logSecurityEvent, SECURITY_ALERT_EMAIL_WINDOW_MS } =
+  await import("./candidateSecurity");
 
 function db() {
   return state.db as InMemoryDrizzle;

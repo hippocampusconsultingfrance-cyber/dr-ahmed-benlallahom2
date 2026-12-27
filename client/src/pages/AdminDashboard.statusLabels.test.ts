@@ -70,9 +70,8 @@ vi.mock("@/lib/trpc", () => {
   };
 });
 
-const { default: AppointmentsTab } = await import(
-  "@/components/AppointmentsTab"
-);
+const { default: AppointmentsTab } =
+  await import("@/components/AppointmentsTab");
 
 function appointment(overrides: Record<string, unknown> = {}) {
   return {

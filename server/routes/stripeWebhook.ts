@@ -44,9 +44,8 @@ export function registerStripeWebhookRoute(app: Express) {
           // still held for this patient (conditional UPDATE), alerts the owner when
           // money arrives for a slot that can no longer be confirmed, and sends the
           // confirmation + invoice right away (bounded) instead of waiting for a cron.
-          const { handleCheckoutSessionCompleted } = await import(
-            "../appointmentPaymentWebhook"
-          );
+          const { handleCheckoutSessionCompleted } =
+            await import("../appointmentPaymentWebhook");
           const completion = await handleCheckoutSessionCompleted(
             event.data.object
           );
@@ -56,16 +55,14 @@ export function registerStripeWebhookRoute(app: Express) {
           // applied to the appointment: refunded, cancelled and slot freed if it
           // was still confirmed, patient emailed and owner alerted, once, through
           // the retried post-payment queue.
-          const { handleChargeRefunded } = await import(
-            "../appointmentPaymentWebhook"
-          );
+          const { handleChargeRefunded } =
+            await import("../appointmentPaymentWebhook");
           const refund = await handleChargeRefunded(event.data.object);
           return res.status(refund.httpStatus).json(refund.body);
         } else if (event.type === "charge.dispute.created") {
           // A chargeback: the owner is alerted once, with the deadline to answer.
-          const { handleChargeDisputeCreated } = await import(
-            "../appointmentPaymentWebhook"
-          );
+          const { handleChargeDisputeCreated } =
+            await import("../appointmentPaymentWebhook");
           const dispute = await handleChargeDisputeCreated(event.data.object);
           return res.status(dispute.httpStatus).json(dispute.body);
         } else if (event.type === "checkout.session.expired") {
@@ -75,9 +72,8 @@ export function registerStripeWebhookRoute(app: Express) {
             const { getDb } = await import("../db");
             const { appointments } = await import("../../drizzle/schema");
             const { and, eq } = await import("drizzle-orm");
-            const { getExpiredAppointmentHoldUpdate } = await import(
-              "../appointmentHolds"
-            );
+            const { getExpiredAppointmentHoldUpdate } =
+              await import("../appointmentHolds");
             const db = await getDb();
             if (!db) throw new Error("Database connection failed");
             await db

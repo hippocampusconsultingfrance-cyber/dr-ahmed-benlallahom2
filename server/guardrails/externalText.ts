@@ -288,7 +288,7 @@ function readAsTag(
   let text = "";
   const starts: number[] = [];
   const ends: number[] = [];
-  for (let index = 0; index < value.length; ) {
+  for (let index = 0; index < value.length;) {
     // ASCII but « & », the most of a text: read as it is, lowercased.
     const code = value.charCodeAt(index);
     if (code < 0x80 && code !== 0x26) {

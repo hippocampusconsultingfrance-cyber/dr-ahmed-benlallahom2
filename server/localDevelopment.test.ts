@@ -106,9 +106,8 @@ afterEach(async () => {
 
 describe("mode local : garde-fou de production", () => {
   it("n'active aucun raccourci en production, sur Vercel, en préproduction ni sous test, même sans aucune clé et avec une base locale", async () => {
-    const { localDevelopmentShortcuts, localStripeApiOptions } = await import(
-      "./_core/env"
-    );
+    const { localDevelopmentShortcuts, localStripeApiOptions } =
+      await import("./_core/env");
     const bare = {
       DATABASE_URL: LOCAL_URL,
       LOCAL_STRIPE_API_URL: "http://127.0.0.1:4010",
@@ -133,9 +132,8 @@ describe("mode local : garde-fou de production", () => {
   });
 
   it("en développement, n'active que les raccourcis dont la clé manque, et la base locale seulement sur cette machine", async () => {
-    const { localDevelopmentShortcuts, localStripeApiOptions } = await import(
-      "./_core/env"
-    );
+    const { localDevelopmentShortcuts, localStripeApiOptions } =
+      await import("./_core/env");
     expect(
       localDevelopmentShortcuts({
         NODE_ENV: "development",
@@ -355,9 +353,8 @@ describe("mode local : emails et paiements dans la console", () => {
   }
 
   it("écrit chaque email dans la console, envoyé seul ou par lot avec le SDK Resend", async () => {
-    const { startLocalServices, printLocalServiceEvent } = await import(
-      "./_core/localServices"
-    );
+    const { startLocalServices, printLocalServiceEvent } =
+      await import("./_core/localServices");
     const lines: string[] = [];
     const local = await startLocalServices({
       appOrigin: "http://127.0.0.1:9",
@@ -395,9 +392,8 @@ describe("mode local : emails et paiements dans la console", () => {
   });
 
   it("remplace Stripe Checkout : session créée par le SDK, page « Payer » qui envoie au site l'évènement signé puis revient sur l'adresse de succès", async () => {
-    const { localServicesHandler, printLocalServiceEvent } = await import(
-      "./_core/localServices"
-    );
+    const { localServicesHandler, printLocalServiceEvent } =
+      await import("./_core/localServices");
     const secret = "whsec_local_console_test";
     const site = await fakeSite(secret);
     const lines: string[] = [];

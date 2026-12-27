@@ -61,9 +61,8 @@ export function registerScheduledJobRoutes(app: Express) {
 
   // Appointment reminder: a 1–30 h window so no appointment falls between two daily runs.
   registerScheduledJob("/api/scheduled/reminder", "Reminder", async () => {
-    const { DAILY_REMINDER_WINDOW, sendDueAppointmentReminders } = await import(
-      "../scheduledJobs"
-    );
+    const { DAILY_REMINDER_WINDOW, sendDueAppointmentReminders } =
+      await import("../scheduledJobs");
     return sendDueAppointmentReminders(DAILY_REMINDER_WINDOW);
   });
 
@@ -73,14 +72,12 @@ export function registerScheduledJobRoutes(app: Express) {
     "/api/scheduled/recruitment-retention",
     "RecruitmentRetention",
     async () => {
-      const { runRecruitmentRetentionCleanup } = await import(
-        "../recruitmentRetention"
-      );
+      const { runRecruitmentRetentionCleanup } =
+        await import("../recruitmentRetention");
       const retention = await runRecruitmentRetentionCleanup("vercel-cron");
       // DATA-02: CVs stored by an application whose row was never written.
-      const { removeOrphanApplicationCvFiles } = await import(
-        "../recruitmentOrphanCvCleanup"
-      );
+      const { removeOrphanApplicationCvFiles } =
+        await import("../recruitmentOrphanCvCleanup");
       const orphanCvFiles = await removeOrphanApplicationCvFiles().catch(
         error => {
           logError("[RecruitmentRetention] Orphan CV cleanup failed", error);
@@ -102,9 +99,8 @@ export function registerScheduledJobRoutes(app: Express) {
       try {
         // Drains every queue within a time budget: confirmation-email retries and
         // Drive copies first, then CV analyses (none started after ~25 s).
-        const { runRecruitmentProcessingWorker } = await import(
-          "../recruitmentProcessingWorker"
-        );
+        const { runRecruitmentProcessingWorker } =
+          await import("../recruitmentProcessingWorker");
         const summary = await runWithRequestLog(req, () =>
           runMonitoredScheduledJob(
             "/api/scheduled/recruitment-processing",
@@ -140,9 +136,8 @@ export function registerScheduledJobRoutes(app: Express) {
     "/api/scheduled/appointment-fulfillment",
     "AppointmentFulfillment",
     async () => {
-      const { runAppointmentFulfillmentWorker } = await import(
-        "../scheduledJobs"
-      );
+      const { runAppointmentFulfillmentWorker } =
+        await import("../scheduledJobs");
       return runAppointmentFulfillmentWorker({
         batchSize: 5,
         maxBatches: 4,
@@ -157,9 +152,8 @@ export function registerScheduledJobRoutes(app: Express) {
     "/api/scheduled/appointment-hold-cleanup",
     "AppointmentHoldCleanup",
     async () => {
-      const { releaseExpiredAppointmentHolds } = await import(
-        "../appointmentHolds"
-      );
+      const { releaseExpiredAppointmentHolds } =
+        await import("../appointmentHolds");
       return releaseExpiredAppointmentHolds(getStripeClient);
     }
   );
@@ -170,9 +164,8 @@ export function registerScheduledJobRoutes(app: Express) {
     async () => {
       // One document at a time, and no new analysis after ~20 s, to stay well
       // inside the 60 s function limit while still draining a daily backlog.
-      const { runCandidateDocumentProcessingWorker } = await import(
-        "../scheduledJobs"
-      );
+      const { runCandidateDocumentProcessingWorker } =
+        await import("../scheduledJobs");
       return runCandidateDocumentProcessingWorker({
         batchSize: 1,
         maxBatches: 6,
@@ -189,17 +182,15 @@ export function registerScheduledJobRoutes(app: Express) {
     "SecurityPosture",
     async () => {
       // L'état précalculé de la prospection, lu en 2 s au plus (jamais de code du robot ici).
-      const { readProspectionFindings } = await import(
-        "../prospectionAdmin/summary"
-      );
+      const { readProspectionFindings } =
+        await import("../prospectionAdmin/summary");
       const extra = await readProspectionFindings(new Date());
       const { runSecurityPostureReview } = await import("../scheduledJobs");
       const review = await runSecurityPostureReview(new Date(), extra);
       if (!review.available)
         return { httpStatus: 503, error: "security_database_unavailable" };
-      const { runPersonalDataRetention } = await import(
-        "../personalDataRetention"
-      );
+      const { runPersonalDataRetention } =
+        await import("../personalDataRetention");
       const retention = await runPersonalDataRetention();
       return { highSeverityEvents24h: review.highSeverityEvents24h, retention };
     }

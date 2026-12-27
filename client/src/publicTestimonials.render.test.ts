@@ -79,9 +79,8 @@ vi.mock("wouter", async importOriginal => ({
 
 const { default: Home } = await import("./pages/Home");
 const { default: App } = await import("./App");
-const { default: TestimonialsSection } = await import(
-  "./components/TestimonialsSection"
-);
+const { default: TestimonialsSection } =
+  await import("./components/TestimonialsSection");
 const { default: TestimonialsPage } = await import("./pages/TestimonialsPage");
 
 /** The routes of App's router, in order, as the Switch receives them. */
@@ -174,9 +173,8 @@ describe("témoignages masqués du site public (M22 / LEGAL-08)", () => {
   });
 
   it("ne déclarent aucune note agrégée dans les pages servies", async () => {
-    const { buildPrerenderedPages } = await import(
-      "../../scripts/prerender-route-seo"
-    );
+    const { buildPrerenderedPages } =
+      await import("../../scripts/prerender-route-seo");
     const template = readFileSync(
       path.join(process.cwd(), "client/index.html"),
       "utf8"

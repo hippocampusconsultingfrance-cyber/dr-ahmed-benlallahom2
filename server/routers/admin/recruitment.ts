@@ -1817,9 +1817,8 @@ export const adminRecruitmentRouter = router({
           message: "Candidature introuvable",
         });
 
-      const { enqueueCvAnalysis, processDueCvAnalysisJobs } = await import(
-        "../../recruitmentProcessing"
-      );
+      const { enqueueCvAnalysis, processDueCvAnalysisJobs } =
+        await import("../../recruitmentProcessing");
       const queue = await enqueueCvAnalysis(application.id);
       const processing = await processDueCvAnalysisJobs(1, [application.id]);
       const outcome = reanalysisOutcome(queue, processing);

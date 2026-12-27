@@ -550,9 +550,8 @@ export const appointmentsRouter = router({
         // ABUS-02 : pas d’anti-robot sur le parcours normal. Il n’est demandé,
         // avant de retenir le créneau et d’ouvrir Stripe, que si beaucoup de
         // créneaux sont déjà retenus sans paiement ou si cette IP en retient deux.
-        const { bookingChallengeRequired, recordBookingHold } = await import(
-          "../appointmentHoldAbuse"
-        );
+        const { bookingChallengeRequired, recordBookingHold } =
+          await import("../appointmentHoldAbuse");
         // Un jeton ne se vérifie qu’une fois ; un jeton refusé est journalisé.
         // « unavailable » : Cloudflare n’a pas pu juger le jeton (siteverify
         // injoignable ou en erreur, secret absent), le patient n’y est pour rien.
@@ -842,9 +841,8 @@ export const appointmentsRouter = router({
         }
 
         const amountInCents = Math.round(expectedPrice * 100);
-        const { STRIPE_CHECKOUT_MIN_EXPIRY_MS, stripeExpiresAt } = await import(
-          "../appointmentHolds"
-        );
+        const { STRIPE_CHECKOUT_MIN_EXPIRY_MS, stripeExpiresAt } =
+          await import("../appointmentHolds");
         // Stripe refuse une expiration à moins de 30 min : un maintien presque
         // écoulé ne peut plus ouvrir de session valide.
         if (
@@ -926,9 +924,8 @@ export const appointmentsRouter = router({
       })
     )
     .query(async ({ input }) => {
-      const { getPublicPaymentState } = await import(
-        "../appointmentPublicStatus"
-      );
+      const { getPublicPaymentState } =
+        await import("../appointmentPublicStatus");
       return getPublicPaymentState(getStripeClient, input);
     }),
 

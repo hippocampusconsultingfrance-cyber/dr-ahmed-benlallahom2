@@ -105,8 +105,7 @@ function eventEffects(
     data: ResendWebhookEventData;
     occurredAt: Date;
     recipient:
-      | Pick<RecruitmentCampaignRecipient, "id" | "deliveredAt">
-      | undefined;
+      Pick<RecruitmentCampaignRecipient, "id" | "deliveredAt"> | undefined;
     applicationId: number | null;
     onlyIfNotApplied?: boolean;
   }
@@ -390,9 +389,8 @@ export async function recordResendEmailEvent(input: {
     // The owner's alert goes out now, through the send slots and within the
     // budget, before the webhook answers (never after: what is left stays
     // queued for the next processing). It never throws.
-    const { processFulfillmentBestEffort } = await import(
-      "./appointmentPaymentWebhook"
-    );
+    const { processFulfillmentBestEffort } =
+      await import("./appointmentPaymentWebhook");
     await processFulfillmentBestEffort(
       bouncedAppointment.id,
       RESEND_BOUNCE_ALERT_BUDGET_MS

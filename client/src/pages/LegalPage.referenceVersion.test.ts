@@ -36,9 +36,8 @@ vi.mock("@/components/Footer", () => ({ default: () => null }));
 vi.mock("@/components/SEOHead", () => ({ SEOHead: () => null }));
 vi.mock("@/components/Breadcrumb", () => ({ default: () => null }));
 
-const { default: LegalPage, FRENCH_PRIVACY_POLICY_HREF } = await import(
-  "./LegalPage"
-);
+const { default: LegalPage, FRENCH_PRIVACY_POLICY_HREF } =
+  await import("./LegalPage");
 
 function privacyPolicy(language: typeof state.language) {
   state.language = language;

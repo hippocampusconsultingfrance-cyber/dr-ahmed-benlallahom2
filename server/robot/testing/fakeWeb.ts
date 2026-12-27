@@ -51,8 +51,7 @@ export type RecordedRequest = {
 };
 
 type RouteHandler =
-  | FakeRoute
-  | ((request: RecordedRequest) => FakeRoute | Promise<FakeRoute>);
+  FakeRoute | ((request: RecordedRequest) => FakeRoute | Promise<FakeRoute>);
 
 export type FakeWeb = {
   /** Les réponses DNS successives d'un nom (une adresse, une liste, ou une erreur). */
@@ -92,9 +91,10 @@ export function createFakeWeb(options: { now?: () => number } = {}): FakeWeb {
       });
     const answer = queue.length > 1 ? queue.shift()! : queue[0]!;
     if (answer instanceof Error) throw answer;
-    return answer.map(
-      (address): ResolvedAddress => ({ address, family: family(address) })
-    );
+    return answer.map((address): ResolvedAddress => ({
+      address,
+      family: family(address),
+    }));
   };
 
   const transport: Transport = async (

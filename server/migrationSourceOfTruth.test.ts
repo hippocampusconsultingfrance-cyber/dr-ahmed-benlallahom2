@@ -224,9 +224,8 @@ describe("source de vérité des migrations Drizzle (M32)", () => {
       /\b(ALTER|CREATE|DROP|DELETE|INSERT|TRUNCATE)\b/i
     );
 
-    const { countryCodeOf, WORLDWIDE_COUNTRY_CODES } = await import(
-      "../client/src/lib/countrySubmission"
-    );
+    const { countryCodeOf, WORLDWIDE_COUNTRY_CODES } =
+      await import("../client/src/lib/countrySubmission");
     const pairs = [
       ...migration.matchAll(/\('((?:[^']|'')+)', '([A-Z]{2})'\)/g),
     ].map(([, name, code]) => ({ name: name.replace(/''/g, "'"), code }));

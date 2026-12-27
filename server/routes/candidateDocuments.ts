@@ -83,9 +83,8 @@ export function registerCandidateDocumentRoutes(app: Express) {
         return;
       }
       try {
-        const { getCandidateSession } = await import(
-          "../candidatePortalRouter"
-        );
+        const { getCandidateSession } =
+          await import("../candidatePortalRouter");
         const candidate = await getCandidateSession(req);
         if (!candidate) {
           res.status(401).json({
@@ -123,9 +122,8 @@ export function registerCandidateDocumentRoutes(app: Express) {
             .json({ error: "Les informations du document sont invalides." });
           return;
         }
-        const { candidateRequestIp, verifyCandidateTurnstile } = await import(
-          "../candidateTurnstile"
-        );
+        const { candidateRequestIp, verifyCandidateTurnstile } =
+          await import("../candidateTurnstile");
         const { enforcePersistentRateLimit, logSecurityEvent, requestIpHash } =
           await import("../candidateSecurity");
         const ipHash = requestIpHash(req.headers);
@@ -198,9 +196,8 @@ export function registerCandidateDocumentRoutes(app: Express) {
             .json({ error: candidateDocumentValidationMessage(code), code });
           return;
         }
-        const { encryptCandidateDocument } = await import(
-          "../candidateDocumentEncryption"
-        );
+        const { encryptCandidateDocument } =
+          await import("../candidateDocumentEncryption");
         const encrypted = encryptCandidateDocument(file.buffer);
         // INTL-07: the name as sent is stored and shown; the storage key keeps its ASCII form.
         const stored = await storagePut(
@@ -221,9 +218,8 @@ export function registerCandidateDocumentRoutes(app: Express) {
         const aiAnalysis = candidateDocumentAllowsAiAnalysis(
           parsed.data.category
         );
-        const { candidateHumanReviewOnlyFields } = await import(
-          "../candidateDocumentProcessing"
-        );
+        const { candidateHumanReviewOnlyFields } =
+          await import("../candidateDocumentProcessing");
         const result = await db
           .insert(candidateDocuments)
           .values({
@@ -366,9 +362,8 @@ export function registerCandidateDocumentRoutes(app: Express) {
           !document.encryptionAuthTag
         )
           throw new Error("candidate_document_encryption_metadata_invalid");
-        const { decryptCandidateDocument } = await import(
-          "../candidateDocumentEncryption"
-        );
+        const { decryptCandidateDocument } =
+          await import("../candidateDocumentEncryption");
         content = decryptCandidateDocument(
           Buffer.from(content),
           document.encryptionIv,
@@ -445,9 +440,8 @@ export function registerCandidateDocumentRoutes(app: Express) {
           !document.encryptionAuthTag
         )
           throw new Error("candidate_document_encryption_metadata_invalid");
-        const { decryptCandidateDocument } = await import(
-          "../candidateDocumentEncryption"
-        );
+        const { decryptCandidateDocument } =
+          await import("../candidateDocumentEncryption");
         content = decryptCandidateDocument(
           Buffer.from(content),
           document.encryptionIv,

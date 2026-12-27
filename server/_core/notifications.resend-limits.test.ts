@@ -39,9 +39,8 @@ const {
   sendMedicalQuestionAcknowledgementEmail,
   sendMedicalQuestionResponseEmail,
 } = await import("../medicalQuestionEmails");
-const { buildCvConfirmationEmailEvent } = await import(
-  "../recruitmentEmailTrace"
-);
+const { buildCvConfirmationEmailEvent } =
+  await import("../recruitmentEmailTrace");
 const { runSecurityPostureReview } = await import("../scheduledJobs");
 
 const sent = { data: { id: "email_ok" }, error: null, headers: {} };

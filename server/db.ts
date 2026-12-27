@@ -153,8 +153,7 @@ export async function answerNeonQueriesLocally(connectionString: string) {
     init: { body: string; headers: Record<string, string> }
   ) => {
     const body = JSON.parse(init.body) as
-      | NeonHttpQuery
-      | { queries: NeonHttpQuery[] };
+      NeonHttpQuery | { queries: NeonHttpQuery[] };
     const client = await pool.connect();
     try {
       if (!("queries" in body)) return reply(200, await run(client, body));

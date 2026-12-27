@@ -109,13 +109,11 @@ vi.mock("@/lib/trpc", () => {
   };
 });
 
-const { default: AppointmentsTab } = await import(
-  "@/components/AppointmentsTab"
-);
+const { default: AppointmentsTab } =
+  await import("@/components/AppointmentsTab");
 const { default: OverviewTab } = await import("@/components/OverviewTab");
-const { PersonalDataResult } = await import(
-  "@/components/PersonalDataSearchPanel"
-);
+const { PersonalDataResult } =
+  await import("@/components/PersonalDataSearchPanel");
 
 /** Regular spaces, as read on screen (Intl puts no-break spaces around the thousands and before €). */
 const shown = (text: string) => text.replace(/\s/g, " ");

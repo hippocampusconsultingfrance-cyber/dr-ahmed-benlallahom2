@@ -200,9 +200,8 @@ describe("notifyOwner", () => {
   });
 
   it("an alert queued as a job (stopAtDeadline) is not asked again once the immediate budget of the processing it runs in is spent: the request has answered (ABUS-03)", async () => {
-    const { runWithProcessingDeadline, deadlineCutShort } = await import(
-      "../processingDeadline"
-    );
+    const { runWithProcessingDeadline, deadlineCutShort } =
+      await import("../processingDeadline");
     const { notifyOwner } = await import("./notification");
     let now = 2_500;
     // The uncertain answer comes back after the end of the budget.
@@ -239,9 +238,8 @@ describe("notifyOwner", () => {
   });
 
   it("an alert queued nowhere is asked again under its key even after the immediate budget, rather than lost", async () => {
-    const { runWithProcessingDeadline, deadlineCutShort } = await import(
-      "../processingDeadline"
-    );
+    const { runWithProcessingDeadline, deadlineCutShort } =
+      await import("../processingDeadline");
     const { notifyOwner } = await import("./notification");
     let now = 2_500;
     send.mockImplementationOnce(async () => {

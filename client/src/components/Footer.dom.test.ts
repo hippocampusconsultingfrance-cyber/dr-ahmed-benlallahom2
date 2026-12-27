@@ -17,9 +17,8 @@ const {
   footerLandmarkCopy,
 } = await import("./Footer");
 const { default: CookieConsent, cookieCopy } = await import("./CookieConsent");
-const { COOKIE_CONSENT_STORAGE_KEY, createCookieConsent } = await import(
-  "./cookieConsentState"
-);
+const { COOKIE_CONSENT_STORAGE_KEY, createCookieConsent } =
+  await import("./cookieConsentState");
 const { LanguageProvider } = await import("@/contexts/LanguageContext");
 const { contentFr } = await import("@/data/content-fr");
 const { contentEn } = await import("@/data/content-en");

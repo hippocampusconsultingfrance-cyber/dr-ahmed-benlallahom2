@@ -16,21 +16,17 @@ import { navigate } from "wouter/use-browser-location";
 // La langue choisie suit alors les liens du site, qui rechargent la page, dans l'adresse (PUB-5).
 
 const { ThemeProvider, useTheme } = await import("@/contexts/ThemeContext");
-const { LanguageProvider, useLanguage } = await import(
-  "@/contexts/LanguageContext"
-);
-const { default: CookieConsent, cookieCopy } = await import(
-  "@/components/CookieConsent"
-);
-const { default: AnalyticsConsent, ANALYTICS_SCRIPT_ID } = await import(
-  "@/components/AnalyticsConsent"
-);
+const { LanguageProvider, useLanguage } =
+  await import("@/contexts/LanguageContext");
+const { default: CookieConsent, cookieCopy } =
+  await import("@/components/CookieConsent");
+const { default: AnalyticsConsent, ANALYTICS_SCRIPT_ID } =
+  await import("@/components/AnalyticsConsent");
 const { readStoredPreference, removeStoredPreference, writeStoredPreference } =
   await import("./browserStorage");
 const { default: Navigation } = await import("@/components/Navigation");
-const { navigationAccessibilityCopy } = await import(
-  "@/components/navigationAccessibilityCopy"
-);
+const { navigationAccessibilityCopy } =
+  await import("@/components/navigationAccessibilityCopy");
 const { contentDe } = await import("@/data/content-de");
 const { contentEn } = await import("@/data/content-en");
 const { contentFr } = await import("@/data/content-fr");

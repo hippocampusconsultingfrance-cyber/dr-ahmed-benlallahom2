@@ -81,9 +81,8 @@ vi.mock("@/lib/trpc", () => {
   };
 });
 
-const { default: MedicalQuestionsAdminTab } = await import(
-  "./MedicalQuestionsAdminTab"
-);
+const { default: MedicalQuestionsAdminTab } =
+  await import("./MedicalQuestionsAdminTab");
 const { default: AdminSearchField } = await import("./AdminSearchField");
 const { default: AdminLoadMore } = await import("./AdminLoadMore");
 const { ADMIN_SEARCH_DELAY_MS } = await import("./adminSearch");

@@ -79,17 +79,14 @@ vi.mock("@/lib/trpc", () => {
 
 const { TurnstileWidget } = await import("@/components/TurnstileWidget");
 const { default: ContactSection } = await import("@/components/ContactSection");
-const { default: GDPRRequestForm } = await import(
-  "@/components/GDPRRequestForm"
-);
+const { default: GDPRRequestForm } =
+  await import("@/components/GDPRRequestForm");
 const { default: RecruitmentPage } = await import("@/pages/RecruitmentPage");
 const { default: VvipOffshorePage } = await import("@/pages/VvipOffshorePage");
-const { default: CandidateAccessPage } = await import(
-  "@/pages/CandidateAccessPage"
-);
-const { getContactFormCopy, getGdprRequestCopy } = await import(
-  "@/lib/publicFormCopy"
-);
+const { default: CandidateAccessPage } =
+  await import("@/pages/CandidateAccessPage");
+const { getContactFormCopy, getGdprRequestCopy } =
+  await import("@/lib/publicFormCopy");
 const { toast } = await import("sonner");
 
 type Element = {

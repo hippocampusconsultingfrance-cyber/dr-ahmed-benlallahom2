@@ -121,9 +121,8 @@ vi.mock("@/lib/trpc", async () => {
   };
 });
 
-const { default: RecruitmentDashboardPanel } = await import(
-  "./RecruitmentDashboardPanel"
-);
+const { default: RecruitmentDashboardPanel } =
+  await import("./RecruitmentDashboardPanel");
 
 function mount() {
   const client = new QueryClient({

@@ -155,7 +155,7 @@ function readDictionary(
   work: PdfScanWork,
   depth: number
 ): Value {
-  for (let index = from; ; ) {
+  for (let index = from; ;) {
     const token = nextToken(source, index, work);
     if (token.kind === "eof") throw UNREADABLE_OBJECT;
     if (token.kind === ">>") {

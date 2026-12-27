@@ -24,9 +24,7 @@ export const TABLE_PRIVILEGES = [
 export type TablePrivilege = (typeof TABLE_PRIVILEGES)[number];
 
 export type ColumnGrant =
-  | "*"
-  | readonly string[]
-  | { except: readonly string[] };
+  "*" | readonly string[] | { except: readonly string[] };
 export type TableRights = Partial<Record<TablePrivilege, ColumnGrant>>;
 
 const SETTINGS_SITE_COLUMNS = [

@@ -165,8 +165,7 @@ export function localServicesHandler({
       (url.pathname === "/emails" || url.pathname === "/emails/batch")
     ) {
       const body = JSON.parse((await readBody(req)) || "null") as
-        | LocalEmail
-        | LocalEmail[];
+        LocalEmail | LocalEmail[];
       const emails = Array.isArray(body) ? body : [body];
       const ids = emails.map(email => {
         onEvent({ service: "resend", email });

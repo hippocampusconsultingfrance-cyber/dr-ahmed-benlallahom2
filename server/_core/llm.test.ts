@@ -10,9 +10,8 @@ const {
   LLM_REQUEST_MINIMUM_MS,
   LLM_REQUEST_TIMEOUT_MS,
 } = await import("./llm");
-const { ProcessingDeadlineError, runWithProcessingDeadline } = await import(
-  "../processingDeadline"
-);
+const { ProcessingDeadlineError, runWithProcessingDeadline } =
+  await import("../processingDeadline");
 
 const call = () =>
   invokeLLM({

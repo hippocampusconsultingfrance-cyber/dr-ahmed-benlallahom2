@@ -29,9 +29,8 @@ vi.mock("@shared/bookingPolicy", async importOriginal => ({
   },
 }));
 
-const { default: BookingLegalNotice, bookingLegalNoticeCopy } = await import(
-  "./BookingLegalNotice"
-);
+const { default: BookingLegalNotice, bookingLegalNoticeCopy } =
+  await import("./BookingLegalNotice");
 const { BOOKING_TERMS_OF_SALE_HREF } = await vi.importActual<
   typeof import("@shared/bookingPolicy")
 >("@shared/bookingPolicy");

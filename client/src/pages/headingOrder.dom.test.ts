@@ -41,9 +41,8 @@ const { ThemeProvider } = await import("@/contexts/ThemeContext");
 const { LanguageProvider } = await import("@/contexts/LanguageContext");
 const { default: EmployersPage } = await import("./EmployersPage");
 const { default: VvipOffshorePage } = await import("./VvipOffshorePage");
-const { default: CandidatePortalPage, candidatePortalCopy } = await import(
-  "./CandidatePortalPage"
-);
+const { default: CandidatePortalPage, candidatePortalCopy } =
+  await import("./CandidatePortalPage");
 
 function mount(Page: ComponentType, language: "fr" | "en") {
   localStorage.setItem("language", language);

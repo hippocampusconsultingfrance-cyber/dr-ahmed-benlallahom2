@@ -37,9 +37,8 @@ vi.mock("@/components/SEOHead", () => ({ SEOHead: () => null }));
 vi.mock("@/components/Breadcrumb", () => ({ default: () => null }));
 
 const { default: LegalPage } = await import("./LegalPage");
-const { COOKIE_POLICY_HREF, cookieCopy } = await import(
-  "@/components/CookieConsent"
-);
+const { COOKIE_POLICY_HREF, cookieCopy } =
+  await import("@/components/CookieConsent");
 
 function privacyPolicy(language: typeof state.language) {
   state.language = language;

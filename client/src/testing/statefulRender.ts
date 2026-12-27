@@ -32,9 +32,9 @@ const store = {
 const sameDeps = (left?: readonly unknown[], right?: readonly unknown[]) =>
   Boolean(
     left &&
-      right &&
-      left.length === right.length &&
-      left.every((dep, index) => Object.is(dep, right[index]))
+    right &&
+    left.length === right.length &&
+    left.every((dep, index) => Object.is(dep, right[index]))
   );
 
 export function withStatefulHooks<T extends typeof React>(react: T): T {

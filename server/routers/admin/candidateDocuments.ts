@@ -220,9 +220,8 @@ export const adminCandidateDocumentsRouter = router({
               : "Une analyse de ce document est déjà en cours.",
         });
       }
-      const { candidateDocumentAnalysisQueueing } = await import(
-        "../../candidateDocumentProcessing"
-      );
+      const { candidateDocumentAnalysisQueueing } =
+        await import("../../candidateDocumentProcessing");
       // In one batch with the admin's audit line, all or none (DATA-01): the
       // job a stopped run left "running" closed here rather than at the next
       // daily run, which would otherwise queue it again (EXPL-12), the new job,

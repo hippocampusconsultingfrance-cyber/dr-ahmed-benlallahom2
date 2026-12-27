@@ -1407,8 +1407,7 @@ async function expectEslintLintsEverySource(options: ESLint.Options = {}) {
   const turnedDown = new Map<string, string>();
   for (const file of lintedFiles()) {
     const config = (await eslint.calculateConfigForFile(file)) as
-      | Linter.Config
-      | undefined;
+      Linter.Config | undefined;
     if (!config) {
       leftOut.push(file);
       continue;

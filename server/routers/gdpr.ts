@@ -44,8 +44,7 @@ export const GDPR_REQUEST_EMAIL_CONFIRMED = "gdpr_request_email_confirmed";
 
 /** Refusal of a confirmation link (RGPD-13), translated by the page. */
 export type GdprConfirmationRefusal =
-  | "gdpr_confirmation_invalid"
-  | "gdpr_confirmation_used";
+  "gdpr_confirmation_invalid" | "gdpr_confirmation_used";
 
 function confirmationKey(): string {
   const secret = process.env.JWT_SECRET;

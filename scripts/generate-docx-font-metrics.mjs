@@ -1754,7 +1754,7 @@ function shapedFont(path) {
   const widest = new Map();
   const bound = glyph => widest.get(glyph) ?? font.advance(glyph);
   const relax = () => {
-    for (let changed = true; changed; ) {
+    for (let changed = true; changed;) {
       changed = false;
       for (const [glyph, targets] of single) {
         const width = Math.max(bound(glyph), ...targets.map(bound));

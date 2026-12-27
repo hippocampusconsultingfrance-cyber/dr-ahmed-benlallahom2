@@ -167,7 +167,7 @@ function resolveLatestAttempt<
             event === latestAttempt.event ||
             Boolean(
               latestProviderEmailId &&
-                event.providerEmailId === latestProviderEmailId
+              event.providerEmailId === latestProviderEmailId
             )
         )
         .sort(

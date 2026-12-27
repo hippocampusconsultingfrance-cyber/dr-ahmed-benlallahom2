@@ -1,10 +1,7 @@
 export type CampaignLanguage = "fr" | "en";
 
 export type RecruitmentCampaignTemplateId =
-  | "europe"
-  | "canada"
-  | "middle_east"
-  | "offshore";
+  "europe" | "canada" | "middle_east" | "offshore";
 
 type LocalizedTemplate = {
   title: string;

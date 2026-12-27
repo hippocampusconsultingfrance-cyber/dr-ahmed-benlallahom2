@@ -7,9 +7,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 // voie (l’email et le téléphone du site, en liens), dans la langue de la page ;
 // la zone du défi est un groupe nommé, et non une div portant un aria-label.
 
-const { TurnstileLoadError, TurnstileWidget } = await import(
-  "./TurnstileWidget"
-);
+const { TurnstileLoadError, TurnstileWidget } =
+  await import("./TurnstileWidget");
 const { LanguageProvider } = await import("@/contexts/LanguageContext");
 const { getTurnstileWidgetCopy } = await import("@/lib/publicFormCopy");
 const { siteConfig } = await import("@/data/site-config");

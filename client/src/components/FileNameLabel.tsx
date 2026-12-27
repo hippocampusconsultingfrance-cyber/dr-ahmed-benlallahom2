@@ -32,7 +32,7 @@ function fitToEllipsis(base: HTMLElement) {
     return range.getBoundingClientRect().width;
   };
   let fits = 0;
-  for (let low = 1, high = text.length; low <= high; ) {
+  for (let low = 1, high = text.length; low <= high;) {
     const middle = (low + high) >> 1;
     if (widthTo(middle) + ellipsis <= base.clientWidth)
       [fits, low] = [middle, middle + 1];

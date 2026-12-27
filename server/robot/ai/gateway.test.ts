@@ -130,9 +130,7 @@ function call(
 function observed(
   events: Event[],
   answer:
-    | RecordedResponse
-    | Error
-    | ((call: number) => RecordedResponse | Error)
+    RecordedResponse | Error | ((call: number) => RecordedResponse | Error)
 ) {
   return recordedModel(answer as RecordedResponse, {
     before: async () => {

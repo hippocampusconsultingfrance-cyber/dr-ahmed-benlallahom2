@@ -69,9 +69,8 @@ const { LanguageProvider } = await import("@/contexts/LanguageContext");
 const { default: CandidateAccessPage } = await import("./CandidateAccessPage");
 const { default: CandidateVerifyPage } = await import("./CandidateVerifyPage");
 const { default: CandidatePortalPage } = await import("./CandidatePortalPage");
-const { default: CandidateResetPasswordPage } = await import(
-  "./CandidateResetPasswordPage"
-);
+const { default: CandidateResetPasswordPage } =
+  await import("./CandidateResetPasswordPage");
 
 const root = path.resolve(import.meta.dirname, "../../..");
 type Theme = "light" | "dark";

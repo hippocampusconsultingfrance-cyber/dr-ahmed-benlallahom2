@@ -71,9 +71,8 @@ vi.mock("sonner", () => ({
   ),
 }));
 
-const { default: CandidateDocumentsAdminTab } = await import(
-  "./CandidateDocumentsAdminTab"
-);
+const { default: CandidateDocumentsAdminTab } =
+  await import("./CandidateDocumentsAdminTab");
 
 const diploma = (extra: Record<string, unknown> = {}): Document => ({
   id: 12,

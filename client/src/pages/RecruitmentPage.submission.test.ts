@@ -37,9 +37,8 @@ vi.mock("wouter", () => ({
   Link: () => null,
 }));
 
-const { default: RecruitmentPage, countryOptions } = await import(
-  "./RecruitmentPage"
-);
+const { default: RecruitmentPage, countryOptions } =
+  await import("./RecruitmentPage");
 const { TurnstileWidget } = await import("@/components/TurnstileWidget");
 const { SEOHead } = await import("@/components/SEOHead");
 

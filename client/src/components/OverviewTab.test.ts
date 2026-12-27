@@ -41,9 +41,8 @@ vi.mock("@/lib/trpc", () => ({
 }));
 
 const { default: OverviewTab } = await import("./OverviewTab");
-const { default: AdminAttentionPanel } = await import(
-  "@/components/AdminAttentionPanel"
-);
+const { default: AdminAttentionPanel } =
+  await import("@/components/AdminAttentionPanel");
 
 const HOUR_MS = 60 * 60 * 1000;
 
