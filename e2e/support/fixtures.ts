@@ -92,14 +92,22 @@ export async function trpc<T = unknown>(
 }
 
 /**
+ * The token category Clerk puts in the `cat` header of every session token it issues. Since
+ * @clerk/backend 3.28, a JWT whose `cat` is missing or names another category (a JWT template,
+ * an M2M or OAuth token) is not accepted as a session token: the request is signed out.
+ */
+const CLERK_SESSION_TOKEN_CATEGORY = "cl_B7d4PD111AAA";
+
+/**
  * A Clerk session token of the administrator, signed with the key whose public half the
- * server reads in CLERK_JWT_KEY, as Clerk would sign it: checked without any request to Clerk.
+ * server reads in CLERK_JWT_KEY, as Clerk would sign it: the header of Clerk's session tokens
+ * (RS256, the instance's key id, type and category), checked without any request to Clerk.
  */
 export function adminSessionToken(): string {
   const now = Math.floor(Date.now() / 1000);
   const encode = (value: unknown) =>
     Buffer.from(JSON.stringify(value)).toString("base64url");
-  const unsigned = `${encode({ alg: "RS256", typ: "JWT", kid: "ins_e2e" })}.${encode({ sub: E2E.ownerUserId, sid: "sess_e2e", azp: settings.appOrigin, iss: "https://clerk.example.com", iat: now - 5, nbf: now - 5, exp: now + 600 })}`;
+  const unsigned = `${encode({ alg: "RS256", kid: "ins_e2e", typ: "JWT", cat: CLERK_SESSION_TOKEN_CATEGORY })}.${encode({ sub: E2E.ownerUserId, sid: "sess_e2e", azp: settings.appOrigin, iss: "https://clerk.example.com", iat: now - 5, nbf: now - 5, exp: now + 600 })}`;
   const signature = createSign("RSA-SHA256")
     .update(unsigned)
     .sign(process.env.E2E_CLERK_SIGNING_KEY!, "base64url");

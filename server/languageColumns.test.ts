@@ -760,16 +760,13 @@ describe("getDb() : seules les requêtes sur ces tables attendent les colonnes",
 
   it("chaîne de connexion invalide : pas de base, et ni la chaîne ni son mot de passe au journal (EXPL-11)", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
-    // The real neon(), whose message repeats the connection string it refuses.
-    const { neon: realNeon } = await vi.importActual<
-      typeof import("@neondatabase/serverless")
-    >("@neondatabase/serverless");
-    vi.mocked(neon).mockImplementationOnce(realNeon);
     vi.stubEnv(
       "DATABASE_URL",
       "postgresql://app_user:synthetic-db-password@db host.example.test/app"
     );
     await expect(getDb()).resolves.toBeNull();
+    // Refused before the client: neon() 1.2 would take it and refuse it at the first query, repeating it.
+    expect(neon).not.toHaveBeenCalled();
     expect(warn).toHaveBeenCalledTimes(1);
     const [line] = warn.mock.calls[0] as [string];
     expect(JSON.parse(line)).toEqual({
@@ -779,6 +776,49 @@ describe("getDb() : seules les requêtes sur ces tables attendent les colonnes",
         "Database connection string provided to `neon()` is not a valid URL.",
     });
     expect(line).not.toMatch(/synthetic-db-password|app_user|example\.test/);
+  });
+
+  it("chaîne de connexion sans base, sans utilisateur, ou que seul neon() 1.1 refusait : pas de base non plus, rien d’elle au journal", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    for (const [connectionString, message] of [
+      [
+        // neon() 1.1 took it; 1.2 refuses it at the first query.
+        "postgresql://app_user:synthetic-db-password@db.example.test",
+        "Database connection string for `neon()` must be a postgresql: or postgres: URL with a user, a host and a database.",
+      ],
+      [
+        "postgresql://db.example.test/app?password=synthetic-db-password",
+        "Database connection string for `neon()` must be a postgresql: or postgres: URL with a user, a host and a database.",
+      ],
+      [
+        // neon() 1.1 refused it when created; 1.2 would send it.
+        "postgresql://app_user:synthetic-db%zzpassword@db.example.test/app",
+        "Database connection string provided to `neon()` is not a valid URL.",
+      ],
+    ] as const) {
+      resetDbForTests();
+      warn.mockClear();
+      vi.stubEnv("DATABASE_URL", connectionString);
+      await expect(getDb()).resolves.toBeNull();
+      expect(warn).toHaveBeenCalledTimes(1);
+      const [line] = warn.mock.calls[0] as [string];
+      expect(JSON.parse(line)).toEqual({
+        label: "[Database] Failed to connect",
+        name: "Error",
+        message,
+      });
+      expect(line).not.toMatch(/synthetic-db|app_user|example\.test/);
+    }
+    expect(neon).not.toHaveBeenCalled();
+  });
+
+  it("donne à neon() la chaîne de la production telle quelle", async () => {
+    const connectionString =
+      "postgresql://neondb_owner:synthetic-db-password@ep-cool-name-a1b2c3d4-pooler.eu-central-1.aws.neon.tech/neondb?sslmode=require&channel_binding=require";
+    vi.stubEnv("DATABASE_URL", connectionString);
+    neonDatabase();
+    await expect(getDb()).resolves.not.toBeNull();
+    expect(neon).toHaveBeenCalledExactlyOnceWith(connectionString);
   });
 });
 

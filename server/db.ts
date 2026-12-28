@@ -6,7 +6,8 @@ import {
   isConfiguredAdminOpenId,
   localDevelopmentShortcuts,
 } from "./_core/env";
-import { logError } from "./_core/logError";
+import { keepPasswordOutOfLogs, logError } from "./_core/logError";
+import { connectionStringProblem } from "./guardrails/connectionString";
 import {
   ensureLanguageColumns,
   LOCK_NOT_AVAILABLE,
@@ -198,19 +199,23 @@ let localQueries: Promise<void> | null = null;
 // Lazily create the drizzle instance so local tooling can run without a DB.
 export async function getDb() {
   if (!_db && process.env.DATABASE_URL) {
+    const connectionString = process.env.DATABASE_URL;
+    keepPasswordOutOfLogs(connectionString);
     try {
+      // neon() takes any string from 1.2 and refuses it only at the first query, repeating it:
+      // checked first, an invalid one still means no database at once, under a reason that names nothing of it.
+      const problem = connectionStringProblem(connectionString);
+      if (problem) throw new Error(problem);
       if (localDevelopmentShortcuts().includes("local_database"))
-        await (localQueries ??= answerNeonQueriesLocally(
-          process.env.DATABASE_URL
-        ));
-      const client = neon(process.env.DATABASE_URL);
+        await (localQueries ??= answerNeonQueriesLocally(connectionString));
+      const client = neon(connectionString);
       // The check and its DDL name those tables: they go through a client that does not wait.
       const ddl = drizzle(client);
       _db = drizzle({
         client: waitForLanguageColumns(client, () => languageColumnsReady(ddl)),
       });
     } catch (error) {
-      // neon() names the connection string, password included, in its message: logError leaves it out.
+      // A driver's message may name the connection string, password included: logError leaves both out.
       logError("[Database] Failed to connect", error, { level: "warn" });
       _db = null;
     }

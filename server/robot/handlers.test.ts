@@ -8,6 +8,7 @@ import {
 import { generateHandoffKeyPair } from "../exclusionHandoff";
 import { stepTimeoutMs } from "../processingDeadline";
 import type { RobotPass } from "./config";
+import { createRobotDb } from "./db/client";
 import { GATE_REFRESH_MS, PASS_BUDGET_MS } from "./runtime";
 import { useNoNetwork } from "./testing/noNetwork";
 import { createMemoryUrgentChannel } from "./urgentChannel";
@@ -335,6 +336,52 @@ describe("routes du robot (server/robot/vercel/handlers.ts)", () => {
         status: "refused",
         core: ["missing_variable:ROBOT_EXCLUSION_PEPPER"],
       });
+    });
+
+    it("refuse aussitôt le client d’une chaîne que neon() refuserait, sans requête ni la chaîne au journal", async () => {
+      const error = vi
+        .spyOn(console, "error")
+        .mockImplementation(() => undefined);
+      for (const [url, message] of [
+        [
+          // Sans base : neon() 1.1 la prenait, 1.2 la refuse à la première requête.
+          "postgresql://prosp_robot:synthetic-robot-password@db.robot.example",
+          "Database connection string for `neon()` must be a postgresql: or postgres: URL with a user, a host and a database.",
+        ],
+        [
+          // Un mot de passe que neon() 1.1 ne savait pas décoder.
+          "postgresql://prosp_robot:synthetic-robot%zzpassword@db.robot.example/robot",
+          "Database connection string provided to `neon()` is not a valid URL.",
+        ],
+      ] as const) {
+        error.mockClear();
+        const { handlers, calls } = setup(
+          { ...productionEnv(), ROBOT_DATABASE_URL: url },
+          { database: createRobotDb }
+        );
+        expect(
+          await body(
+            await handlers.healthGET(
+              request("/api/health", bearer(CRON_SECRET))
+            )
+          )
+        ).toMatchObject({ status: "refused", core: ["database_unreachable"] });
+        expect(
+          error.mock.calls
+            .map(([line]) => String(line))
+            .filter(line => line.startsWith("{"))
+            .map(line => JSON.parse(line) as unknown)
+        ).toEqual([
+          { label: "[Robot] database client refused", name: "Error", message },
+        ]);
+        expect(JSON.stringify(error.mock.calls)).not.toMatch(
+          /synthetic-robot|prosp_robot|db\.robot\.example/
+        );
+        // Only the urgent alert left: no query went to the database.
+        expect(calls.map(call => new URL(call.url).hostname)).toEqual([
+          new URL(URGENT_URL).hostname,
+        ]);
+      }
     });
   });
 
