@@ -3,6 +3,7 @@ import { generateKeyPairSync, randomBytes } from "node:crypto";
 import { createWriteStream, existsSync, mkdirSync } from "node:fs";
 import { devNull } from "node:os";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 import { drizzle } from "drizzle-orm/node-postgres";
 import { migrate } from "drizzle-orm/node-postgres/migrator";
 import pg from "pg";
@@ -71,9 +72,14 @@ export default async function globalSetup() {
         !name.startsWith("DOTENV_")
     )
   );
+  // The preload as a file URL built from the repository root: knip reads a "./" path
+  // here as an import relative to this file.
+  const egress = pathToFileURL(
+    path.join(root, "e2e", "support", "egress.mjs")
+  ).href;
   const server = spawn(
     process.execPath,
-    ["--import", "./e2e/support/egress.mjs", "dist/index.js"],
+    ["--import", egress, "dist/index.js"],
     {
       cwd: root,
       env: {
