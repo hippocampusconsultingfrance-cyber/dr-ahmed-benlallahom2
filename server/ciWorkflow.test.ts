@@ -3243,7 +3243,7 @@ describe("intégration continue GitHub", () => {
         lockfile
       );
     expect(pinned).not.toBeNull();
-    const [importer, specifier, version] = pinned!;
+    const [importer, , version] = pinned!;
     const header = `\n  typescript@${version}:\n`;
     const resolution = lockfile
       .slice(lockfile.indexOf(header) + header.length)
@@ -3300,7 +3300,10 @@ describe("intégration continue GitHub", () => {
         "a link to the repository",
         lockfileWith(
           importer,
-          `      typescript:\n        specifier: ${specifier}\n        version: link:ci/typescript\n`
+          importer.replace(
+            `\n        version: ${version}\n`,
+            "\n        version: link:ci/typescript\n"
+          )
         ),
         /: a package of the repository/,
       ],
