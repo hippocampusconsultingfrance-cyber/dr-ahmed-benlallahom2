@@ -3236,8 +3236,15 @@ describe("intégration continue GitHub", () => {
       stdout: LOCKED_PACKAGES_MESSAGE,
     });
 
-    // typescript@5.9.3 and its resolution, then one line of the lockfile changed.
-    const header = "\n  typescript@5.9.3:\n";
+    // typescript as the repository pins it, its package and its resolution, then one
+    // line of the lockfile changed.
+    const pinned =
+      /\n {6}typescript:\n {8}specifier: (\S+)\n {8}version: (\S+)\n/.exec(
+        lockfile
+      );
+    expect(pinned).not.toBeNull();
+    const [importer, , version] = pinned!;
+    const header = `\n  typescript@${version}:\n`;
     const resolution = lockfile
       .slice(lockfile.indexOf(header) + header.length)
       .split("\n")[0]!;
@@ -3248,7 +3255,7 @@ describe("intégration continue GitHub", () => {
       expect(lockfile).toContain(from);
       return lockfile.replace(from, to);
     };
-    const tarball = "https://ci-mirror.example.test/typescript-5.9.3.tgz";
+    const tarball = `https://ci-mirror.example.test/typescript-${version}.tgz`;
     for (const [what, changed, problem] of [
       [
         "a tarball beside the integrity",
@@ -3292,8 +3299,11 @@ describe("intégration continue GitHub", () => {
       [
         "a link to the repository",
         lockfileWith(
-          "      typescript:\n        specifier: 5.9.3\n        version: 5.9.3\n",
-          "      typescript:\n        specifier: 5.9.3\n        version: link:ci/typescript\n"
+          importer,
+          importer.replace(
+            `\n        version: ${version}\n`,
+            "\n        version: link:ci/typescript\n"
+          )
         ),
         /: a package of the repository/,
       ],
