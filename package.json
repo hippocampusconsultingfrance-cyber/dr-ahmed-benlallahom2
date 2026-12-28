@@ -64,7 +64,7 @@
     "resend": "^6.51.2",
     "sonner": "^2.0.8",
     "streamdown": "^2.8.4",
-    "stripe": "^22.3.2",
+    "stripe": "^23.4.0",
     "superjson": "^1.13.3",
     "svix": "^1.99.1",
     "tailwind-merge": "^3.7.3",
