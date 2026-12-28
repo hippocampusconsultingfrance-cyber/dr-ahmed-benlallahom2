@@ -19,14 +19,8 @@ import {
 } from "@shared/publicFormFields";
 import { INVALID_EMAIL_REASON } from "@shared/publicFormRefusalReasons";
 import { cleanTextInput } from "@shared/textInputCleaning";
-import {
-  Phone,
-  Mail,
-  Linkedin,
-  Send,
-  CheckCircle,
-  Loader2,
-} from "lucide-react";
+import { Phone, Mail, Send, CheckCircle, Loader2 } from "lucide-react";
+import { Linkedin } from "./LinkedinIcon";
 import { useRef, useState } from "react";
 import { toast } from "sonner";
 import { Link } from "wouter";

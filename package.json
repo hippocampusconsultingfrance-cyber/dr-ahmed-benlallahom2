@@ -52,7 +52,7 @@
     "dotenv": "^17.4.2",
     "drizzle-orm": "^0.45.4",
     "express": "^4.22.3",
-    "lucide-react": "^0.453.0",
+    "lucide-react": "^1.96.0",
     "mammoth": "^1.13.1",
     "multer": "^2.5.0",
     "nanoid": "^5.1.16",
