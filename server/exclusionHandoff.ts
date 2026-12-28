@@ -39,7 +39,8 @@ import {
  * (scripts/robot-handoff-keypair.ts); until then it is null and the site
  * hands nothing off ("not configured").
  */
-export const EXCLUSION_HANDOFF_PUBLIC_KEY: string | null = null;
+export const EXCLUSION_HANDOFF_PUBLIC_KEY: string | null =
+  "X4aGeLVZ2nfn4l3E7OzqmCMsdy0EJEmAg1TFEWMaUW0";
 
 const VERSION = "v1";
 const HKDF_INFO = "prospection-handoff-v1";
