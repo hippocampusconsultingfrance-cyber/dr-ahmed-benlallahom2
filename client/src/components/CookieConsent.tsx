@@ -273,8 +273,10 @@ class CookiePreferencesBoundary extends Component<
 
 /**
  * À la place de la fenêtre des préférences quand elle n'a pas pu être chargée : le choix reste
- * possible (essentiels ou tout accepter, comme sur le bandeau), le focus y est placé, Échap et
- * « Fermer » la ferment et rendent le focus au bouton qui l'a ouverte.
+ * possible (essentiels ou tout accepter, comme sur le bandeau). Fenêtre modale sans Radix, dont
+ * c'est justement le chargement qui a échoué : le focus y est placé à l'ouverture, Tab et Maj+Tab
+ * bouclent entre son premier et son dernier bouton, Échap la ferme où que soit le focus, comme
+ * « Fermer », et le focus revient au bouton qui l'a ouverte.
  */
 function CookiePreferencesUnavailable({
   copy,
@@ -298,16 +300,42 @@ function CookiePreferencesUnavailable({
       if (trigger?.isConnected) trigger.focus();
     };
   }, [returnFocusTo]);
+  useEffect(() => {
+    // Sur le document, tant que le panneau est affiché : Échap le ferme même quand le focus en est
+    // sorti (clic à côté), et Tab y ramène le focus, comme le piège de focus de la fenêtre Radix.
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        onClose();
+        return;
+      }
+      const panel = panelRef.current;
+      if (event.key !== "Tab" || event.altKey || event.ctrlKey || event.metaKey)
+        return;
+      const buttons = panel?.querySelectorAll<HTMLButtonElement>(
+        "button:not(:disabled)"
+      );
+      if (!panel || !buttons?.length) return;
+      const first = buttons[0];
+      const last = buttons[buttons.length - 1];
+      const active = document.activeElement;
+      const onButton = active !== panel && panel.contains(active);
+      if (!onButton || active === (event.shiftKey ? first : last)) {
+        event.preventDefault();
+        (event.shiftKey ? last : first).focus();
+      }
+    };
+    document.addEventListener("keydown", handleKeyDown);
+    return () => document.removeEventListener("keydown", handleKeyDown);
+  }, [onClose]);
   return (
     <div
       ref={panelRef}
       role="alertdialog"
+      aria-modal="true"
       aria-labelledby="cookie-preferences-unavailable-title"
       aria-describedby="cookie-preferences-unavailable-description"
       tabIndex={-1}
-      onKeyDown={event => {
-        if (event.key === "Escape") onClose();
-      }}
       className="fixed left-1/2 top-1/2 z-50 w-full max-w-[calc(100%-2rem)] -translate-x-1/2 -translate-y-1/2 rounded-2xl border border-border bg-background p-6 shadow-2xl focus-visible:outline-none sm:max-w-lg"
     >
       <h2
