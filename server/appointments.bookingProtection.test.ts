@@ -198,7 +198,7 @@ describe("appointments.create — maintien avant paiement et session Checkout (P
       ? `https://drahmedbenlallahom.com/booking/confirmation?status=success&trackingId=${trackingId}${lang}&session_id={CHECKOUT_SESSION_ID}`
       : `https://drahmedbenlallahom.com/booking/confirmation?status=canceled${lang}&session_id={CHECKOUT_SESSION_ID}`;
 
-  it("retient le créneau sans le confirmer, et la session Stripe expire avec ce maintien, sans code promotionnel", async () => {
+  it("retient le créneau sans le confirmer, et la session Stripe expire avec ce maintien, sans code promotionnel, payable par carte seulement", async () => {
     const db = fakeDb(0);
     mocks.getDb.mockResolvedValue(db);
     // A forged Host or Origin never chooses where Stripe sends the patient back.
@@ -226,6 +226,10 @@ describe("appointments.create — maintien avant paiement et session Checkout (P
       Math.floor(Date.parse(result.holdExpiresAt) / 1000)
     );
     expect(stripeParams).not.toHaveProperty("allow_promotion_codes");
+    // Carte seulement (Apple Pay et Google Pay en sont) : le webhook ne traite que des paiements
+    // aboutis sur-le-champ, jamais un moyen de paiement différé (docs/EXPLOITATION.md).
+    expect(stripeParams.allowed_payment_method_types).toEqual(["card"]);
+    expect(stripeParams).not.toHaveProperty("payment_method_types");
     expect(stripeParams.success_url).toBe(
       confirmationUrl("success", result.trackingId)
     );
@@ -234,7 +238,7 @@ describe("appointments.create — maintien avant paiement et session Checkout (P
     );
   });
 
-  it("reprend le paiement avec le même libellé, la même expiration et le même retour", async () => {
+  it("reprend le paiement avec le même libellé, la même expiration, le même retour et la carte seulement", async () => {
     const holdExpiresAt = new Date(Date.now() + 45 * 60 * 1000 + 789);
     // Réservé depuis la page en anglais pour le jeudi 29 octobre 2026 à 19:00, heure de Paris.
     const held = {
@@ -281,6 +285,8 @@ describe("appointments.create — maintien avant paiement et session Checkout (P
       Math.floor(holdExpiresAt.getTime() / 1000)
     );
     expect(stripeParams).not.toHaveProperty("allow_promotion_codes");
+    expect(stripeParams.allowed_payment_method_types).toEqual(["card"]);
+    expect(stripeParams).not.toHaveProperty("payment_method_types");
     // Booked in English, back from Stripe in English (PUB-5).
     expect(stripeParams.success_url).toBe(
       confirmationUrl("success", held.trackingId, "&lang=en")

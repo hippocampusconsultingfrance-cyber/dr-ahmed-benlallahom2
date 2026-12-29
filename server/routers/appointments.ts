@@ -44,6 +44,7 @@ import {
   TEXT_INPUT_INVALID_CHARACTERS,
 } from "../../shared/textInput";
 import { localStripeApiOptions } from "../_core/env";
+import { STRIPE_API_VERSION } from "../stripeApiVersion";
 import { getSafeCheckoutOrigin } from "./publicOrigin";
 import {
   enforcePublicFormRateLimit,
@@ -61,7 +62,8 @@ let stripeClient: Stripe | undefined;
 
 /**
  * Shared Stripe client (also used by the hold cleanup job); throws when the key is not
- * configured. In local development only, it may target the local payment double (CODE-15).
+ * configured. Its API version is pinned (STRIPE_API_VERSION, server/stripeApiVersion.ts). In
+ * local development only, it may target the local payment double (CODE-15).
  */
 export function getStripeClient(): Stripe {
   const apiKey = process.env.STRIPE_SECRET_KEY?.trim();
@@ -70,7 +72,10 @@ export function getStripeClient(): Stripe {
       code: "PRECONDITION_FAILED",
       message: "Le service de paiement n’est pas configuré.",
     });
-  stripeClient ??= new Stripe(apiKey, localStripeApiOptions());
+  stripeClient ??= new Stripe(apiKey, {
+    apiVersion: STRIPE_API_VERSION,
+    ...localStripeApiOptions(),
+  });
   return stripeClient;
 }
 
