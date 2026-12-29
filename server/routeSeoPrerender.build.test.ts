@@ -128,12 +128,19 @@ describe("fenêtre des préférences cookies hors du fichier d'entrée (PERFORMA
       /<link rel="modulepreload"[^>]*\shref="\/static\/([^"]+\.js)"/g
     ))
       await staticImportGraph(assets, preloaded, withPage);
-    const radixDialog = '"data-slot":"dialog-content"';
-    for (const file of withPage)
-      expect(
-        await readFile(path.join(assets, file), "utf8"),
-        file
-      ).not.toContain(radixDialog);
+    // Marqueurs de la pile dans le build : l'enveloppe shadcn (`ui/dialog.tsx`), puis Radix Dialog
+    // lui-même, par le nom de son contenu modal (gardé dans le paquet `@radix-ui/react-dialog`) et
+    // par la classe de `react-remove-scroll-bar`, qui bloque le défilement sous la fenêtre.
+    const radixDialogMarkers = [
+      '"data-slot":"dialog-content"',
+      '"DialogContentModal"',
+      "right-scroll-bar-position",
+    ];
+    for (const file of withPage) {
+      const source = await readFile(path.join(assets, file), "utf8");
+      for (const marker of radixDialogMarkers)
+        expect(source, `${file} : ${marker}`).not.toContain(marker);
+    }
 
     const preferences =
       /\bimport\("\.\/(CookiePreferencesDialog-[^"]+\.js)"\)/.exec(
@@ -145,9 +152,12 @@ describe("fenêtre des préférences cookies hors du fichier d'entrée (PERFORMA
         readFile(path.join(assets, file), "utf8")
       )
     );
-    expect(withPreferences.some(source => source.includes(radixDialog))).toBe(
-      true
-    );
+    // Chaque marqueur est bien dans les fichiers de la fenêtre : son absence de l'entrée a un sens.
+    for (const marker of radixDialogMarkers)
+      expect(
+        withPreferences.some(source => source.includes(marker)),
+        marker
+      ).toBe(true);
   });
 });
 
