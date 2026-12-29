@@ -33,6 +33,7 @@ const view = vi.hoisted(() => ({
   refetch: vi.fn(),
   exported: [] as unknown[],
   downloads: [] as string[],
+  downloadRefused: false,
   toasts: [] as Array<[string, string]>,
 }));
 
@@ -81,11 +82,15 @@ vi.mock("sonner", () => ({
     ])
   ),
 }));
-vi.mock("./prospectionCopy", async importOriginal => ({
-  ...(await importOriginal<typeof import("./prospectionCopy")>()),
-  downloadText: (filename: string) => view.downloads.push(filename),
+// Le téléchargement commun du site (adresse gardée 40 s) ; refusé quand le test le demande.
+vi.mock("../fileDownload", () => ({
+  downloadTextFile: (file: { filename: string }) => {
+    if (view.downloadRefused) throw new Error("blob refusé");
+    view.downloads.push(file.filename);
+  },
 }));
 
+const { EXPORT_NOT_SAVED_MESSAGE } = await import("./prospectionCopy");
 const {
   default: RightsSection,
   lookupRefreshInterval,
@@ -125,6 +130,7 @@ beforeEach(() => {
   view.refetch = vi.fn();
   view.exported = [];
   view.downloads = [];
+  view.downloadRefused = false;
   view.toasts = [];
 });
 afterEach(cleanup);
@@ -156,6 +162,29 @@ describe("robot jamais en service", () => {
       ])
     );
     await waitFor(() => expect(view.downloads).toEqual(["donnees.json"]));
+    expect(view.toasts).toEqual([
+      ["success", "Réponse exportée. L'export est journalisé."],
+    ]);
+  });
+
+  it("un fichier que le navigateur n'a pas pris n'est pas annoncé comme exporté (D3-04)", async () => {
+    view.found = {
+      email: "personne@clinique.test",
+      contacts: [],
+      pendingFiles: [],
+      lookupReference: null,
+      exclusionLookup: "robot_never_seen",
+      robot: { presence: "never_seen", since: null },
+    };
+    view.downloadRefused = true;
+    mount();
+    await search();
+
+    fireEvent.click(exportButton());
+    await waitFor(() =>
+      expect(view.toasts).toEqual([["error", EXPORT_NOT_SAVED_MESSAGE]])
+    );
+    expect(view.downloads).toEqual([]);
   });
 
   it("signale les fichiers déposés, pas encore traités, qui contiennent l'adresse", async () => {

@@ -5,6 +5,7 @@ import { trpc } from "@/lib/trpc";
 import {
   CONTACT_STATUS_LABELS,
   MESSAGE_STATUS_LABELS,
+  PATIENT_REFUSAL_PREFIX,
   RIGHTS_ROBOT_NEVER_SEEN_TEXT,
   rightsPendingFilesText,
   robotNotRunningText,
@@ -14,14 +15,13 @@ import {
   overrideInput,
   overrideReady,
   OwnerOverrideFields,
-  PATIENT_REFUSAL_PREFIX,
   type OverrideDraft,
 } from "./OwnerOverrideFields";
 import {
   dateLabel,
-  downloadText,
   EVENT_LABELS,
   FIELD_CLASS,
+  handExportToBrowser,
   labelOf,
   ORIGIN_LABELS,
   REASON_LABELS,
@@ -244,7 +244,7 @@ export default function RightsSection({ isOwner }: { isOwner: boolean }) {
   });
   const exportRights = trpc.admin.prospection.rights.export.useMutation({
     onSuccess: file => {
-      downloadText(file.filename, file.content, "application/json");
+      if (!handExportToBrowser(file, "application/json")) return;
       toast.success("Réponse exportée. L'export est journalisé.");
     },
     onError: error => toast.error(error.message),
@@ -281,6 +281,7 @@ export default function RightsSection({ isOwner }: { isOwner: boolean }) {
               setEmail(event.target.value);
               setFound(null);
             }}
+            minLength={3}
             maxLength={320}
             required
             autoComplete="off"

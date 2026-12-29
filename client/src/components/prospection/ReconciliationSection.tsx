@@ -6,6 +6,7 @@ import {
   GAP_KIND_LABELS,
   RECONCILIATION_OUTCOME_LABELS,
 } from "@shared/prospection/labels";
+import { ReadList } from "./ListState";
 import {
   dateLabel,
   FIELD_CLASS,
@@ -57,11 +58,6 @@ export default function ReconciliationSection({
       >
         Rapprochement avec le séquenceur
       </h3>
-      {runs.error ? (
-        <p role="alert" className="text-sm text-red-400">
-          {runs.error.message}
-        </p>
-      ) : null}
       <div className="flex flex-wrap items-center gap-2 text-sm">
         <Button
           type="button"
@@ -78,17 +74,21 @@ export default function ReconciliationSection({
           </span>
         ) : null}
       </div>
-      {(runs.data?.runs ?? []).length === 0 ? (
-        <p className="text-sm text-muted-foreground">
-          Aucun rapprochement pour l'instant.
-        </p>
-      ) : (
-        <ul className="space-y-3">
-          {(runs.data?.runs ?? []).map(run => (
-            <RunItem key={run.reference} run={run} isOwner={isOwner} />
-          ))}
-        </ul>
-      )}
+      <ReadList query={runs} loading="Chargement des rapprochements…">
+        {data =>
+          data.runs.length === 0 ? (
+            <p className="text-sm text-muted-foreground">
+              Aucun rapprochement pour l'instant.
+            </p>
+          ) : (
+            <ul className="space-y-3">
+              {data.runs.map(run => (
+                <RunItem key={run.reference} run={run} isOwner={isOwner} />
+              ))}
+            </ul>
+          )
+        }
+      </ReadList>
     </section>
   );
 }
@@ -161,7 +161,9 @@ function RunItem({ run, isOwner }: { run: Run; isOwner: boolean }) {
               className={FIELD_CLASS}
               value={reason}
               onChange={e => setReason(e.target.value)}
+              minLength={ACK_REASON_MIN_CHARS}
               maxLength={500}
+              required
             />
           </label>
           <Button

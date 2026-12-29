@@ -16,14 +16,22 @@ const MINUTE = 60_000;
 const ago = (ms: number) => new Date(Date.now() - ms).toISOString();
 
 type Attention = Record<string, unknown>;
-const view = vi.hoisted(() => ({ data: null as unknown }));
+const view = vi.hoisted(() => ({
+  data: null as unknown,
+  error: null as { message: string } | null,
+  isLoading: false,
+}));
 
 vi.mock("@/lib/trpc", () => ({
   trpc: {
     admin: {
       prospection: {
         attention: {
-          useQuery: () => ({ data: view.data, error: null, isLoading: false }),
+          useQuery: () => ({
+            data: view.data,
+            error: view.error,
+            isLoading: view.isLoading,
+          }),
         },
       },
     },
@@ -72,6 +80,85 @@ const linkWith = (links: HTMLElement[], text: string) => {
 
 afterEach(() => {
   cleanup();
+  view.error = null;
+  view.isLoading = false;
+});
+
+describe("la production aujourd'hui : installé, arrêt posé, plafonds à 0, robot jamais vu, une opposition transmise qui attend (D3-07)", () => {
+  const production = () =>
+    attention({ inbox: { pending: 1, oldestAt: ago(3 * 60 * MINUTE) } });
+
+  it("trois lignes neutres, dans l'ordre : l'arrêt d'installation, le robot pas encore en service, l'opposition qui attend son premier démarrage", () => {
+    const links = mount(production());
+
+    expect(links.map(link => link.textContent)).toEqual([
+      expect.stringMatching(
+        /^Arrêt général depuis le .* : Installation : arrêt initial, à lever par le propriétaire$/
+      ),
+      ROBOT_NOT_IN_SERVICE_NOTICE,
+      expect.stringMatching(
+        /^1 opposition\(s\) transmise\(s\) en attente du premier démarrage du robot \(non déployé\) depuis le /
+      ),
+    ]);
+    expect(links.filter(urgent)).toEqual([]);
+    // Plafonds à 0 et rien de dépensé : pas de ligne « Dépense IA ».
+    expect(screen.queryByText(/Dépense IA/)).toBeNull();
+    expect(screen.queryByText(/Robot silencieux/)).toBeNull();
+  });
+
+  it("la même base, robot en service : l'arrêt et l'opposition en attente depuis plus d'une heure deviennent rouges", () => {
+    const links = mount({
+      ...production(),
+      heartbeatAt: ago(MINUTE),
+      dailyAt: ago(60 * MINUTE),
+    });
+
+    expect(links.map(link => [link.textContent, urgent(link)])).toEqual([
+      [expect.stringMatching(/^Arrêt général depuis le /), true],
+      [
+        expect.stringMatching(
+          /^1 opposition\(s\) transmise\(s\) au robot en attente depuis le /
+        ),
+        true,
+      ],
+    ]);
+    expect(screen.queryByText(ROBOT_NOT_IN_SERVICE_NOTICE)).toBeNull();
+  });
+
+  it("une opposition transmise il y a moins d'une heure n'est pas encore une ligne", () => {
+    const links = mount(
+      attention({ inbox: { pending: 1, oldestAt: ago(10 * MINUTE) } })
+    );
+
+    expect(links.map(link => link.textContent)).toEqual([
+      expect.stringMatching(/^Arrêt général depuis le /),
+      ROBOT_NOT_IN_SERVICE_NOTICE,
+    ]);
+  });
+});
+
+describe("état pas encore lu, ou illisible (D3-05)", () => {
+  it("en cours de lecture : rien, ni « Rien à traiter » ni compte", () => {
+    view.isLoading = true;
+    view.data = undefined;
+    const { container } = render(createElement(ProspectionAttentionPanel));
+
+    expect(container.textContent).toBe("");
+  });
+
+  it("en échec : son erreur seule, en alerte", () => {
+    view.data = undefined;
+    view.error = { message: "Base injoignable." };
+    render(createElement(ProspectionAttentionPanel));
+
+    expect(screen.getByRole("alert").textContent).toBe(
+      "État de la prospection illisible : Base injoignable."
+    );
+    expect(
+      screen.queryByText("Rien à traiter pour la prospection.")
+    ).toBeNull();
+    expect(screen.queryAllByRole("link")).toEqual([]);
+  });
 });
 
 describe("robot jamais vu : une information, aucune urgence", () => {

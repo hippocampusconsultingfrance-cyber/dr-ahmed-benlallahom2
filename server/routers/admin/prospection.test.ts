@@ -21,8 +21,10 @@ import { SEALED_ADDRESS_PATTERN } from "../../../shared/prospection/constants";
 import {
   importRefusalLabel,
   importRobotAbsentMessage,
+  PATIENT_REFUSAL_PREFIX,
 } from "../../../shared/prospection/labels";
 import type { TrpcContext } from "../../_core/context";
+import { formatTrpcErrorShape, INVALID_INPUT_MESSAGE } from "../../_core/trpc";
 import {
   createMemoryPg,
   pgTimestamp,
@@ -143,6 +145,21 @@ async function refusal(promise: Promise<unknown>) {
       code: (error as TRPCError).code,
       message: (error as TRPCError).message,
     };
+  }
+  throw new Error("expected a refusal");
+}
+
+/** Le message que l'onglet affiche d'un refus : celui que le formateur d'erreurs du site envoie (D3-01). */
+async function shownMessage(promise: Promise<unknown>) {
+  try {
+    await promise;
+  } catch (error) {
+    expect(error).toBeInstanceOf(TRPCError);
+    const { code, message } = error as TRPCError;
+    return formatTrpcErrorShape(
+      { message, code: -32600, data: { code } },
+      error as TRPCError
+    ).message;
   }
   throw new Error("expected a refusal");
 }
@@ -1382,6 +1399,132 @@ describe("export du journal", () => {
     const secondLines = second.content.trimEnd().split("\r\n");
     expect(secondLines.at(-2)).toBe(
       `"export partiel";"rangs 5001 à 5003 sur 5003";"dernière partie"`
+    );
+  });
+});
+
+describe("saisie refusée : un message en français, jamais le JSON de zod (D3-01)", () => {
+  const settings = (input: Record<string, unknown>) =>
+    caller().control.setSettings(
+      input as Parameters<
+        ReturnType<typeof caller>["control"]["setSettings"]
+      >[0]
+    );
+
+  it("réglages et plafonds : chaque borne dit la sienne", async () => {
+    expect(await shownMessage(settings({ maxPagesPerEstablishment: 20 }))).toBe(
+      "Pages lues par établissement : un nombre entier entre 1 et 10."
+    );
+    expect(await shownMessage(settings({ silenceMarginMinutes: 15 }))).toBe(
+      `Marge de silence du séquenceur : un nombre entier de minutes, entre 30 et ${(2880).toLocaleString("fr-FR")} (48 heures).`
+    );
+    expect(await shownMessage(settings({ infoDeadlineDays: 2.5 }))).toBe(
+      "Délai d'information : un nombre entier de jours, entre 1 et 30."
+    );
+    expect(
+      await shownMessage(
+        settings({
+          sequencerSendWindow: { days: [], start: "09:00", end: "18:00" },
+        })
+      )
+    ).toBe("Fenêtre d'envoi : cochez au moins un jour.");
+    expect(
+      await shownMessage(
+        settings({
+          sequencerSendWindow: { days: [1, 2], start: "19:00", end: "08:00" },
+        })
+      )
+    ).toBe(
+      "Fenêtre d'envoi : l'heure de fin doit venir après l'heure de début."
+    );
+    expect(
+      await shownMessage(
+        caller().control.setCaps({
+          monthlyCapCents: 0,
+          dailyCapCents: 0,
+          establishmentCapCents: 0,
+          softCapPercent: 40,
+        })
+      )
+    ).toBe("Seuil d'alerte : un pourcentage entier entre 50 et 100.");
+    expect(
+      await shownMessage(
+        caller().control.setCaps({
+          monthlyCapCents: 150_000_000,
+          dailyCapCents: 0,
+          establishmentCapCents: 0,
+          softCapPercent: 80,
+        })
+      )
+    ).toBe(
+      `Plafond du mois : un montant entre 0 et ${(1_000_000).toLocaleString("fr-FR")} €.`
+    );
+    expect(memory.statements).toHaveLength(0);
+  });
+
+  it("pays, référence d'un message de contact, levée sans confirmation : le message du schéma seul", async () => {
+    expect(
+      await shownMessage(
+        caller().countries.addVersion({
+          jurisdiction: "FRANCE",
+          status: "to_review",
+          b2bEmailRegime: "unknown_block",
+          genericEmailAllowed: false,
+          namesAllowed: false,
+          legalNote: "Note de l'avocat sur ce pays.",
+        })
+      )
+    ).toBe(
+      "Pays invalide : un code de deux lettres (FR), suivi au besoin d'une région (AE-DIFC)."
+    );
+    expect(
+      await shownMessage(
+        caller().oppositions.fromContactMessage({ trackingId: "C_123 45" })
+      )
+    ).toBe(
+      "Référence invalide : lettres, chiffres et tirets seulement, 40 caractères au plus."
+    );
+    expect(
+      await shownMessage(
+        caller().control.lift({
+          reason: "Incident résolu, reprise.",
+          confirmed: false as true,
+        })
+      )
+    ).toBe("Cochez la case de confirmation de la levée de l'arrêt.");
+    expect(
+      await shownMessage(caller().control.stop({ reason: "x".repeat(501) }))
+    ).toBe("Motif trop long (500 caractères au plus).");
+    expect(memory.statements).toHaveLength(0);
+  });
+
+  it("une valeur que le formulaire n'envoie jamais (champ absent, choix inconnu) : « Saisie refusée : … » en français", async () => {
+    for (const promise of [
+      caller().control.stop({} as { reason: string }),
+      caller().sources.add({
+        name: "Annuaire",
+        kind: "catalogue" as "official_list",
+        publicLabel: "Annuaire public",
+        licenseTerms: "Licence ouverte",
+      }),
+    ]) {
+      const message = await shownMessage(promise);
+      expect(message).toBe(INVALID_INPUT_MESSAGE);
+      expect(message).not.toMatch(/^\[|Invalid|Too (big|small)|expected/);
+    }
+  });
+});
+
+describe("refus d'une adresse aussi connue comme patient : le début que l'onglet reconnaît (D3-07)", () => {
+  it("chaque refus que le propriétaire peut lever commence par PATIENT_REFUSAL_PREFIX ; celui d'un fichier de contacts, qu'il ne lève pas, non", () => {
+    expect(
+      PATIENT_OVERRIDE_REQUIRED_MESSAGE.startsWith(PATIENT_REFUSAL_PREFIX)
+    ).toBe(true);
+    expect(
+      patientOppositionsMessage([2, 5]).startsWith(PATIENT_REFUSAL_PREFIX)
+    ).toBe(true);
+    expect(patientContactsMessage([2]).startsWith(PATIENT_REFUSAL_PREFIX)).toBe(
+      false
     );
   });
 });

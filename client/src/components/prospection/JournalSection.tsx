@@ -3,7 +3,7 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { trpc } from "@/lib/trpc";
 import {
-  downloadText,
+  handExportToBrowser,
   SECTION_CLASS,
   type ProspectionStatus,
 } from "./prospectionCopy";
@@ -31,7 +31,14 @@ export default function JournalSection({
   const [nextFromSeq, setNextFromSeq] = useState<number | null>(null);
   const journal = trpc.admin.prospection.journal.export.useMutation({
     onSuccess: file => {
-      downloadText(file.filename, file.content, "text/csv;charset=utf-8");
+      // La partie suivante n'est proposée qu'une fois ce fichier remis au navigateur.
+      if (!handExportToBrowser(file, "text/csv;charset=utf-8")) {
+        if (file.brokenAt !== null)
+          toast.error(
+            `Chaîne du journal rompue au rang ${file.brokenAt}. Déclenchez l'arrêt général et voyez la procédure d'exploitation.`
+          );
+        return;
+      }
       setNextFromSeq(file.nextFromSeq);
       if (file.brokenAt === null)
         toast.success(
@@ -48,7 +55,7 @@ export default function JournalSection({
   });
   const backup = trpc.admin.prospection.exclusions.export.useMutation({
     onSuccess: file => {
-      downloadText(file.filename, file.content, "text/csv;charset=utf-8");
+      if (!handExportToBrowser(file, "text/csv;charset=utf-8")) return;
       toast.success(
         `Sauvegarde des exclusions exportée (${exclusionCount(file.rows)}) : rangez-la hors du site, avec les autres sauvegardes. Les oppositions que le robot n'a pas encore inscrites n'y figurent pas.`
       );

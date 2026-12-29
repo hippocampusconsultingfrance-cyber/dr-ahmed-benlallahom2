@@ -2,7 +2,12 @@ import { lazy, Suspense, useState, type FormEvent } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { trpc } from "@/lib/trpc";
+import {
+  MESSAGE_BODY_MAX_CHARS,
+  MESSAGE_SUBJECT_MAX_CHARS,
+} from "@shared/prospection/constants";
 import { MESSAGE_STATUS_LABELS } from "@shared/prospection/labels";
+import { OptionsState, ReadList } from "./ListState";
 import {
   dateLabel,
   FIELD_CLASS,
@@ -41,11 +46,6 @@ export default function ValidationQueue() {
       >
         File de validation
       </h3>
-      {queue.error ? (
-        <p role="alert" className="text-sm text-red-400">
-          {queue.error.message}
-        </p>
-      ) : null}
       {open ? (
         <Suspense
           fallback={
@@ -59,18 +59,24 @@ export default function ValidationQueue() {
           />
         </Suspense>
       ) : null}
-      <QueueTable
-        title="Brouillons à relire"
-        empty="Aucun brouillon à relire."
-        rows={queue.data?.drafts ?? []}
-        onOpen={setOpen}
-      />
-      <QueueTable
-        title="Approuvés et en route"
-        empty="Aucun message approuvé en attente."
-        rows={queue.data?.inFlight ?? []}
-        onOpen={setOpen}
-      />
+      <ReadList query={queue} loading="Chargement de la file de validation…">
+        {data => (
+          <>
+            <QueueTable
+              title="Brouillons à relire"
+              empty="Aucun brouillon à relire."
+              rows={data.drafts}
+              onOpen={setOpen}
+            />
+            <QueueTable
+              title="Approuvés et en route"
+              empty="Aucun message approuvé en attente."
+              rows={data.inFlight}
+              onOpen={setOpen}
+            />
+          </>
+        )}
+      </ReadList>
       <DraftForm onCreated={setOpen} />
       <div className="space-y-2">
         <Button
@@ -194,23 +200,30 @@ function DraftForm({ onCreated }: { onCreated: (reference: string) => void }) {
         lien de désinscription sont ajoutés à l'envoi.
       </p>
       <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-        <label>
-          Contact
-          <select
-            className={FIELD_CLASS}
-            value={contact}
-            onChange={e => setContact(e.target.value)}
-            required
-          >
-            <option value="">Choisir…</option>
-            {rows.map(row => (
-              <option key={row.contactReference} value={row.contactReference}>
-                {row.contactReference} · {row.establishmentName} (
-                {row.jurisdiction}){row.jobTitle ? ` · ${row.jobTitle}` : ""}
-              </option>
-            ))}
-          </select>
-        </label>
+        <div>
+          <label className="block">
+            Contact
+            <select
+              className={FIELD_CLASS}
+              value={contact}
+              onChange={e => setContact(e.target.value)}
+              required
+            >
+              <option value="">Choisir…</option>
+              {rows.map(row => (
+                <option key={row.contactReference} value={row.contactReference}>
+                  {row.contactReference} · {row.establishmentName} (
+                  {row.jurisdiction}){row.jobTitle ? ` · ${row.jobTitle}` : ""}
+                </option>
+              ))}
+            </select>
+          </label>
+          <OptionsState
+            query={candidates}
+            loading="Chargement des contacts…"
+            failed="Contacts illisibles"
+          />
+        </div>
         <label>
           Langue
           <select
@@ -229,7 +242,7 @@ function DraftForm({ onCreated }: { onCreated: (reference: string) => void }) {
           className={FIELD_CLASS}
           value={subject}
           onChange={e => setSubject(e.target.value)}
-          maxLength={160}
+          maxLength={MESSAGE_SUBJECT_MAX_CHARS}
           dir="auto"
           required
         />
@@ -240,7 +253,7 @@ function DraftForm({ onCreated }: { onCreated: (reference: string) => void }) {
           className={`${FIELD_CLASS} min-h-40`}
           value={body}
           onChange={e => setBody(e.target.value)}
-          maxLength={4000}
+          maxLength={MESSAGE_BODY_MAX_CHARS}
           dir="auto"
           required
         />

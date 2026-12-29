@@ -7,7 +7,7 @@ export const systemRouter = router({
   health: publicProcedure
     .input(
       z.object({
-        timestamp: z.number().min(0, "timestamp cannot be negative"),
+        timestamp: z.number().min(0, "L’horodatage ne peut pas être négatif."),
       })
     )
     .query(() => ({
@@ -26,8 +26,8 @@ export const systemRouter = router({
   notifyOwner: adminProcedure
     .input(
       z.object({
-        title: z.string().min(1, "title is required"),
-        content: z.string().min(1, "content is required"),
+        title: z.string().min(1, "Le titre est obligatoire."),
+        content: z.string().min(1, "Le contenu est obligatoire."),
       })
     )
     .mutation(async ({ input }) => {

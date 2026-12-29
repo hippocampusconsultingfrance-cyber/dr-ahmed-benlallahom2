@@ -22,6 +22,7 @@ import {
 import {
   importRefusalLabel,
   importRobotAbsentMessage,
+  PATIENT_REFUSAL_PREFIX,
 } from "../../shared/prospection/labels";
 import { patientAddresses } from "./handoff";
 import {
@@ -74,7 +75,7 @@ export const patientContactsMessage = (lines: readonly number[]) =>
   `Ligne(s) ${linesLabel(lines)} : adresse aussi connue comme patient (consultation ou question santé). Une adresse de patient n'est jamais importée comme contact : retirez ces lignes du fichier.`;
 
 export const patientOppositionsMessage = (lines: readonly number[]) =>
-  `Adresse aussi connue comme patient (consultation ou question santé), ligne(s) ${linesLabel(lines)} : seul le propriétaire peut déposer ce fichier, en confirmant qu'il s'agit d'adresses professionnelles, avec un motif d'au moins 20 caractères. Sinon, retirez ces lignes du fichier.`;
+  `${PATIENT_REFUSAL_PREFIX} (consultation ou question santé), ligne(s) ${linesLabel(lines)} : seul le propriétaire peut déposer ce fichier, en confirmant qu'il s'agit d'adresses professionnelles, avec un motif d'au moins 20 caractères. Sinon, retirez ces lignes du fichier.`;
 
 /**
  * Les lignes d'un fichier d'oppositions (portée adresse) ou de contacts

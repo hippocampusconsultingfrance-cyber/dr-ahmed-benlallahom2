@@ -11,6 +11,7 @@ import {
   robotPresence,
   type RobotPresence,
 } from "@shared/prospection/robotPresence";
+import { ReadList, readCount } from "./ListState";
 import {
   dateLabel,
   euros,
@@ -29,6 +30,30 @@ const centsOf = (value: string): number | null => {
   const text = value.trim().replace(",", ".");
   return /^\d+(\.\d{1,2})?$/.test(text) ? Math.round(Number(text) * 100) : null;
 };
+
+/**
+ * Les bornes d'un champ numérique, les mêmes que celles du serveur
+ * (server/routers/admin/prospection.ts) : le navigateur refuse l'envoi
+ * et dit pourquoi avant tout aller-retour (D3-01).
+ */
+const integerField = (min: number, max: number) =>
+  ({
+    type: "number",
+    min,
+    max,
+    step: 1,
+    required: true,
+    inputMode: "numeric",
+  }) as const;
+/** Un plafond en euros, au centime près : de 0 à 1 000 000 €. */
+const CENT_FIELD = {
+  type: "number",
+  min: 0,
+  max: 1_000_000,
+  step: 0.01,
+  required: true,
+  inputMode: "decimal",
+} as const;
 
 /** Le titre de la liste de contrôle à suivre avant la première levée, dans le runbook. */
 const FIRST_LIFT_CHECKLIST =
@@ -180,7 +205,9 @@ function StopControls({ status }: { status: ProspectionStatus }) {
               className={FIELD_CLASS}
               value={liftReason}
               onChange={event => setLiftReason(event.target.value)}
+              minLength={LIFT_REASON_MIN}
               maxLength={500}
+              required
               disabled={!status.isOwner}
             />
           </label>
@@ -297,7 +324,7 @@ function CapsForm({ status }: { status: ProspectionStatus }) {
             className={FIELD_CLASS}
             value={monthly}
             onChange={e => setMonthly(e.target.value)}
-            inputMode="decimal"
+            {...CENT_FIELD}
           />
         </label>
         <label className="text-sm">
@@ -306,7 +333,7 @@ function CapsForm({ status }: { status: ProspectionStatus }) {
             className={FIELD_CLASS}
             value={daily}
             onChange={e => setDaily(e.target.value)}
-            inputMode="decimal"
+            {...CENT_FIELD}
           />
         </label>
         <label className="text-sm">
@@ -315,7 +342,7 @@ function CapsForm({ status }: { status: ProspectionStatus }) {
             className={FIELD_CLASS}
             value={perEstablishment}
             onChange={e => setPerEstablishment(e.target.value)}
-            inputMode="decimal"
+            {...CENT_FIELD}
           />
         </label>
         <label className="text-sm">
@@ -324,7 +351,7 @@ function CapsForm({ status }: { status: ProspectionStatus }) {
             className={FIELD_CLASS}
             value={softCap}
             onChange={e => setSoftCap(e.target.value)}
-            inputMode="numeric"
+            {...integerField(50, 100)}
           />
         </label>
       </div>
@@ -387,8 +414,16 @@ function SettingsForm({ status }: { status: ProspectionStatus }) {
     },
     onError: error => toast.error(error.message),
   });
+  // Les mêmes règles que le serveur pour la fenêtre d'envoi, dites avant l'envoi.
+  const windowProblem =
+    sendDays.length === 0
+      ? "Cochez au moins un jour d'envoi."
+      : sendStart && sendEnd && sendStart >= sendEnd
+        ? "L'heure de fin de la fenêtre d'envoi doit venir après l'heure de début."
+        : null;
   const onSubmit = (event: FormEvent) => {
     event.preventDefault();
+    if (windowProblem) return;
     const numbers = {
       infoDeadlineDays: integerOf(infoDeadlineDays),
       dailyPushCap: integerOf(dailyPushCap),
@@ -424,7 +459,7 @@ function SettingsForm({ status }: { status: ProspectionStatus }) {
             className={FIELD_CLASS}
             value={infoDeadlineDays}
             onChange={e => setInfoDeadlineDays(e.target.value)}
-            inputMode="numeric"
+            {...integerField(1, 30)}
           />
         </label>
         <label className="text-sm">
@@ -433,7 +468,7 @@ function SettingsForm({ status }: { status: ProspectionStatus }) {
             className={FIELD_CLASS}
             value={dailyPushCap}
             onChange={e => setDailyPushCap(e.target.value)}
-            inputMode="numeric"
+            {...integerField(0, 200)}
           />
         </label>
         <label className="text-sm">
@@ -442,7 +477,7 @@ function SettingsForm({ status }: { status: ProspectionStatus }) {
             className={FIELD_CLASS}
             value={maxPages}
             onChange={e => setMaxPages(e.target.value)}
-            inputMode="numeric"
+            {...integerField(1, 10)}
           />
         </label>
         <label className="text-sm">
@@ -451,7 +486,7 @@ function SettingsForm({ status }: { status: ProspectionStatus }) {
             className={FIELD_CLASS}
             value={silenceMargin}
             onChange={e => setSilenceMargin(e.target.value)}
-            inputMode="numeric"
+            {...integerField(30, 2880)}
           />
         </label>
         <label className="text-sm">
@@ -460,7 +495,7 @@ function SettingsForm({ status }: { status: ProspectionStatus }) {
             className={FIELD_CLASS}
             value={minFill}
             onChange={e => setMinFill(e.target.value)}
-            inputMode="numeric"
+            {...integerField(0, 100)}
           />
         </label>
       </div>
@@ -542,6 +577,7 @@ function SettingsForm({ status }: { status: ProspectionStatus }) {
               type="time"
               value={sendStart}
               onChange={e => setSendStart(e.target.value)}
+              required
             />
           </label>
           <label>
@@ -551,11 +587,21 @@ function SettingsForm({ status }: { status: ProspectionStatus }) {
               type="time"
               value={sendEnd}
               onChange={e => setSendEnd(e.target.value)}
+              required
             />
           </label>
         </div>
+        {windowProblem && (
+          <p id="send-window-problem" className="text-sm text-red-400">
+            {windowProblem}
+          </p>
+        )}
       </fieldset>
-      <Button type="submit" disabled={save.isPending}>
+      <Button
+        type="submit"
+        disabled={save.isPending || windowProblem !== null}
+        aria-describedby={windowProblem ? "send-window-problem" : undefined}
+      >
         Enregistrer les réglages
       </Button>
     </form>
@@ -580,79 +626,97 @@ function AlertsAndJobs({ reference }: { reference: string }) {
       void utils.admin.prospection.attention.invalidate();
     },
   });
-  if (attention.error || jobs.error)
-    return (
-      <p role="alert" className="text-sm text-red-400">
-        État de la prospection illisible
-      </p>
-    );
-  const alerts =
-    attention.data && attention.data.installed ? attention.data.alerts : [];
+  const alertsOf = (data: NonNullable<typeof attention.data>) =>
+    data.installed ? data.alerts : [];
   return (
     <div className="space-y-3">
       <h3 className="text-lg font-semibold text-foreground">
-        Alertes ouvertes ({alerts.length})
+        Alertes ouvertes{readCount(attention, data => alertsOf(data).length)}
       </h3>
-      <ul className="space-y-2">
-        {alerts.map(alert => (
-          <li
-            key={alert.reference}
-            className={`flex flex-wrap items-center justify-between gap-2 rounded-md border p-2 text-sm ${
-              alert.reference === reference ? "border-primary" : "border-border"
-            }`}
-          >
-            <span>
-              <span
-                className={
-                  alert.severity === "urgent"
-                    ? "font-semibold text-red-400"
-                    : "text-foreground"
-                }
-              >
-                {alert.label}
-              </span>
-              <span className="text-muted-foreground">
-                {" "}
-                · {alert.reference}
-                {alert.entityRef ? ` · ${alert.entityRef}` : ""} · ×
-                {alert.occurrences} · {dateLabel(alert.lastSeenAt)}
-              </span>
-            </span>
-            <Button
-              size="sm"
-              variant="outline"
-              disabled={resolve.isPending}
-              onClick={() => resolve.mutate({ reference: alert.reference })}
-            >
-              Résoudre
-            </Button>
-          </li>
-        ))}
-      </ul>
+      <ReadList query={attention} loading="Chargement des alertes…">
+        {data =>
+          alertsOf(data).length === 0 ? (
+            <p className="text-sm text-muted-foreground">
+              Aucune alerte ouverte.
+            </p>
+          ) : (
+            <ul className="space-y-2">
+              {alertsOf(data).map(alert => (
+                <li
+                  key={alert.reference}
+                  className={`flex flex-wrap items-center justify-between gap-2 rounded-md border p-2 text-sm ${
+                    alert.reference === reference
+                      ? "border-primary"
+                      : "border-border"
+                  }`}
+                >
+                  <span>
+                    <span
+                      className={
+                        alert.severity === "urgent"
+                          ? "font-semibold text-red-400"
+                          : "text-foreground"
+                      }
+                    >
+                      {alert.label}
+                    </span>
+                    <span className="text-muted-foreground">
+                      {" "}
+                      · {alert.reference}
+                      {alert.entityRef ? ` · ${alert.entityRef}` : ""} · ×
+                      {alert.occurrences} · {dateLabel(alert.lastSeenAt)}
+                    </span>
+                  </span>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={resolve.isPending}
+                    onClick={() =>
+                      resolve.mutate({ reference: alert.reference })
+                    }
+                  >
+                    Résoudre
+                  </Button>
+                </li>
+              ))}
+            </ul>
+          )
+        }
+      </ReadList>
       <h3 className="text-lg font-semibold text-foreground">
-        Tâches en quarantaine ({jobs.data?.length ?? 0})
+        Tâches en quarantaine{readCount(jobs, rows => rows.length)}
       </h3>
-      <ul className="space-y-2">
-        {(jobs.data ?? []).map(job => (
-          <li
-            key={job.id}
-            className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border p-2 text-sm"
-          >
-            <span className="font-mono">
-              {job.dedupeKey} · {job.lastError ?? "erreur"} · {job.attempts}{" "}
-              essai(s)
-            </span>
-            <Button
-              size="sm"
-              variant="outline"
-              disabled={retry.isPending}
-              onClick={() => retry.mutate({ id: job.id })}
-            >
-              Relancer
-            </Button>
-          </li>
-        ))}
-      </ul>
+      <ReadList query={jobs} loading="Chargement des tâches en quarantaine…">
+        {rows =>
+          rows.length === 0 ? (
+            <p className="text-sm text-muted-foreground">
+              Aucune tâche en quarantaine.
+            </p>
+          ) : (
+            <ul className="space-y-2">
+              {rows.map(job => (
+                <li
+                  key={job.id}
+                  className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border p-2 text-sm"
+                >
+                  <span className="font-mono">
+                    {job.dedupeKey} · {job.lastError ?? "erreur"} ·{" "}
+                    {job.attempts} essai(s)
+                  </span>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={retry.isPending}
+                    onClick={() => retry.mutate({ id: job.id })}
+                  >
+                    Relancer
+                  </Button>
+                </li>
+              ))}
+            </ul>
+          )
+        }
+      </ReadList>
     </div>
   );
 }

@@ -12,14 +12,14 @@ import {
 import {
   importRefusalLabel,
   importsRobotAbsentNotice,
+  PATIENT_REFUSAL_PREFIX,
 } from "@shared/prospection/labels";
-import { AdminErrorState } from "../AdminStatePanel";
+import { OptionsState, ReadList } from "./ListState";
 import {
   EMPTY_OVERRIDE,
   overrideInput,
   overrideReady,
   OwnerOverrideFields,
-  PATIENT_REFUSAL_PREFIX,
   type OverrideDraft,
 } from "./OwnerOverrideFields";
 import {
@@ -65,6 +65,7 @@ function AddSource() {
             className={FIELD_CLASS}
             value={name}
             onChange={event => setName(event.target.value)}
+            minLength={2}
             maxLength={120}
             required
           />
@@ -89,6 +90,7 @@ function AddSource() {
             className={FIELD_CLASS}
             value={publicLabel}
             onChange={event => setPublicLabel(event.target.value)}
+            minLength={2}
             maxLength={200}
             required
           />
@@ -100,6 +102,7 @@ function AddSource() {
           className={FIELD_CLASS}
           value={licenseTerms}
           onChange={event => setLicenseTerms(event.target.value)}
+          minLength={2}
           maxLength={2000}
           required
         />
@@ -121,61 +124,63 @@ function Sources() {
     },
     onError: error => toast.error(error.message),
   });
-  if (sources.error)
-    return (
-      <AdminErrorState
-        headingLevel={4}
-        description={sources.error.message}
-        onRetry={() => void sources.refetch()}
-        retrying={sources.isFetching}
-      />
-    );
   // « Conditions vérifiées » n'est à portée qu'une fois les conditions enregistrées affichées.
   return (
-    <ul className="space-y-2">
-      {(sources.data ?? []).map(source => (
-        <li
-          key={source.reference}
-          className="space-y-1 rounded-md border border-border p-2 text-sm"
-        >
-          <p className="text-foreground">
-            <span className="font-mono">{source.reference}</span> ·{" "}
-            {source.name} · {labelOf(SOURCE_KIND_LABELS, source.kind)} ·{" "}
-            {source.termsOk
-              ? `conditions vérifiées le ${dateLabel(source.termsReviewedAt)}`
-              : "conditions à vérifier"}
+    <ReadList query={sources} loading="Chargement des sources…">
+      {rows =>
+        rows.length === 0 ? (
+          <p className="text-sm text-muted-foreground">
+            Aucune source enregistrée.
           </p>
-          <p className="text-muted-foreground">
-            Libellé montré aux personnes (provenance) : {source.publicLabel}
-          </p>
-          <details>
-            <summary className="cursor-pointer text-foreground">
-              Conditions enregistrées
-            </summary>
-            <div className="mt-1 space-y-2">
-              <p className="whitespace-pre-wrap text-muted-foreground">
-                {source.licenseTerms}
-              </p>
-              <Button
-                size="sm"
-                variant="outline"
-                disabled={review.isPending}
-                onClick={() =>
-                  review.mutate({
-                    reference: source.reference,
-                    termsOk: !source.termsOk,
-                  })
-                }
+        ) : (
+          <ul className="space-y-2">
+            {rows.map(source => (
+              <li
+                key={source.reference}
+                className="space-y-1 rounded-md border border-border p-2 text-sm"
               >
-                {source.termsOk
-                  ? "Retirer la vérification"
-                  : "Conditions vérifiées"}
-              </Button>
-            </div>
-          </details>
-        </li>
-      ))}
-    </ul>
+                <p className="text-foreground">
+                  <span className="font-mono">{source.reference}</span> ·{" "}
+                  {source.name} · {labelOf(SOURCE_KIND_LABELS, source.kind)} ·{" "}
+                  {source.termsOk
+                    ? `conditions vérifiées le ${dateLabel(source.termsReviewedAt)}`
+                    : "conditions à vérifier"}
+                </p>
+                <p className="text-muted-foreground">
+                  Libellé montré aux personnes (provenance) :{" "}
+                  {source.publicLabel}
+                </p>
+                <details>
+                  <summary className="cursor-pointer text-foreground">
+                    Conditions enregistrées
+                  </summary>
+                  <div className="mt-1 space-y-2">
+                    <p className="whitespace-pre-wrap text-muted-foreground">
+                      {source.licenseTerms}
+                    </p>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={review.isPending}
+                      onClick={() =>
+                        review.mutate({
+                          reference: source.reference,
+                          termsOk: !source.termsOk,
+                        })
+                      }
+                    >
+                      {source.termsOk
+                        ? "Retirer la vérification"
+                        : "Conditions vérifiées"}
+                    </Button>
+                  </div>
+                </details>
+              </li>
+            ))}
+          </ul>
+        )
+      }
+    </ReadList>
   );
 }
 
@@ -286,23 +291,30 @@ function UploadCsv({ isOwner }: { isOwner: boolean }) {
           </select>
         </label>
         {needsSource && (
-          <label className="text-sm">
-            Source
-            <select
-              className={FIELD_CLASS}
-              value={sourceReference}
-              onChange={event => setSourceReference(event.target.value)}
-              required
-            >
-              <option value="">Choisir une source</option>
-              {(sources.data ?? []).map(source => (
-                <option key={source.reference} value={source.reference}>
-                  {source.name}
-                  {source.termsOk ? "" : " (conditions à vérifier)"}
-                </option>
-              ))}
-            </select>
-          </label>
+          <div>
+            <label className="block text-sm">
+              Source
+              <select
+                className={FIELD_CLASS}
+                value={sourceReference}
+                onChange={event => setSourceReference(event.target.value)}
+                required
+              >
+                <option value="">Choisir une source</option>
+                {(sources.data ?? []).map(source => (
+                  <option key={source.reference} value={source.reference}>
+                    {source.name}
+                    {source.termsOk ? "" : " (conditions à vérifier)"}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <OptionsState
+              query={sources}
+              loading="Chargement des sources…"
+              failed="Sources illisibles"
+            />
+          </div>
         )}
         <label className="text-sm">
           Fichier
@@ -373,76 +385,77 @@ function Imports() {
       void utils.admin.prospection.imports.list.invalidate();
     },
   });
-  if (imports.error)
-    return (
-      <AdminErrorState
-        headingLevel={4}
-        description={imports.error.message}
-        onRetry={() => void imports.refetch()}
-        retrying={imports.isFetching}
-      />
-    );
   return (
-    <ul className="space-y-2">
-      {(imports.data?.files ?? []).map(file => (
-        <li
-          key={file.reference}
-          className="rounded-md border border-border p-2 text-sm"
-        >
-          <p className="text-foreground">
-            <span className="font-mono">{file.reference}</span> ·{" "}
-            {labelOf(IMPORT_KIND_LABELS, file.kind)} ·{" "}
-            {isCancelled(file)
-              ? "Annulé"
-              : labelOf(IMPORT_STATUS_LABELS, file.status)}
-            {file.source ? ` · ${file.source}` : ""} · déposé le{" "}
-            {dateLabel(file.uploadedAt)}
-          </p>
-          {isCancelled(file) ? (
-            <p className="text-muted-foreground">
-              Dépôt annulé le {dateLabel(file.processedAt)} : texte du fichier
-              effacé, rien n'a été importé.
-            </p>
-          ) : (
-            <>
-              {file.processedAt && (
-                <p className="text-muted-foreground">
-                  {file.rowCount ?? 0} ligne(s), {file.acceptedCount ?? 0}{" "}
-                  acceptée(s), {file.refusedCount ?? 0} refusée(s)
+    <ReadList query={imports} loading="Chargement des fichiers déposés…">
+      {data =>
+        data.files.length === 0 ? (
+          <p className="text-sm text-muted-foreground">Aucun fichier déposé.</p>
+        ) : (
+          <ul className="space-y-2">
+            {data.files.map(file => (
+              <li
+                key={file.reference}
+                className="rounded-md border border-border p-2 text-sm"
+              >
+                <p className="text-foreground">
+                  <span className="font-mono">{file.reference}</span> ·{" "}
+                  {labelOf(IMPORT_KIND_LABELS, file.kind)} ·{" "}
+                  {isCancelled(file)
+                    ? "Annulé"
+                    : labelOf(IMPORT_STATUS_LABELS, file.status)}
+                  {file.source ? ` · ${file.source}` : ""} · déposé le{" "}
+                  {dateLabel(file.uploadedAt)}
                 </p>
-              )}
-              {Object.keys(file.refusalSummary).length > 0 && (
-                <ul className="mt-1 list-disc pl-5 text-muted-foreground">
-                  {Object.entries(file.refusalSummary).map(([code, count]) => (
-                    <li key={code}>
-                      {importRefusalLabel(code)} : {count}
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </>
-          )}
-          {file.status === "uploaded" && (
-            <Button
-              className="mt-1"
-              size="sm"
-              variant="outline"
-              disabled={cancel.isPending}
-              onClick={() => {
-                if (
-                  window.confirm(
-                    `Annuler le dépôt ${file.reference} ? Le texte du fichier sera effacé de la base et rien ne sera importé.`
-                  )
-                )
-                  cancel.mutate({ reference: file.reference });
-              }}
-            >
-              Annuler le dépôt
-            </Button>
-          )}
-        </li>
-      ))}
-    </ul>
+                {isCancelled(file) ? (
+                  <p className="text-muted-foreground">
+                    Dépôt annulé le {dateLabel(file.processedAt)} : texte du
+                    fichier effacé, rien n'a été importé.
+                  </p>
+                ) : (
+                  <>
+                    {file.processedAt && (
+                      <p className="text-muted-foreground">
+                        {file.rowCount ?? 0} ligne(s), {file.acceptedCount ?? 0}{" "}
+                        acceptée(s), {file.refusedCount ?? 0} refusée(s)
+                      </p>
+                    )}
+                    {Object.keys(file.refusalSummary).length > 0 && (
+                      <ul className="mt-1 list-disc pl-5 text-muted-foreground">
+                        {Object.entries(file.refusalSummary).map(
+                          ([code, count]) => (
+                            <li key={code}>
+                              {importRefusalLabel(code)} : {count}
+                            </li>
+                          )
+                        )}
+                      </ul>
+                    )}
+                  </>
+                )}
+                {file.status === "uploaded" && (
+                  <Button
+                    className="mt-1"
+                    size="sm"
+                    variant="outline"
+                    disabled={cancel.isPending}
+                    onClick={() => {
+                      if (
+                        window.confirm(
+                          `Annuler le dépôt ${file.reference} ? Le texte du fichier sera effacé de la base et rien ne sera importé.`
+                        )
+                      )
+                        cancel.mutate({ reference: file.reference });
+                    }}
+                  >
+                    Annuler le dépôt
+                  </Button>
+                )}
+              </li>
+            ))}
+          </ul>
+        )
+      }
+    </ReadList>
   );
 }
 

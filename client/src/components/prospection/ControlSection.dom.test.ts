@@ -22,10 +22,20 @@ const MINUTE = 60_000;
 const ago = (ms: number) => new Date(Date.now() - ms).toISOString();
 
 const view = vi.hoisted(() => ({
-  calls: { stop: [] as unknown[], lift: [] as unknown[] },
+  calls: {
+    stop: [] as unknown[],
+    lift: [] as unknown[],
+    settings: [] as unknown[],
+  },
   /** Le refus du serveur à la prochaine résolution d'alerte, s'il y en a un. */
   resolveRefusal: null as string | null,
   alerts: [] as unknown[],
+  /** La réponse des lectures d'alertes et de tâches ; absente : la réponse par défaut. */
+  attention: null as null | {
+    data?: unknown;
+    error: { message: string } | null;
+  },
+  jobs: null as null | { data?: unknown; error: { message: string } | null },
   invalidated: [] as string[],
   toasts: [] as Array<[string, string]>,
 }));
@@ -36,7 +46,8 @@ vi.mock("@/lib/trpc", async () => {
     (name: string, answer: (input: unknown) => unknown) => (options: object) =>
       useMutation({
         mutationFn: async (input: unknown) => {
-          if (name === "stop" || name === "lift") view.calls[name].push(input);
+          if (name === "stop" || name === "lift" || name === "settings")
+            view.calls[name].push(input);
           if (name === "resolve" && view.resolveRefusal)
             throw new Error(view.resolveRefusal);
           return answer(input);
@@ -63,13 +74,16 @@ vi.mock("@/lib/trpc", async () => {
       admin: {
         prospection: {
           attention: {
-            useQuery: () => ({
-              data: { installed: true, alerts: view.alerts },
-              error: null,
-            }),
+            useQuery: () =>
+              view.attention ?? {
+                data: { installed: true, alerts: view.alerts },
+                error: null,
+              },
           },
           jobs: {
-            quarantined: { useQuery: () => ({ data: [], error: null }) },
+            quarantined: {
+              useQuery: () => view.jobs ?? { data: [], error: null },
+            },
             retry: { useMutation: fakeMutation("retry", () => ({ ok: true })) },
           },
           alerts: {
@@ -199,7 +213,9 @@ const robotState = () =>
   screen.getByText("État").nextElementSibling as HTMLElement;
 
 beforeEach(() => {
-  view.calls = { stop: [], lift: [] };
+  view.calls = { stop: [], lift: [], settings: [] };
+  view.attention = null;
+  view.jobs = null;
   view.resolveRefusal = null;
   view.alerts = [];
   view.invalidated = [];
@@ -373,5 +389,134 @@ describe("messages et tête du journal", () => {
       ])
     );
     expect(view.invalidated).toContain("attention");
+  });
+});
+
+describe("réglages : les bornes du serveur, dites avant l'envoi (D3-01)", () => {
+  const save = () =>
+    screen.getByRole("button", {
+      name: "Enregistrer les réglages",
+    }) as HTMLButtonElement;
+
+  it("chaque nombre porte les bornes du serveur", () => {
+    mount(ALIVE);
+    const bounds = (label: string) => {
+      const input = screen.getByLabelText(label) as HTMLInputElement;
+      return [input.type, input.min, input.max, input.step, input.required];
+    };
+
+    expect(bounds("Délai d'information (jours)")).toEqual([
+      "number",
+      "1",
+      "30",
+      "1",
+      true,
+    ]);
+    expect(bounds("Messages poussés par jour")).toEqual([
+      "number",
+      "0",
+      "200",
+      "1",
+      true,
+    ]);
+    expect(bounds("Seuil d'alerte (%)")).toEqual([
+      "number",
+      "50",
+      "100",
+      "1",
+      true,
+    ]);
+    expect(bounds("Mois (€)")).toEqual([
+      "number",
+      "0",
+      "1000000",
+      "0.01",
+      true,
+    ]);
+  });
+
+  it("aucun jour coché : la fenêtre d'envoi est refusée avant l'envoi, en français", () => {
+    mount(ALIVE);
+
+    for (const day of ["lundi", "mardi", "mercredi", "jeudi", "vendredi"])
+      fireEvent.click(screen.getByLabelText(day));
+    expect(screen.getByText("Cochez au moins un jour d'envoi.")).toBeTruthy();
+    expect(save().disabled).toBe(true);
+    expect(save().getAttribute("aria-describedby")).toBe("send-window-problem");
+    fireEvent.submit(save().closest("form") as HTMLFormElement);
+    expect(view.calls.settings).toEqual([]);
+  });
+
+  it("fin avant le début : refusée avant l'envoi ; corrigée, les réglages partent", async () => {
+    mount(ALIVE);
+
+    fireEvent.change(screen.getByLabelText("à"), {
+      target: { value: "08:00" },
+    });
+    expect(
+      screen.getByText(
+        "L'heure de fin de la fenêtre d'envoi doit venir après l'heure de début."
+      )
+    ).toBeTruthy();
+    expect(save().disabled).toBe(true);
+
+    fireEvent.change(screen.getByLabelText("à"), {
+      target: { value: "19:00" },
+    });
+    expect(save().disabled).toBe(false);
+    fireEvent.click(save());
+    await waitFor(() => expect(view.calls.settings).toHaveLength(1));
+    expect(view.calls.settings[0]).toMatchObject({
+      sequencerSendWindow: {
+        days: [1, 2, 3, 4, 5],
+        start: "09:00",
+        end: "19:00",
+      },
+    });
+  });
+});
+
+describe("alertes et tâches en quarantaine : jamais « 0 » ni « Aucune … » avant d'avoir lu (D3-05)", () => {
+  it("en cours de lecture : « Chargement… », titres sans compte", () => {
+    view.attention = { data: undefined, error: null };
+    view.jobs = { data: undefined, error: null };
+    const { container } = mount(ALIVE);
+
+    expect(screen.getByText("Chargement des alertes…")).toBeTruthy();
+    expect(
+      screen.getByText("Chargement des tâches en quarantaine…")
+    ).toBeTruthy();
+    expect(
+      screen.getByRole("heading", { name: "Alertes ouvertes" })
+    ).toBeTruthy();
+    expect(
+      screen.getByRole("heading", { name: "Tâches en quarantaine" })
+    ).toBeTruthy();
+    expect(container.textContent).not.toContain("Aucune");
+    expect(container.textContent).not.toContain("(0)");
+  });
+
+  it("en échec : chaque liste dit son erreur, et seulement elle", () => {
+    view.attention = { error: { message: "Alertes illisibles." } };
+    view.jobs = { error: { message: "Tâches illisibles." } };
+    const { container } = mount(ALIVE);
+
+    expect(screen.getByText("Alertes illisibles.")).toBeTruthy();
+    expect(screen.getByText("Tâches illisibles.")).toBeTruthy();
+    expect(container.textContent).not.toContain("Aucune");
+    expect(container.textContent).not.toContain("(0)");
+    expect(container.textContent).not.toContain(
+      "État de la prospection illisible"
+    );
+  });
+
+  it("lues et vides : « Aucune … » et « (0) »", () => {
+    mount(ALIVE);
+
+    expect(
+      screen.getByRole("heading", { name: "Alertes ouvertes (0)" })
+    ).toBeTruthy();
+    expect(screen.getByText("Aucune alerte ouverte.")).toBeTruthy();
+    expect(screen.getByText("Aucune tâche en quarantaine.")).toBeTruthy();
   });
 });

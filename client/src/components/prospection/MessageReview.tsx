@@ -3,6 +3,10 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { trpc } from "@/lib/trpc";
 import {
+  MESSAGE_BODY_MAX_CHARS,
+  MESSAGE_SUBJECT_MAX_CHARS,
+} from "@shared/prospection/constants";
+import {
   MESSAGE_STATUS_LABELS,
   REJECTION_REASON_LABELS,
 } from "@shared/prospection/labels";
@@ -148,8 +152,9 @@ export default function MessageReview({
               className={FIELD_CLASS}
               value={subject}
               onChange={e => setSubject(e.target.value)}
-              maxLength={160}
+              maxLength={MESSAGE_SUBJECT_MAX_CHARS}
               dir="auto"
+              required
             />
           </label>
           <label className="block text-sm">
@@ -158,8 +163,9 @@ export default function MessageReview({
               className={`${FIELD_CLASS} min-h-48`}
               value={body}
               onChange={e => setBody(e.target.value)}
-              maxLength={4000}
+              maxLength={MESSAGE_BODY_MAX_CHARS}
               dir="auto"
+              required
             />
           </label>
           <div className="flex gap-2">

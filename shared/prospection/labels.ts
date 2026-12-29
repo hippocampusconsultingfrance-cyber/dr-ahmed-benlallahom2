@@ -678,9 +678,16 @@ export function statusFindingLabel(finding: StatusFinding): string {
   }
 }
 
+/**
+ * Le début de chaque refus d'une adresse connue comme patient que le
+ * propriétaire peut lever (opposition, demande du site, effacement, fichier
+ * d'oppositions) : l'onglet le reconnaît pour montrer sa confirmation
+ * (design § 7.5.3). Les messages du serveur sont construits à partir de lui.
+ */
+export const PATIENT_REFUSAL_PREFIX = "Adresse aussi connue comme patient";
+
 /** Le texte que l'écran montre pour `patient_address_manual` (design § 7.5.2). */
-export const PATIENT_ADDRESS_NOTICE =
-  "Adresse aussi connue comme patient (consultation ou question santé) : aucune transmission automatique. Si la personne s'oppose aussi à la prospection, inscrivez-la depuis l'onglet Prospection en confirmant qu'il s'agit de son adresse professionnelle.";
+export const PATIENT_ADDRESS_NOTICE = `${PATIENT_REFUSAL_PREFIX} (consultation ou question santé) : aucune transmission automatique. Si la personne s'oppose aussi à la prospection, inscrivez-la depuis l'onglet Prospection en confirmant qu'il s'agit de son adresse professionnelle.`;
 
 /** Ce que l'effacement RGPD a fait de la transmission au robot, dans son compte rendu. */
 export const PROSPECTION_HAND_OFF_LABELS: Readonly<

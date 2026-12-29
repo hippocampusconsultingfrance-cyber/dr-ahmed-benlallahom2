@@ -1,4 +1,5 @@
 import type { inferRouterOutputs } from "@trpc/server";
+import { toast } from "sonner";
 import {
   MESSAGE_EVENT_LABELS,
   SOURCE_KIND_LABELS as SHARED_SOURCE_KIND_LABELS,
@@ -7,6 +8,7 @@ import {
 } from "@shared/prospection/labels";
 import type { AppRouter } from "../../../../server/routers";
 import { formatAdminDateTime } from "../adminDateFormat";
+import { downloadTextFile } from "../fileDownload";
 
 /** Les réponses du routeur admin.prospection, typées depuis le serveur. */
 export type ProspectionOutputs =
@@ -82,18 +84,29 @@ export function euros(cents: number): string {
   }).format(cents / 100);
 }
 
-/** Enregistre un texte reçu du serveur comme fichier à télécharger. */
-export function downloadText(
-  filename: string,
-  content: string,
+/** Le navigateur n'a pas pris le fichier d'un export : le serveur, lui, l'a déjà inscrit au journal. */
+export const EXPORT_NOT_SAVED_MESSAGE =
+  "Le navigateur n'a pas pu enregistrer le fichier. L'export est quand même inscrit au journal de la prospection : relancez-le.";
+
+/**
+ * Remet au navigateur le fichier d'un export de l'onglet (journal,
+ * sauvegarde des exclusions, réponse aux droits) par le même chemin que
+ * les autres téléchargements du site : adresse gardée 40 s pour Safari et
+ * iOS (fileDownload.ts). Vrai une fois le fichier remis, et l'export ne
+ * s'annonce comme fait qu'alors (D3-04) ; sinon, faux, avec le message
+ * d'échec.
+ */
+export function handExportToBrowser(
+  file: { filename: string; content: string },
   type: string
-): void {
-  const url = URL.createObjectURL(new Blob([content], { type }));
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = filename;
-  link.click();
-  URL.revokeObjectURL(url);
+): boolean {
+  try {
+    downloadTextFile({ filename: file.filename, content: file.content, type });
+    return true;
+  } catch {
+    toast.error(EXPORT_NOT_SAVED_MESSAGE);
+    return false;
+  }
 }
 
 /** Les classes d'un champ de saisie de l'onglet. */
