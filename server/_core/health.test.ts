@@ -10,6 +10,7 @@ import {
   getEnvironmentConfigurationStatus,
   getMissingCriticalProductionEnvironment,
   reportCriticalProductionEnvironment,
+  resendWebhookSecret,
 } from "./env";
 import {
   HEALTH_ROUTE,
@@ -86,6 +87,32 @@ describe("variables critiques de production (M27 / OPS-01)", () => {
         })
       ).toEqual([name]);
     }
+  });
+
+  it("dit RESEND_WEBHOOK_SECRET manquante quand elle est vide, blanche ou réduite au préfixe « whsec_ », que svix vérifierait avec une clé vide (D8-01)", () => {
+    for (const value of [undefined, "", "   ", "whsec_", " whsec_\n"]) {
+      const environment = {
+        ...completeEnvironment(),
+        RESEND_WEBHOOK_SECRET: value,
+      };
+      expect(resendWebhookSecret(environment)).toBeUndefined();
+      expect(getMissingCriticalProductionEnvironment(environment)).toEqual([
+        "RESEND_WEBHOOK_SECRET",
+      ]);
+    }
+    // A real secret, pasted with a trailing newline: configured, and trimmed.
+    const pasted = {
+      ...completeEnvironment(),
+      RESEND_WEBHOOK_SECRET: " whsec_c2VjcmV0LWRlLXJlc2VuZA==\n",
+    };
+    expect(resendWebhookSecret(pasted)).toBe("whsec_c2VjcmV0LWRlLXJlc2VuZA==");
+    expect(getMissingCriticalProductionEnvironment(pasted)).toEqual([]);
+    expect(
+      getEnvironmentConfigurationStatus({
+        ...completeEnvironment(),
+        RESEND_WEBHOOK_SECRET: "whsec_",
+      })
+    ).toMatchObject({ ok: false, missing: ["RESEND_WEBHOOK_SECRET"] });
   });
 
   it("accepte l'ancien OWNER_OPEN_ID à la place de CLERK_OWNER_USER_ID", () => {

@@ -30,7 +30,8 @@ export const PRODUCTION_REQUIRED_ENVIRONMENT_VARIABLES = [
   "CRON_SECRET",
   // Sans elle, personne n'obtient le rôle administrateur (isConfiguredAdminOpenId).
   "CLERK_OWNER_USER_ID",
-  // Sans elle, /api/webhooks/resend répond 503 et le suivi des campagnes est perdu.
+  // Sans elle (ou réduite au préfixe « whsec_ » : resendWebhookSecret),
+  // /api/webhooks/resend répond 503 et le suivi des campagnes est perdu.
   "RESEND_WEBHOOK_SECRET",
 ] as const;
 
@@ -59,14 +60,37 @@ const PRODUCTION_ENVIRONMENT_ALIASES: Partial<
   CLERK_OWNER_USER_ID: ["OWNER_OPEN_ID"],
 };
 
+/**
+ * Secret de signature des notifications Resend (Svix), sans les espaces qui
+ * l'entourent, ou undefined s'il manque, est vide ou se réduit au préfixe
+ * « whsec_ » : svix retire ce préfixe et décode le reste comme clé HMAC, et
+ * une clé vide vérifierait une signature que n'importe qui peut calculer.
+ * /api/webhooks/resend répond alors 503, comme le webhook Stripe sans son
+ * secret (SEC-1), et la variable est dite manquante.
+ */
+export function resendWebhookSecret(
+  environment: NodeJS.ProcessEnv = process.env
+): string | undefined {
+  const secret = environment.RESEND_WEBHOOK_SECRET?.trim();
+  return secret && secret.replace(/^whsec_/, "") ? secret : undefined;
+}
+
+function isConfigured(
+  name: ProductionRequiredEnvironmentVariable,
+  environment: NodeJS.ProcessEnv
+): boolean {
+  if (name === "RESEND_WEBHOOK_SECRET")
+    return resendWebhookSecret(environment) !== undefined;
+  return [name, ...(PRODUCTION_ENVIRONMENT_ALIASES[name] ?? [])].some(
+    candidate => environment[candidate]?.trim()
+  );
+}
+
 export function getMissingCriticalProductionEnvironment(
   environment: NodeJS.ProcessEnv = process.env
 ): ProductionRequiredEnvironmentVariable[] {
   return PRODUCTION_REQUIRED_ENVIRONMENT_VARIABLES.filter(
-    name =>
-      ![name, ...(PRODUCTION_ENVIRONMENT_ALIASES[name] ?? [])].some(candidate =>
-        environment[candidate]?.trim()
-      )
+    name => !isConfigured(name, environment)
   );
 }
 

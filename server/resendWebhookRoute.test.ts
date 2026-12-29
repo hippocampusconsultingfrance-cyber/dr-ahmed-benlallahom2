@@ -1,6 +1,8 @@
+import { createHmac } from "node:crypto";
 import { Webhook } from "svix";
 import {
   afterAll,
+  afterEach,
   beforeAll,
   beforeEach,
   describe,
@@ -125,7 +127,12 @@ const campaign = {
 };
 
 /** A signed delivery of Resend's webhook, as Svix sends it (and sends again after an error). */
-async function deliver(id: string, event: Record<string, unknown>) {
+async function deliver(
+  id: string,
+  event: Record<string, unknown>,
+  sign: (id: string, sentAt: Date, payload: string) => string = (...signed) =>
+    new Webhook(WEBHOOK_SECRET).sign(...signed)
+) {
   const payload = JSON.stringify(event);
   const sentAt = new Date();
   const response = await fetch(`${baseUrl}/api/webhooks/resend`, {
@@ -134,7 +141,7 @@ async function deliver(id: string, event: Record<string, unknown>) {
       "content-type": "application/json",
       "svix-id": id,
       "svix-timestamp": String(Math.floor(sentAt.getTime() / 1000)),
-      "svix-signature": new Webhook(WEBHOOK_SECRET).sign(id, sentAt, payload),
+      "svix-signature": sign(id, sentAt, payload),
     },
     body: payload,
   });
@@ -431,6 +438,66 @@ describe("POST /api/webhooks/resend — signature refusée ou panne de l’enreg
     });
     expect(memory.rows(recruitmentEmailEvents)).toMatchObject([
       { provider_event_id: "msg_database_down" },
+    ]);
+  });
+});
+
+describe("POST /api/webhooks/resend — secret absent, vide ou réduit au préfixe « whsec_ » (D8-01)", () => {
+  /** The signature anyone can compute: HMAC-SHA256 with an empty key, which svix uses for the secret "whsec_". */
+  const withEmptyKey = (id: string, sentAt: Date, payload: string) =>
+    `v1,${createHmac("sha256", Buffer.alloc(0))
+      .update(`${id}.${Math.floor(sentAt.getTime() / 1000)}.${payload}`)
+      .digest("base64")}`;
+  const forgedBounce = {
+    type: "email.bounced",
+    created_at: "2026-12-29T09:00:00.000Z",
+    data: {
+      email_id: "email-forged",
+      to: ["cible@test.local"],
+      bounce: { message: "Mailbox does not exist" },
+    },
+  };
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it.each([undefined, "", "   ", "whsec_", " whsec_\n"])(
+    "répond 503 sans lire l’évènement, même signé avec une clé vide, quand le secret vaut %j",
+    async secret => {
+      seedCandidate("cible@test.local");
+      const error = vi
+        .spyOn(console, "error")
+        .mockImplementation(() => undefined);
+      vi.stubEnv("RESEND_WEBHOOK_SECRET", secret);
+      expect(
+        await deliver("msg_forged_bounce", forgedBounce, withEmptyKey)
+      ).toEqual({
+        status: 503,
+        body: "Resend webhook is not configured",
+      });
+      // Nothing recorded, the candidate still reachable, no « signature refusée » to chase.
+      expect(memory.rows(recruitmentEmailEvents)).toEqual([]);
+      expect(memory.rows(cvApplications)[0]).toMatchObject({
+        marketing_consent: 1,
+        marketing_suppressed_at: null,
+      });
+      expect(error).not.toHaveBeenCalled();
+    }
+  );
+
+  it("vérifie encore une vraie signature quand le secret a été collé avec un retour à la ligne", async () => {
+    seedCandidate("colle@test.local");
+    vi.stubEnv("RESEND_WEBHOOK_SECRET", `${WEBHOOK_SECRET}\n`);
+    expect(
+      await deliver("msg_trailing_newline", {
+        type: "email.delivered",
+        created_at: "2026-12-29T09:00:00.000Z",
+        data: { email_id: "email-colle", to: ["colle@test.local"] },
+      })
+    ).toEqual({ status: 200, body: { received: true } });
+    expect(memory.rows(recruitmentEmailEvents)).toMatchObject([
+      { provider_event_id: "msg_trailing_newline" },
     ]);
   });
 });
