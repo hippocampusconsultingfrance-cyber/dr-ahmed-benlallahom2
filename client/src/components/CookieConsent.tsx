@@ -14,6 +14,7 @@ import { useLocation } from "wouter";
 import { Button } from "@/components/ui/button";
 import { useLanguage } from "@/contexts/LanguageContext";
 import { preloadWithoutReload } from "@/lib/chunkLoadRecovery";
+import { whenFirstPageShown } from "@/lib/firstPageShown";
 import { isPrivateAreaPath } from "@/lib/privateAreaRoutes";
 import {
   readStoredPreference,
@@ -212,14 +213,44 @@ export function loadCookiePreferencesDialog() {
 }
 
 /**
- * Précharge la fenêtre dès que le bandeau s'affiche, ou au survol et au focus de « Gérer les
- * cookies », pour que le premier clic ne l'attende pas. Un échec ici reste silencieux : la fenêtre
- * redemande le fichier à son ouverture, le bandeau reste utilisable, et la page n'est pas rechargée
- * pour un simple survol (preloadWithoutReload, lib/chunkLoadRecovery.ts).
+ * Précharge la fenêtre quand le bandeau est affiché (une fois la page à l'écran, voir
+ * prefetchUnderBanner), ou au survol et au focus de « Gérer les cookies », pour que le premier clic
+ * ne l'attende pas. Un échec ici reste silencieux : la fenêtre redemande le fichier à son ouverture,
+ * le bandeau reste utilisable, et la page n'est pas rechargée pour un simple survol
+ * (preloadWithoutReload, lib/chunkLoadRecovery.ts, qui recharge toujours la page pour tout autre
+ * fichier introuvable).
  */
 export function prefetchCookiePreferences() {
   if (preferencesDialogModule) return;
   preloadWithoutReload(loadCookiePreferencesDialog).catch(() => undefined);
+}
+
+/** Délai sans requestIdleCallback (Safari), et attente au plus avec lui, une fois la page affichée. */
+const IDLE_FALLBACK_MS = 300;
+const IDLE_TIMEOUT_MS = 2_000;
+
+/**
+ * Préchargement sous le bandeau : une fois la première page à l'écran (son fichier arrivé,
+ * lib/firstPageShown.ts) et le navigateur au repos (requestIdleCallback, ou un court délai sans
+ * lui), pour ne pas disputer le réseau à la page ouverte. Renvoie de quoi l'annuler.
+ */
+function prefetchUnderBanner() {
+  let cancelIdle = () => {};
+  const cancelWait = whenFirstPageShown(() => {
+    if ("requestIdleCallback" in window) {
+      const handle = window.requestIdleCallback(prefetchCookiePreferences, {
+        timeout: IDLE_TIMEOUT_MS,
+      });
+      cancelIdle = () => window.cancelIdleCallback(handle);
+    } else {
+      const handle = setTimeout(prefetchCookiePreferences, IDLE_FALLBACK_MS);
+      cancelIdle = () => clearTimeout(handle);
+    }
+  });
+  return () => {
+    cancelWait();
+    cancelIdle();
+  };
 }
 
 const CookiePreferencesDialog = lazy(loadCookiePreferencesDialog);
@@ -370,9 +401,10 @@ export default function CookieConsent() {
     return trackCookieBannerHeight(document.documentElement, bannerRef.current);
   }, [showBanner]);
 
-  // Bandeau affiché : « Personnaliser » peut ouvrir la fenêtre à tout moment.
+  // Bandeau affiché : « Personnaliser » peut ouvrir la fenêtre à tout moment. Préchargée une fois la
+  // page à l'écran, sans retarder celle-ci ; un clic plus tôt la charge aussitôt.
   useEffect(() => {
-    if (showBanner) prefetchCookiePreferences();
+    if (showBanner) return prefetchUnderBanner();
   }, [showBanner]);
 
   const saveConsent = (performance: boolean) => {
@@ -487,7 +519,7 @@ export default function CookieConsent() {
             ) : null
           }
         >
-          {/* Rien n'est affiché pendant le chargement, préchargé dès que le bandeau ou « Gérer les cookies » est en vue : le focus reste sur le bouton qui a ouvert la fenêtre. */}
+          {/* Rien n'est affiché pendant le chargement, préchargé sous le bandeau une fois la page affichée, ou au survol et au focus de « Gérer les cookies » : le focus reste sur le bouton qui a ouvert la fenêtre. */}
           <Suspense fallback={null}>
             <CookiePreferencesDialog
               open={showPreferences}

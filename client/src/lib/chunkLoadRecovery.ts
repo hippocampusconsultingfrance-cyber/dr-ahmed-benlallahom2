@@ -15,23 +15,33 @@
  * loop: the error page with its "Réessayer" button is shown instead.
  *
  * A preload that nobody waits for yet (preloadWithoutReload) reloads nothing
- * when it fails: the file is asked for again when the visitor needs it.
+ * when it fails: the file is asked for again when the visitor needs it. Only
+ * its own failure is spared: any other file that fails meanwhile (the page
+ * being opened, in any browser, Safari included) is recovered as above.
  */
 export const CHUNK_RELOAD_GUARD_KEY = "abl:chunk-reload-at";
 export const CHUNK_RELOAD_GUARD_MS = 60_000;
 
-let backgroundPreloads = 0;
+/**
+ * Errors that background preloads failed with. Vite dispatches
+ * "vite:preloadError" with the error as `payload`, then rejects the import
+ * with that same error: the listener below waits for the pending promise
+ * callbacks before deciding, so that a preload's own failure is known by then.
+ */
+const backgroundPreloadFailures = new WeakSet<object>();
 
 /**
  * Runs `load` as a background preload (the cookie preferences window, fetched
- * as soon as the banner shows or « Gérer les cookies » is hovered or focused):
- * a file that fails meanwhile does not reload the page, which a mere hover
- * would otherwise do, losing what the visitor was typing.
+ * once the page has loaded while the banner shows, or when « Gérer les
+ * cookies » is hovered or focused): its own failure does not reload the page,
+ * which a mere hover would otherwise do, losing what the visitor was typing.
+ * Another file that fails meanwhile is still recovered.
  */
 export function preloadWithoutReload<T>(load: () => Promise<T>): Promise<T> {
-  backgroundPreloads += 1;
-  return load().finally(() => {
-    backgroundPreloads -= 1;
+  return load().catch((error: unknown) => {
+    if (typeof error === "object" && error !== null)
+      backgroundPreloadFailures.add(error);
+    throw error;
   });
 }
 
@@ -65,7 +75,21 @@ export function installChunkLoadRecovery(
   now: () => number = Date.now
 ) {
   target.addEventListener("vite:preloadError", event => {
-    if (backgroundPreloads > 0) return;
+    const payload = (event as Event & { payload?: unknown }).payload;
+    // After the promise callbacks still pending: the rejection that follows this event has then
+    // reached preloadWithoutReload, if the failure is a background preload's.
+    setTimeout(() => {
+      if (
+        typeof payload === "object" &&
+        payload !== null &&
+        backgroundPreloadFailures.has(payload)
+      )
+        return;
+      recover(payload);
+    }, 0);
+  });
+
+  function recover(payload: unknown) {
     let canReload = false;
     try {
       const last = Number(
@@ -78,10 +102,7 @@ export function installChunkLoadRecovery(
     } catch {
       canReload = false;
     }
-    const url = failedChunkUrl(
-      (event as Event & { payload?: unknown }).payload,
-      target.location.origin
-    );
+    const url = failedChunkUrl(payload, target.location.origin);
     const refreshed = url
       ? target.fetch(url, { cache: "reload", credentials: "same-origin" }).then(
           () => undefined,
@@ -89,5 +110,5 @@ export function installChunkLoadRecovery(
         )
       : Promise.resolve();
     if (canReload) void refreshed.then(() => target.location.reload());
-  });
+  }
 }

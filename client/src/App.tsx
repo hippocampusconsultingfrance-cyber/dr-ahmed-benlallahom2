@@ -17,6 +17,7 @@ import SkipToContent from "./components/SkipToContent";
 import PageTransition from "./components/PageTransition";
 import { isPrivateAreaPath } from "./lib/privateAreaRoutes";
 import { scrollToTopOnNavigation } from "./lib/navigationScroll";
+import { markFirstPageShown } from "./lib/firstPageShown";
 
 export const routeLoadingCopy = {
   fr: {
@@ -122,9 +123,19 @@ function CandidatePortalPrivateRoute() {
   );
 }
 
+/**
+ * Montée à côté des routes, dans leur Suspense : React ne l'affiche, et ne lance son effet, qu'avec
+ * la page, une fois le fichier de celle-ci arrivé (lib/firstPageShown.ts).
+ */
+function FirstPageShown() {
+  useEffect(() => markFirstPageShown(), []);
+  return null;
+}
+
 function Router() {
   return (
     <Suspense fallback={<RouteLoading />}>
+      <FirstPageShown />
       <Switch>
         <Route path="/" component={Home} />
         <Route path="/venture/:slug" component={VenturePage} />

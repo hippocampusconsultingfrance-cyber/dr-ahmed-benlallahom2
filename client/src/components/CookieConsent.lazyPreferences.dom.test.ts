@@ -11,8 +11,9 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 // La fenêtre des préférences cookies est chargée à la demande, hors du fichier d'entrée
-// (PERFORMANCE_BUDGET.md, 29 décembre 2026) : préchargée dès que le bandeau s'affiche, ou au survol
-// et au focus de « Gérer les cookies » ; si son fichier ne peut pas être chargé, un panneau la
+// (PERFORMANCE_BUDGET.md, 29 décembre 2026) : préchargée sous le bandeau une fois la première page
+// affichée (lib/firstPageShown.ts, puis navigateur au repos), ou au survol et au focus de « Gérer
+// les cookies » ; si son fichier ne peut pas être chargé, un panneau la
 // remplace, qui laisse faire le choix, et le bandeau reste utilisable. Chaque test repart de modules
 // neufs (vi.resetModules, vi.doMock) : CookieConsent garde le chargement de la fenêtre d'un rendu à
 // l'autre.
@@ -21,7 +22,8 @@ const loading = { requests: 0, fail: false };
 
 type Consent = "none" | "accepted" | "refused";
 
-async function mount(consent: Consent) {
+/** Avec pageShown (par défaut), la page est déjà affichée, comme quand App monte le bandeau à côté d'elle. */
+async function mount(consent: Consent, { pageShown = true } = {}) {
   vi.resetModules();
   // Compte les demandes du module de la fenêtre ; en échec, comme un fichier introuvable après un redéploiement.
   vi.doMock("./CookiePreferencesDialog", async importOriginal => {
@@ -33,6 +35,8 @@ async function mount(consent: Consent) {
     return importOriginal();
   });
   const cookieConsent = await import("./CookieConsent");
+  const { markFirstPageShown } = await import("@/lib/firstPageShown");
+  if (pageShown) markFirstPageShown();
   const { COOKIE_CONSENT_STORAGE_KEY, createCookieConsent } =
     await import("./cookieConsentState");
   const { LanguageProvider } = await import("@/contexts/LanguageContext");
@@ -52,7 +56,12 @@ async function mount(consent: Consent) {
   );
   const savedConsent = () =>
     JSON.parse(localStorage.getItem(COOKIE_CONSENT_STORAGE_KEY) ?? "null");
-  return { ...cookieConsent, copy: cookieConsent.cookieCopy.fr, savedConsent };
+  return {
+    ...cookieConsent,
+    copy: cookieConsent.cookieCopy.fr,
+    markFirstPageShown,
+    savedConsent,
+  };
 }
 
 let consoleError: ReturnType<typeof vi.spyOn>;
@@ -71,7 +80,7 @@ afterEach(() => {
 });
 
 describe("fenêtre des préférences cookies chargée à la demande", () => {
-  it("la précharge dès que le bandeau s'affiche, puis l'ouvre sur « Personnaliser » avec le focus, et le rend au bouton à la fermeture", async () => {
+  it("la précharge sous le bandeau une fois la page affichée, puis l'ouvre sur « Personnaliser » avec le focus, et le rend au bouton à la fermeture", async () => {
     const { copy, loadCookiePreferencesDialog, savedConsent } =
       await mount("none");
     expect(document.querySelector(".cookie-consent-banner")).not.toBeNull();
@@ -99,6 +108,35 @@ describe("fenêtre des préférences cookies chargée à la demande", () => {
     fireEvent.click(screen.getByRole("button", { name: copy.acceptAll }));
     expect(savedConsent()).toMatchObject({ performance: true });
     expect(document.querySelector(".cookie-consent-banner")).toBeNull();
+  });
+
+  it("attend que la page ouverte soit affichée pour la précharger sous le bandeau, sans lui disputer le réseau", async () => {
+    const { loadCookiePreferencesDialog, markFirstPageShown } = await mount(
+      "none",
+      { pageShown: false }
+    );
+    expect(document.querySelector(".cookie-consent-banner")).not.toBeNull();
+    await new Promise(resolve => setTimeout(resolve, 500));
+    expect(loading.requests).toBe(0);
+
+    markFirstPageShown();
+    await waitFor(() => expect(loading.requests).toBe(1));
+    await loadCookiePreferencesDialog();
+  });
+
+  it("ne précharge rien sous un bandeau fermé avant que la page soit affichée", async () => {
+    const { copy, markFirstPageShown } = await mount("none", {
+      pageShown: false,
+    });
+    const banner = document.querySelector<HTMLElement>(
+      ".cookie-consent-banner"
+    )!;
+    fireEvent.click(within(banner).getByRole("button", { name: copy.close }));
+    expect(document.querySelector(".cookie-consent-banner")).toBeNull();
+
+    markFirstPageShown();
+    await new Promise(resolve => setTimeout(resolve, 500));
+    expect(loading.requests).toBe(0);
   });
 
   it("ne télécharge rien quand le choix est déjà fait, puis précharge au survol de « Gérer les cookies »", async () => {

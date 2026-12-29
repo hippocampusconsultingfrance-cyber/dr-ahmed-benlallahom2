@@ -5,7 +5,7 @@ import type { AddressInfo } from "node:net";
 import type { Server } from "node:http";
 import os from "node:os";
 import path from "node:path";
-import { chromium, type Browser } from "playwright-core";
+import { chromium, type Browser, type Page } from "playwright-core";
 import superjson from "superjson";
 import { build } from "vite";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -279,5 +279,177 @@ describe.skipIf(!executablePath)(
         await context.close();
       }
     }, 120_000);
+
+    /**
+     * Fenêtre des préférences cookies du build, préchargée sous le bandeau (CookieConsent), et reprise
+     * des fichiers introuvables (lib/chunkLoadRecovery.ts) avec le vrai préchargement de Vite et les
+     * vrais messages d'erreur de Chromium. `hold` retient la réponse de la fenêtre jusqu'à la fin du
+     * test ; `missing` répond 404 aux fichiers qui y correspondent, comme après un redéploiement ;
+     * `slow` retarde d'une seconde la réponse de ceux qui y correspondent, comme sur un réseau lent.
+     */
+    async function openPublicPage(
+      route: string,
+      {
+        hold = false,
+        missing = [] as RegExp[],
+        slow = [] as RegExp[],
+      }: { hold?: boolean; missing?: RegExp[]; slow?: RegExp[] } = {}
+    ) {
+      const context = await browser.newContext();
+      const page = await context.newPage();
+      await page.route("**/api/trpc/**", request => {
+        const procedures = new URL(request.request().url()).pathname
+          .replace(/^.*\/api\/trpc\//, "")
+          .split(",");
+        return request.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify(
+            procedures.map(() => ({
+              result: { data: superjson.serialize(null) },
+            }))
+          ),
+        });
+      });
+      for (const pattern of missing)
+        await page.route(pattern, request =>
+          request.fulfill({ status: 404, body: "Not found" })
+        );
+      for (const pattern of slow)
+        await page.route(pattern, async request => {
+          await new Promise(resolve => setTimeout(resolve, 1_000));
+          return request.fallback();
+        });
+      // Déclarée après les fichiers introuvables, cette route passe avant elles (Playwright).
+      let release = () => {};
+      const released = new Promise<void>(resolve => {
+        release = resolve;
+      });
+      let requested = () => {};
+      const preferencesRequested = new Promise<void>(resolve => {
+        requested = resolve;
+      });
+      await page.route(
+        /\/static\/CookiePreferencesDialog-[^/]+\.js$/,
+        async request => {
+          requested();
+          if (hold) await released;
+          return request.fallback();
+        }
+      );
+      // Documents chargés dans l'onglet : 1, puis 2 après un rechargement.
+      let documents = 0;
+      page.on("load", () => {
+        documents += 1;
+      });
+      await page.goto(`${baseUrl}${route}`);
+      return {
+        context,
+        page,
+        preferencesRequested,
+        release,
+        documents: () => documents,
+      };
+    }
+
+    const reloadGuard = (page: Page) =>
+      page.evaluate(() => sessionStorage.getItem("abl:chunk-reload-at"));
+
+    describe("fenêtre des préférences cookies du build", () => {
+      it("la précharge sous le bandeau après le fichier de la page ouverte, puis l'ouvre", async () => {
+        // Le fichier de la page arrive une seconde après sa demande : la fenêtre l'attend.
+        const { context, page, preferencesRequested } = await openPublicPage(
+          "/faq",
+          { slow: [/\/static\/FAQPage-[^/]+\.js$/] }
+        );
+        try {
+          await preferencesRequested;
+          await page.waitForLoadState("networkidle");
+          const timing = await page.evaluate(() => {
+            const entry = (pattern: RegExp) =>
+              performance
+                .getEntriesByType("resource")
+                .find(resource => pattern.test(resource.name)) as
+                PerformanceResourceTiming | undefined;
+            const route = entry(/\/static\/FAQPage-[^/]+\.js$/);
+            const preferences = entry(
+              /\/static\/CookiePreferencesDialog-[^/]+\.js$/
+            );
+            return {
+              routeLoaded: route?.responseEnd,
+              preferencesRequested: preferences?.startTime,
+            };
+          });
+          expect(timing.routeLoaded).toBeDefined();
+          expect(timing.preferencesRequested).toBeGreaterThanOrEqual(
+            timing.routeLoaded!
+          );
+
+          await page
+            .getByRole("dialog", { name: "Gestion des cookies" })
+            .getByRole("button", { name: "Personnaliser" })
+            .click();
+          const preferences = page.getByRole("dialog", {
+            name: "Préférences cookies",
+          });
+          await preferences.waitFor({ timeout: 10_000 });
+          expect(
+            await preferences.getByRole("checkbox").nth(1).isChecked()
+          ).toBe(false);
+        } finally {
+          await context.close();
+        }
+      }, 120_000);
+
+      it("ne recharge pas la page quand ce préchargement échoue", async () => {
+        const preferences = /\/static\/CookiePreferencesDialog-[^/]+\.js$/;
+        const { context, page, preferencesRequested, documents } =
+          await openPublicPage("/faq", { missing: [preferences] });
+        try {
+          await preferencesRequested;
+          await page.waitForLoadState("networkidle");
+          await page.waitForTimeout(1_000);
+          expect(documents()).toBe(1);
+          expect(await reloadGuard(page)).toBeNull();
+          expect(
+            await page.getByRole("heading", { level: 1 }).isVisible()
+          ).toBe(true);
+          expect(
+            await page
+              .getByRole("dialog", { name: "Gestion des cookies" })
+              .isVisible()
+          ).toBe(true);
+        } finally {
+          await context.close();
+        }
+      }, 120_000);
+
+      it("recharge la page, une fois, quand la page demandée pendant ce préchargement est introuvable", async () => {
+        const { context, page, preferencesRequested, release, documents } =
+          await openPublicPage("/faq", {
+            hold: true,
+            missing: [/\/static\/BookingPage-[^/]+\.js$/],
+          });
+        try {
+          // Le préchargement de la fenêtre est en cours (sa réponse retenue) quand la page change.
+          await preferencesRequested;
+          const reloaded = page.waitForEvent("load");
+          await page.evaluate(() => history.pushState(null, "", "/booking"));
+          await reloaded;
+          expect(documents()).toBe(2);
+          expect(await reloadGuard(page)).not.toBeNull();
+          expect(new URL(page.url()).pathname).toBe("/booking");
+          // Toujours introuvable après le rechargement : la page d'erreur, sans boucle.
+          await page
+            .getByRole("button", { name: "Réessayer" })
+            .waitFor({ timeout: 10_000 });
+          await page.waitForTimeout(1_000);
+          expect(documents()).toBe(2);
+        } finally {
+          release();
+          await context.close();
+        }
+      }, 120_000);
+    });
   }
 );
