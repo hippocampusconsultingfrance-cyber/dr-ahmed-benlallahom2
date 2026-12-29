@@ -114,6 +114,42 @@ vi.mock("./pdfExtractionSandbox", async importOriginal => {
     await importOriginal<typeof import("./pdfExtractionSandbox")>();
   return { ...actual, readPdfIsolated: vi.fn(actual.readPdfIsolated) };
 });
+/**
+ * The isolated reader's wall-clock limits (pdfTextTimeoutMs, of which the
+ * visibility check gets a share, and pdfRenderTimeoutMs for the vision),
+ * raised inside the 10-page scan blocks only (D8-02): on a loaded machine
+ * they ran out there and set aside pages that the counted work cap
+ * (pdfVisibilityWorkUnits) checks, so the outcome depended on the
+ * processor's speed. There, the work cap decides, as on an idle machine.
+ * Everywhere else, and in the tests of the cut-off itself
+ * (pdfVisibleText.test.ts, pdfExtractionSandbox.test.ts), the production
+ * limits apply.
+ */
+const pdfClock = vi.hoisted(() => ({
+  relaxed: false,
+  relaxedTimeoutMs: 120_000,
+}));
+vi.mock("./documentDecompressionLimits", async importOriginal => {
+  const actual =
+    await importOriginal<typeof import("./documentDecompressionLimits")>();
+  const limits = actual.DOCUMENT_DECOMPRESSION_LIMITS;
+  return {
+    ...actual,
+    DOCUMENT_DECOMPRESSION_LIMITS: {
+      ...limits,
+      get pdfTextTimeoutMs() {
+        return pdfClock.relaxed
+          ? pdfClock.relaxedTimeoutMs
+          : limits.pdfTextTimeoutMs;
+      },
+      get pdfRenderTimeoutMs() {
+        return pdfClock.relaxed
+          ? pdfClock.relaxedTimeoutMs
+          : limits.pdfRenderTimeoutMs;
+      },
+    },
+  };
+});
 
 const {
   extractCvDocument,
@@ -141,6 +177,18 @@ const DOCX =
   "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
 /** Each PDF read starts the isolated reader and draws its pages. */
 const PDF_TEST_TIMEOUT_MS = 20_000;
+/** A 10-page scan, its wall-clock limits raised (pdfClock): drawn, then rendered for the vision, on a machine that may be loaded. */
+const SCAN_TEST_TIMEOUT_MS = 60_000;
+
+/** The reader's wall-clock limits raised for the tests of a describe block (pdfClock). */
+function withRelaxedPdfClock() {
+  beforeEach(() => {
+    pdfClock.relaxed = true;
+  });
+  afterEach(() => {
+    pdfClock.relaxed = false;
+  });
+}
 
 const NURSE_CV = [
   "Jean Exemple",
@@ -1091,82 +1139,111 @@ describe("texte invisible écarté à l’extraction (IA-01)", () => {
     PDF_TEST_TIMEOUT_MS
   );
 
-  it(
-    "PDF scanné de 10 pages : la vision lit les 8 premières, jamais la couche OCR ; seules les pages 9 et 10 sont dites écartées",
-    async () => {
-      const pages = scannedCvPages(10);
-      state.ocrPages = visionOf(pages.slice(0, 8));
-      vi.mocked(readPdfIsolated).mockClear();
-      const extraction = await extractCvDocument(
-        await scannedCv(pages),
-        "application/pdf"
-      );
-      expect(vi.mocked(readPdfIsolated)).toHaveBeenCalledWith(
-        expect.anything(),
-        expect.objectContaining({ kind: "render", first: 8 }),
-        expect.anything()
-      );
-      expect(extraction).toMatchObject({
-        method: "pdf_vision",
-        ocrConfidence: 95,
-      });
-      for (const line of pages[7]!)
-        expect(normalized(extraction.text)).toContain(line);
-      // Pages 9 and 10 are not read from their OCR layer.
-      for (const line of [pages[8]![0]!, ...pages[9]!])
-        expect(normalized(extraction.text)).not.toContain(line);
-      expect(extraction.warnings).toEqual(
-        expect.arrayContaining([
-          "vision_ocr_fallback",
-          "vision_ocr_first_8_pages_only",
-          "pdf_text_on_image",
-        ])
-      );
-      const unverifiable = extraction.invisibleText!.unverifiable!;
-      expect(unverifiable.rereadPages).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
-      expect(unverifiable.unread).toEqual({
-        characters: [...pages[8]!, ...pages[9]!].join(" ").length,
-        excerpt: expect.stringMatching(
-          /^Gardes de réanimation polyvalente, page 9 du dossier/
-        ),
-      });
-      // What stays left out, not what the vision read again, is said set aside.
-      expect(extraction.warnings).toContain(
-        `unverifiable_text_set_aside:${unverifiable.unread!.characters}`
-      );
-      expect(unverifiable.share).toBeGreaterThan(0);
-      expect(visibilityRequiresReview(extraction.invisibleText)).toBe(false);
-    },
-    PDF_TEST_TIMEOUT_MS
-  );
+  describe("scan de 10 pages : le plafond de travail décide, pas l’horloge (D8-02)", () => {
+    withRelaxedPdfClock();
 
-  it(
-    "document du coffre scanné sur 10 pages : ses points à vérifier ne comptent et ne citent que les pages 9 et 10, que la vision n’a pas lues",
-    async () => {
-      const pages = scannedCvPages(10);
-      state.ocrPages = visionOf(pages.slice(0, 8));
-      vi.mocked(invokeLLM).mockClear();
-      const { analysis } = await analyzeCandidateDocument({
-        buffer: await scannedCv(pages),
-        mimeType: "application/pdf",
-        declaredCategory: "Diplôme",
-        attempt: 1,
+    it("relève les limites d’horloge du lecteur, et elles seules : le plafond de travail reste celui de production", async () => {
+      const actual = await vi.importActual<
+        typeof import("./documentDecompressionLimits")
+      >("./documentDecompressionLimits");
+      const { DOCUMENT_DECOMPRESSION_LIMITS } =
+        await import("./documentDecompressionLimits");
+      expect(DOCUMENT_DECOMPRESSION_LIMITS).toEqual({
+        ...actual.DOCUMENT_DECOMPRESSION_LIMITS,
+        pdfTextTimeoutMs: pdfClock.relaxedTimeoutMs,
+        pdfRenderTimeoutMs: pdfClock.relaxedTimeoutMs,
       });
-      const leftOut = [...pages[8]!, ...pages[9]!].join(" ");
-      expect(analysis.flags).toEqual([
-        `unverifiable_text_set_aside:${leftOut.length}`,
-      ]);
-      expect(analysis.hiddenText!.unverifiable!.unread!.excerpt).toMatch(
-        /^Gardes de réanimation polyvalente, page 9 du dossier/
-      );
-      const sent = JSON.stringify(
-        vi.mocked(invokeLLM).mock.calls[0]![0].messages
-      );
-      expect(sent).toContain(pages[7]![0]);
-      expect(sent).not.toContain(pages[8]![0]);
-    },
-    PDF_TEST_TIMEOUT_MS
-  );
+    });
+
+    it(
+      "PDF scanné de 10 pages : la vision lit les 8 premières, jamais la couche OCR ; seules les pages 9 et 10 sont dites écartées",
+      async () => {
+        const pages = scannedCvPages(10);
+        state.ocrPages = visionOf(pages.slice(0, 8));
+        vi.mocked(readPdfIsolated).mockClear();
+        const extraction = await extractCvDocument(
+          await scannedCv(pages),
+          "application/pdf"
+        );
+        expect(vi.mocked(readPdfIsolated)).toHaveBeenCalledWith(
+          expect.anything(),
+          expect.objectContaining({ kind: "render", first: 8 }),
+          expect.anything()
+        );
+        expect(extraction).toMatchObject({
+          method: "pdf_vision",
+          ocrConfidence: 95,
+        });
+        for (const line of pages[7]!)
+          expect(normalized(extraction.text)).toContain(line);
+        // Pages 9 and 10 are not read from their OCR layer.
+        for (const line of [pages[8]![0]!, ...pages[9]!])
+          expect(normalized(extraction.text)).not.toContain(line);
+        expect(extraction.warnings).toEqual(
+          expect.arrayContaining([
+            "vision_ocr_fallback",
+            "vision_ocr_first_8_pages_only",
+            "pdf_text_on_image",
+          ])
+        );
+        const unverifiable = extraction.invisibleText!.unverifiable!;
+        expect(unverifiable.rereadPages).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
+        expect(unverifiable.unread).toEqual({
+          characters: [...pages[8]!, ...pages[9]!].join(" ").length,
+          excerpt: expect.stringMatching(
+            /^Gardes de réanimation polyvalente, page 9 du dossier/
+          ),
+        });
+        // What stays left out, not what the vision read again, is said set aside.
+        expect(extraction.warnings).toContain(
+          `unverifiable_text_set_aside:${unverifiable.unread!.characters}`
+        );
+        expect(unverifiable.share).toBeGreaterThan(0);
+        expect(visibilityRequiresReview(extraction.invisibleText)).toBe(false);
+      },
+      SCAN_TEST_TIMEOUT_MS
+    );
+
+    it(
+      "document du coffre scanné sur 10 pages : ses points à vérifier ne comptent et ne citent que les pages 9 et 10, que la vision n’a pas lues",
+      async () => {
+        const pages = scannedCvPages(10);
+        state.ocrPages = visionOf(pages.slice(0, 8));
+        vi.mocked(invokeLLM).mockClear();
+        const { analysis } = await analyzeCandidateDocument({
+          buffer: await scannedCv(pages),
+          mimeType: "application/pdf",
+          declaredCategory: "Diplôme",
+          attempt: 1,
+        });
+        const leftOut = [...pages[8]!, ...pages[9]!].join(" ");
+        expect(analysis.flags).toEqual([
+          `unverifiable_text_set_aside:${leftOut.length}`,
+        ]);
+        expect(analysis.hiddenText!.unverifiable!.unread!.excerpt).toMatch(
+          /^Gardes de réanimation polyvalente, page 9 du dossier/
+        );
+        const sent = JSON.stringify(
+          vi.mocked(invokeLLM).mock.calls[0]![0].messages
+        );
+        expect(sent).toContain(pages[7]![0]);
+        expect(sent).not.toContain(pages[8]![0]);
+      },
+      SCAN_TEST_TIMEOUT_MS
+    );
+  });
+
+  it("hors des scans de 10 pages, le lecteur garde ses limites d’horloge de production (D8-02)", async () => {
+    const actual = await vi.importActual<
+      typeof import("./documentDecompressionLimits")
+    >("./documentDecompressionLimits");
+    const { DOCUMENT_DECOMPRESSION_LIMITS } =
+      await import("./documentDecompressionLimits");
+    expect(pdfClock.relaxed).toBe(false);
+    expect(DOCUMENT_DECOMPRESSION_LIMITS).toEqual(
+      actual.DOCUMENT_DECOMPRESSION_LIMITS
+    );
+  });
 
   it(
     "PDF numérique dont la page scannée n’est pas relue (vision trop courte) : le texte visible de la page reste celui du PDF",
@@ -3460,57 +3537,63 @@ describe("dossier d’un CV qui cache du texte, de bout en bout (IA-01)", () => 
       PDF_TEST_TIMEOUT_MS
     );
 
-    it(
-      "scan de 10 pages : la vision lit les 8 premières ; pas de score, et une fiche juste (confiance de la vision, citations trouvées, pages 9 et 10 seules dites écartées)",
-      async () => {
-        const pages = scannedCvPages(10);
-        // Only the first page's facts, which the vision read.
-        state.reading = {
-          ...honestReadingAt("page 1"),
-          languages: [],
-          normalizedLanguages: [],
-          certifications: [],
-        };
-        state.ocrPages = visionOf(pages.slice(0, 8));
-        const id = seedDossier(await scannedCv(pages));
-        await processDueCvAnalysisJobs(5);
+    describe("scan de 10 pages : le plafond de travail décide, pas l’horloge (D8-02)", () => {
+      withRelaxedPdfClock();
 
-        expect(normalized(state.prompts[0]!)).not.toContain(pages[8]![0]);
-        expect(dossier(id)).toMatchObject({
-          extraction_method: "pdf_vision",
-          ocr_confidence: 95,
-          ai_score: null,
-        });
-        expect(String(dossier(id).ai_match_reasoning)).toBe(
-          "Score non présenté : l’extraction du document est incomplète, au moins une page nécessite une vérification manuelle. Revue humaine requise : ouvrir le CV."
-        );
-        const warnings: string[] = JSON.parse(
-          String(dossier(id).extraction_warnings)
-        );
-        expect(warnings).toContain("vision_ocr_first_8_pages_only");
-        const weaknesses = (
-          JSON.parse(String(dossier(id).ai_weaknesses)) as string[]
-        ).join(" ");
-        // The vision's confidence, not a « 0 % » contradicting it; the quotes of page 1 are found in what it read.
-        expect(weaknesses).not.toContain("Confiance OCR insuffisante");
-        expect(weaknesses).not.toContain("ne correspondent pas exactement");
-        expect(
-          JSON.parse(String(dossier(id).ai_extracted_skills)).fieldEvidence.map(
-            (item: { evidenceVerified: boolean }) => item.evidenceVerified
-          )
-        ).toEqual([true, true]);
-        // Pages 1 to 8 said read again by the vision, pages 9 and 10 set aside, with the same count as the warning.
-        const setAside = /^unverifiable_text_set_aside:(\d+)$/.exec(
-          warnings.find(warning =>
-            warning.startsWith("unverifiable_text_set_aside:")
-          )!
-        )![1];
-        expect(weaknesses).toContain(
-          `Couche de texte non utilisée sur les page(s) 1 à 8 relue(s) par la lecture visuelle. ${setAside} caractère(s) non vérifiable(s) écarté(s) de l’analyse (texte sans encre posé sur une image, comme la couche OCR d’un scan), extrait : « ${pages[8]![0]}`
-        );
-      },
-      PDF_TEST_TIMEOUT_MS
-    );
+      it(
+        "scan de 10 pages : la vision lit les 8 premières ; pas de score, et une fiche juste (confiance de la vision, citations trouvées, pages 9 et 10 seules dites écartées)",
+        async () => {
+          const pages = scannedCvPages(10);
+          // Only the first page's facts, which the vision read.
+          state.reading = {
+            ...honestReadingAt("page 1"),
+            languages: [],
+            normalizedLanguages: [],
+            certifications: [],
+          };
+          state.ocrPages = visionOf(pages.slice(0, 8));
+          const id = seedDossier(await scannedCv(pages));
+          await processDueCvAnalysisJobs(5);
+
+          expect(normalized(state.prompts[0]!)).not.toContain(pages[8]![0]);
+          expect(dossier(id)).toMatchObject({
+            extraction_method: "pdf_vision",
+            ocr_confidence: 95,
+            ai_score: null,
+          });
+          expect(String(dossier(id).ai_match_reasoning)).toBe(
+            "Score non présenté : l’extraction du document est incomplète, au moins une page nécessite une vérification manuelle. Revue humaine requise : ouvrir le CV."
+          );
+          const warnings: string[] = JSON.parse(
+            String(dossier(id).extraction_warnings)
+          );
+          expect(warnings).toContain("vision_ocr_first_8_pages_only");
+          const weaknesses = (
+            JSON.parse(String(dossier(id).ai_weaknesses)) as string[]
+          ).join(" ");
+          // The vision's confidence, not a « 0 % » contradicting it; the quotes of page 1 are found in what it read.
+          expect(weaknesses).not.toContain("Confiance OCR insuffisante");
+          expect(weaknesses).not.toContain("ne correspondent pas exactement");
+          expect(
+            JSON.parse(
+              String(dossier(id).ai_extracted_skills)
+            ).fieldEvidence.map(
+              (item: { evidenceVerified: boolean }) => item.evidenceVerified
+            )
+          ).toEqual([true, true]);
+          // Pages 1 to 8 said read again by the vision, pages 9 and 10 set aside, with the same count as the warning.
+          const setAside = /^unverifiable_text_set_aside:(\d+)$/.exec(
+            warnings.find(warning =>
+              warning.startsWith("unverifiable_text_set_aside:")
+            )!
+          )![1];
+          expect(weaknesses).toContain(
+            `Couche de texte non utilisée sur les page(s) 1 à 8 relue(s) par la lecture visuelle. ${setAside} caractère(s) non vérifiable(s) écarté(s) de l’analyse (texte sans encre posé sur une image, comme la couche OCR d’un scan), extrait : « ${pages[8]![0]}`
+          );
+        },
+        SCAN_TEST_TIMEOUT_MS
+      );
+    });
   });
 
   it(
