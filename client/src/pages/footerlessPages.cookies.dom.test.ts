@@ -29,8 +29,11 @@ vi.mock("@/lib/trpc", () => ({
   },
 }));
 
-const { default: CookieConsent, cookieCopy } =
-  await import("@/components/CookieConsent");
+const {
+  default: CookieConsent,
+  cookieCopy,
+  loadCookiePreferencesDialog,
+} = await import("@/components/CookieConsent");
 const { COOKIE_CONSENT_STORAGE_KEY, createCookieConsent } =
   await import("@/components/cookieConsentState");
 const { LanguageProvider } = await import("@/contexts/LanguageContext");
@@ -89,6 +92,10 @@ describe("« Gérer les cookies » sur les pages publiques sans pied de page (PU
       ).toBeNull();
 
       manage.focus();
+      // Le focus a lancé le préchargement de la fenêtre des préférences, chargée à la demande : il aboutit
+      // avant le clic, comme dans la page, sans que la transformation du module par Vitest compte dans
+      // l'attente de findByRole.
+      await loadCookiePreferencesDialog();
       fireEvent.click(manage);
       const dialog = await screen.findByRole("dialog", { name: copy.settings });
       expect(within(dialog).getByText(copy.settingsDescription)).toBeTruthy();
