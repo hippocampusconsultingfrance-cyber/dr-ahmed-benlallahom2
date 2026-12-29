@@ -1,6 +1,7 @@
 import express, { type Express } from "express";
 import type Stripe from "stripe";
 import { logError } from "../_core/logError";
+import { STRIPE_API_VERSION } from "../stripeApiVersion";
 
 /** Verifies the signature on the raw body: createApp registers it before express.json(). */
 export function registerStripeWebhookRoute(app: Express) {
@@ -23,7 +24,9 @@ export function registerStripeWebhookRoute(app: Express) {
       let stripe: Stripe;
       try {
         const { default: StripeSdk } = await import("stripe");
-        stripe = new StripeSdk(process.env.STRIPE_SECRET_KEY || "");
+        stripe = new StripeSdk(process.env.STRIPE_SECRET_KEY || "", {
+          apiVersion: STRIPE_API_VERSION,
+        });
       } catch (error) {
         logError("Stripe webhook unavailable", error, { req });
         return res.status(500).json({ error: "Webhook unavailable" });
