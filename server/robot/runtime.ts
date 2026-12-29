@@ -138,6 +138,70 @@ export type PassResult =
 
 export type PassRunner = (state: GateState) => Promise<PassResult>;
 
+/**
+ * The steps whose failure leaves people without the protection the robot
+ * owes them. A done pass where one of them failed answers 500 and pings its
+ * probe's /fail (vercel/handlers.ts), at once, instead of a green probe
+ * until the site's daily summary sees it:
+ *  - tick: the heartbeat (the site's only sign that the robot runs), the
+ *    sealed inbox (oppositions handed off by the site), the rights lookups,
+ *    the opposition imports (recovery of a stuck file, then processing),
+ *    the forwarding of oppositions to the sequencer, and the dispatch of
+ *    urgent alerts;
+ *  - daily: the day-28 erasure, the contacts past their retention, the page
+ *    texts past theirs, the cleanup (texts of quarantined import files,
+ *    rights lookups processed more than 30 days ago), the daily mark and
+ *    the status the site's daily summary reads;
+ *  - work: none. It only collects (data imports, page reading, extraction),
+ *    under the full gate, with the stop lifted and in the collection window:
+ *    a failed step collects less, never at a person's expense. Its probe
+ *    says that the pass runs.
+ * Left out on purpose: the steps that wait on the sequencer (poll,
+ * reconciliation, queued messages, silence, push, pause), whose outage is
+ * not the robot's and raises its own alerts (a pause that fails: urgent
+ * general_stop); the inbox staleness alert, a warning behind the inbox; the
+ * rest of the daily housekeeping. A row refused inside a step (`failed:2`
+ * in its outcome) does not fail the step: each has its own alert or
+ * counter (inbox_stale, opposition_forward_failed, day28_incomplete,
+ * kept_past_retention).
+ */
+export const CRITICAL_STEPS: Readonly<Record<RobotPass, readonly string[]>> = {
+  tick: [
+    "heartbeat",
+    "inbox",
+    "rights",
+    "staleImports",
+    "imports",
+    "forward",
+    "urgentAlerts",
+  ],
+  work: [],
+  daily: [
+    "day28",
+    "purgeContacts",
+    "purgePages",
+    "cleanup",
+    "dailyMark",
+    "status",
+  ],
+};
+
+/** A step that did not do its work: it threw, or found no status row to write (heartbeat, daily mark). */
+const FAILED_STEP_OUTCOMES: readonly string[] = [
+  "failed",
+  "status_row_missing",
+];
+
+/** The critical steps (CRITICAL_STEPS) that failed in a pass, in their order; none for a skipped pass. */
+export function failedCriticalSteps(result: PassResult): string[] {
+  if (result.outcome !== "done") return [];
+  const { steps } = result;
+  return CRITICAL_STEPS[result.pass].filter(
+    name =>
+      Object.hasOwn(steps, name) && FAILED_STEP_OUTCOMES.includes(steps[name])
+  );
+}
+
 /** Runs one step; a failure is logged and recorded, and the next steps still run. */
 async function step(
   steps: PassSteps,

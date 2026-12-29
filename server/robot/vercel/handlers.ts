@@ -16,8 +16,10 @@ import {
 } from "../sequencer/port";
 import {
   createRobotRuntime,
+  failedCriticalSteps,
   PASS_BUDGET_MS,
   type GateState,
+  type PassResult,
   type PassRunner,
   type RobotRuntime,
 } from "../runtime";
@@ -32,7 +34,10 @@ import type { UrgentChannel } from "../urgentChannel";
  *  - tick, work, daily: `Authorization: Bearer <CRON_SECRET>` of the robot's
  *    project (403 without it), then 503 `robot_refused_to_start` with the
  *    codes on a core refusal; then the pass, under its deadline, followed by
- *    the ping of its probe (ROBOT_PROBE_URL_<PASS>, or that URL + /fail);
+ *    the ping of its probe (ROBOT_PROBE_URL_<PASS>): that URL after a pass
+ *    that did its work (200), that URL + /fail after a pass that threw
+ *    (500 `robot_pass_failed`) or whose critical step failed (500
+ *    `robot_critical_steps_failed` with those steps, CRITICAL_STEPS);
  *  - health: public status (ok, degraded, refused), the codes only with the
  *    cron secret; 503 on a core refusal;
  *  - stop: `Authorization: Bearer <ROBOT_EMERGENCY_STOP_TOKEN>`, compared
@@ -79,6 +84,30 @@ function json(status: number, body: unknown): Response {
       "cache-control": "no-store",
     },
   });
+}
+
+/**
+ * What a pass answers, and reports to its probe through httpStatus
+ * (scheduledJobOutcome): 500 when one of its critical steps failed, which
+ * pings the probe's /fail, 200 otherwise.
+ */
+function passReport(result: PassResult): {
+  httpStatus: number;
+  body: Record<string, unknown>;
+} {
+  const failed = failedCriticalSteps(result);
+  if (failed.length === 0) return { httpStatus: 200, body: result };
+  console.error(
+    `[Robot] ${result.pass} pass: critical steps failed (${failed.join(", ")})`
+  );
+  return {
+    httpStatus: 500,
+    body: {
+      error: "robot_critical_steps_failed",
+      failedCriticalSteps: failed,
+      ...result,
+    },
+  };
 }
 
 function authorization(request: Request): string | undefined {
@@ -128,19 +157,26 @@ export function createRobotHandlers(
       const run =
         options.passes?.[pass] ?? (() => runtime.runPass(pass, state));
       try {
-        const result = await runWithProcessingDeadline(
+        const report = await runWithProcessingDeadline(
           now() + PASS_BUDGET_MS[pass],
           () =>
-            runMonitoredScheduledJob(path, () => run(state), {
-              environment: {
-                [scheduledJobMonitorVariable(path)]:
-                  state.config.probes[pass] ?? undefined,
-              },
-              fetchImpl: options.fetchImpl,
-            }),
+            runMonitoredScheduledJob(
+              path,
+              async () => passReport(await run(state)),
+              {
+                environment: {
+                  [scheduledJobMonitorVariable(path)]:
+                    state.config.probes[pass] ?? undefined,
+                },
+                fetchImpl: options.fetchImpl,
+              }
+            ),
           now
         );
-        return json(200, { ...result, fullCodes: state.full.codes });
+        return json(report.httpStatus, {
+          ...report.body,
+          fullCodes: state.full.codes,
+        });
       } catch (error) {
         logError(`[Robot] ${pass} pass failed`, error);
         return json(500, { error: "robot_pass_failed", pass });
