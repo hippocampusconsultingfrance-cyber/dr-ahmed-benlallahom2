@@ -45,8 +45,9 @@ import {
   listFactsToVerify,
 } from "../../prospectionAdmin/facts";
 import {
+  cancelImport,
   IMPORT_TOO_LARGE_MESSAGE,
-  listImports,
+  importsOverview,
   uploadImport,
 } from "../../prospectionAdmin/imports";
 import {
@@ -339,8 +340,14 @@ const rightsRouter = router({
   lookupResult: adminProcedure
     .input(z.object({ lookupReference: reference("RGT-") }))
     .query(({ input }) => withProspection(db => rightsLookupResult(db, input))),
+  /** Sans recherche RGT-… (null) : seulement quand le robot n'a jamais fonctionné sur cette base. */
   export: adminProcedure
-    .input(z.object({ email: emailText, lookupReference: reference("RGT-") }))
+    .input(
+      z.object({
+        email: emailText,
+        lookupReference: reference("RGT-").nullable(),
+      })
+    )
     .mutation(({ ctx, input }) =>
       withProspection(db =>
         exportRights(db, { ...input, openId: ctx.user.openId })
@@ -421,7 +428,16 @@ const importsRouter = router({
         })
       )
     ),
-  list: adminProcedure.query(() => withProspection(db => listImports(db))),
+  /** Les derniers fichiers, et l'état du robot (un fichier de données n'est déposé que s'il est en service). */
+  list: adminProcedure.query(() => withProspection(importsOverview)),
+  /** « Annuler le dépôt » d'un fichier encore « déposé » : texte effacé, journal import_refused. */
+  cancel: adminProcedure
+    .input(z.object({ reference: reference("IMP-") }))
+    .mutation(({ ctx, input }) =>
+      withProspection(db =>
+        cancelImport(db, { ...input, openId: ctx.user.openId })
+      )
+    ),
 });
 
 export const adminProspectionRouter = router({
