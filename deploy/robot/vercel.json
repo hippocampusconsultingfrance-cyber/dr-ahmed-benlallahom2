@@ -18,7 +18,7 @@
     { "path": "/api/work", "schedule": "*/10 * * * *" },
     { "path": "/api/daily", "schedule": "10 5 * * *" }
   ],
-  "ignoreCommand": "cd ../.. && git diff --quiet HEAD^ HEAD -- server/robot server/guardrails server/exclusionHandoff.ts server/_core/secureReference.ts server/_core/logError.ts server/_core/scheduledJobMonitor.ts server/_core/cronAuth.ts server/processingDeadline.ts server/dbMutation.ts server/pdfExtractionSandbox.ts server/pdfVisibleText.ts server/documentDecompressionLimits.ts server/pdfStreamDictionaries.ts shared drizzle/prospectionSchema.ts drizzle/pg deploy/robot scripts/stage-robot-bundle.mjs package.json pnpm-lock.yaml",
+  "ignoreCommand": "node ../../scripts/robot-ignored-build-step.mjs",
   "headers": [
     {
       "source": "/(.*)",

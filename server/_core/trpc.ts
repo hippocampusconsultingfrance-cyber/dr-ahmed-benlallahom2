@@ -2,6 +2,7 @@ import { NOT_ADMIN_ERR_MSG, UNAUTHED_ERR_MSG } from "@shared/const";
 import { randomUUID } from "node:crypto";
 import { initTRPC, TRPCError } from "@trpc/server";
 import superjson from "superjson";
+import { z } from "zod";
 import type { TrpcContext } from "./context";
 import { logError, runWithRequestLog } from "./logError";
 import { isAdminMfaVerified } from "../adminMfa";
@@ -35,6 +36,90 @@ export const DATABASE_VALUE_MESSAGE =
   "Cette valeur n’est pas acceptée pour cet enregistrement : rien n’a été modifié. Rechargez la page, puis réessayez.";
 
 /**
+ * Message of an input refused by validation when no issue carries a message
+ * of the schema's own (D3-01): never the validation's JSON, nor zod's
+ * English defaults.
+ */
+export const INVALID_INPUT_MESSAGE =
+  "Saisie refusée : un champ n’a pas la forme ou la valeur attendue. Vérifiez le formulaire, puis réessayez.";
+
+type ValidationIssue = { code?: unknown; message?: unknown };
+
+/**
+ * Whether an issue's message is the one zod writes by default, in the locale
+ * it is configured with (English): recomputed from the issue itself. For
+ * `invalid_type`, the default ends with the type of the value received,
+ * which a finished issue no longer carries: the text up to it is compared.
+ */
+function isDefaultIssueMessage(issue: ValidationIssue, message: string) {
+  const localeError = z.config().localeError;
+  if (typeof issue.code !== "string" || !localeError) return true;
+  const answer = localeError(issue as Parameters<typeof localeError>[0]);
+  const fallback = typeof answer === "string" ? answer : answer?.message;
+  if (!fallback) return true;
+  if (issue.code !== "invalid_type") return message === fallback;
+  const received = fallback.lastIndexOf(",");
+  return received > 0 && message.startsWith(fallback.slice(0, received));
+}
+
+/**
+ * The message of an input refused by validation (a ZodError cause, or the
+ * issues of another standard schema) that no stable text-input reason
+ * covers (D3-01): the first issue whose message the schema wrote itself
+ * (« Référence invalide. », in French like every message of the site),
+ * otherwise INVALID_INPUT_MESSAGE; null when the cause is no such refusal.
+ */
+export function validationRefusalMessage(cause: unknown): string | null {
+  const issues =
+    cause && typeof cause === "object"
+      ? (cause as { issues?: unknown }).issues
+      : undefined;
+  if (!Array.isArray(issues)) return null;
+  for (const issue of issues as unknown[]) {
+    if (!issue || typeof issue !== "object") continue;
+    const { message } = issue as ValidationIssue;
+    if (
+      typeof message === "string" &&
+      message.trim() !== "" &&
+      !isDefaultIssueMessage(issue as ValidationIssue, message)
+    )
+      return message;
+  }
+  return INVALID_INPUT_MESSAGE;
+}
+
+/** A schema key, as a field name: never a value typed in the form. */
+const FIELD_NAME = /^[A-Za-z][A-Za-z0-9_]{0,63}$/;
+/** At most this many field names in `data.fields`. */
+const MAX_REFUSED_FIELDS = 20;
+
+/**
+ * The fields an input refused by validation names: the first segment of each
+ * issue's path, when it is a schema key (termsAccepted, invitationToken…),
+ * never a value. Sent as `data.fields`, a stable reason for a page in another
+ * language to show its own notice, now that the message is no longer the
+ * validation's JSON (D3-01). Empty when the cause is no such refusal.
+ */
+export function validationRefusalFields(cause: unknown): string[] {
+  const issues =
+    cause && typeof cause === "object"
+      ? (cause as { issues?: unknown }).issues
+      : undefined;
+  if (!Array.isArray(issues)) return [];
+  const fields = new Set<string>();
+  for (const issue of issues as unknown[]) {
+    const path =
+      issue && typeof issue === "object"
+        ? (issue as { path?: unknown }).path
+        : undefined;
+    const field = Array.isArray(path) ? (path as unknown[])[0] : undefined;
+    if (typeof field === "string" && FIELD_NAME.test(field)) fields.add(field);
+    if (fields.size === MAX_REFUSED_FIELDS) break;
+  }
+  return [...fields];
+}
+
+/**
  * Stable, language-neutral reason of a deliberate refusal (EN-06), passed as
  * the `cause` of a TRPCError and sent to the client as `data.reason`: the page
  * shows its own translation, the French message stays for any other client.
@@ -52,7 +137,7 @@ export class PublicErrorReason extends Error {
 }
 
 type ErrorShapeWithReason<TShape extends { data: object }> = TShape & {
-  data: TShape["data"] & { reason?: string; date?: string };
+  data: TShape["data"] & { reason?: string; date?: string; fields?: string[] };
 };
 
 /** Short reference of an unexpected error, given to the caller and logged with the error. */
@@ -66,7 +151,10 @@ export function internalErrorReference(): string {
  * with a short reference; the original is only logged on the server. tRPC
  * wraps such errors as INTERNAL_SERVER_ERROR with the original as `cause`;
  * deliberate TRPCErrors carry no cause and keep their message, or a
- * PublicErrorReason cause whose reason is added to the data.
+ * PublicErrorReason cause whose reason is added to the data. An input refused
+ * by validation (BAD_REQUEST with the issues as cause) gets the message of its
+ * stable text-input reason, otherwise validationRefusalMessage, with the
+ * fields it names (validationRefusalFields).
  */
 export function formatTrpcErrorShape<
   TShape extends { message: string; data: { code: string; stack?: string } },
@@ -95,6 +183,18 @@ export function formatTrpcErrorShape<
       message: TEXT_INPUT_REFUSAL_MESSAGES[inputRefusal],
       data: { ...shape.data, reason: inputRefusal },
     };
+  // D3-01: any other validation refusal, by the schema's own message or a generic one, never its JSON;
+  // the fields it names go with it, for a page to translate the refusal.
+  const validationMessage =
+    error.code === "BAD_REQUEST" ? validationRefusalMessage(error.cause) : null;
+  if (validationMessage) {
+    const fields = validationRefusalFields(error.cause);
+    return {
+      ...shape,
+      message: validationMessage,
+      ...(fields.length > 0 ? { data: { ...shape.data, fields } } : {}),
+    };
+  }
   if (error.code !== "INTERNAL_SERVER_ERROR" || error.cause === undefined)
     return shape as ErrorShapeWithReason<TShape>;
   const ref = reference();

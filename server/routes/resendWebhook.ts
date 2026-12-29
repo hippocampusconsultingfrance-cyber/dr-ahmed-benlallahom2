@@ -3,6 +3,7 @@ import {
   recordResendEmailEvent,
   type ResendWebhookEventData,
 } from "../resendWebhookEvents";
+import { resendWebhookSecret } from "../_core/env";
 import { logError } from "../_core/logError";
 
 // svix is loaded at the first Resend event, not at the Vercel function's cold
@@ -22,7 +23,11 @@ export function registerResendWebhookRoute(app: Express) {
     "/api/webhooks/resend",
     express.raw({ type: "application/json" }),
     async (req, res) => {
-      const webhookSecret = process.env.RESEND_WEBHOOK_SECRET;
+      // Missing, blank or only the "whsec_" prefix (which svix would verify
+      // with an empty key, a signature anyone can compute): not configured,
+      // 503, as Stripe's webhook without its secret (SEC-1). Trimmed, so a
+      // trailing newline in the value does not refuse every delivery.
+      const webhookSecret = resendWebhookSecret();
       if (!webhookSecret) {
         res.status(503).send("Resend webhook is not configured");
         return;

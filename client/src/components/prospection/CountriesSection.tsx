@@ -8,7 +8,7 @@ import {
   type B2bEmailRegime,
   type CountryRuleStatus,
 } from "@shared/prospection/constants";
-import { AdminErrorState } from "../AdminStatePanel";
+import { ReadList } from "./ListState";
 import {
   COUNTRY_STATUS_LABELS,
   dateLabel,
@@ -49,7 +49,9 @@ function CloseCountry({ rule }: { rule: CountryRule }) {
           className={FIELD_CLASS}
           value={reason}
           onChange={event => setReason(event.target.value)}
+          minLength={REASON_MIN}
           maxLength={1000}
+          required
         />
       </label>
       <Button
@@ -110,6 +112,7 @@ function AddVersion({ isOwner }: { isOwner: boolean }) {
             className={FIELD_CLASS}
             value={jurisdiction}
             onChange={event => setJurisdiction(event.target.value)}
+            minLength={2}
             maxLength={10}
             required
           />
@@ -171,6 +174,7 @@ function AddVersion({ isOwner }: { isOwner: boolean }) {
           className={FIELD_CLASS}
           value={legalNote}
           onChange={event => setLegalNote(event.target.value)}
+          minLength={10}
           maxLength={1000}
           required
         />
@@ -191,41 +195,42 @@ export default function CountriesSection({ isOwner }: { isOwner: boolean }) {
   return (
     <section className={SECTION_CLASS} aria-label="Pays">
       <h3 className="text-lg font-semibold text-foreground">Pays</h3>
-      {rules.error ? (
-        <AdminErrorState
-          headingLevel={4}
-          description={rules.error.message}
-          onRetry={() => void rules.refetch()}
-          retrying={rules.isFetching}
-        />
-      ) : (
-        <ul className="space-y-3">
-          {(rules.data ?? [])
-            .filter(rule => rule.current)
-            .map(rule => (
-              <li
-                key={rule.id}
-                className="rounded-md border border-border p-3 text-sm"
-              >
-                <p className="font-medium text-foreground">
-                  {rule.jurisdiction} · version {rule.version} ·{" "}
-                  {labelOf(COUNTRY_STATUS_LABELS, rule.status)} ·{" "}
-                  {labelOf(REGIME_LABELS, rule.b2bEmailRegime)}
-                </p>
-                <p className="text-muted-foreground">
-                  Adresses génériques :{" "}
-                  {rule.genericEmailAllowed ? "oui" : "non"} · noms :{" "}
-                  {rule.namesAllowed ? "oui" : "non"} · revue le{" "}
-                  {dateLabel(rule.reviewedAt)}
-                </p>
-                <p className="text-muted-foreground wrap-anywhere">
-                  {rule.legalNote}
-                </p>
-                {rule.status !== "blocked" && <CloseCountry rule={rule} />}
-              </li>
-            ))}
-        </ul>
-      )}
+      <ReadList query={rules} loading="Chargement des règles de pays…">
+        {data =>
+          data.every(rule => !rule.current) ? (
+            <p className="text-sm text-muted-foreground">
+              Aucune règle de pays enregistrée.
+            </p>
+          ) : (
+            <ul className="space-y-3">
+              {data
+                .filter(rule => rule.current)
+                .map(rule => (
+                  <li
+                    key={rule.id}
+                    className="rounded-md border border-border p-3 text-sm"
+                  >
+                    <p className="font-medium text-foreground">
+                      {rule.jurisdiction} · version {rule.version} ·{" "}
+                      {labelOf(COUNTRY_STATUS_LABELS, rule.status)} ·{" "}
+                      {labelOf(REGIME_LABELS, rule.b2bEmailRegime)}
+                    </p>
+                    <p className="text-muted-foreground">
+                      Adresses génériques :{" "}
+                      {rule.genericEmailAllowed ? "oui" : "non"} · noms :{" "}
+                      {rule.namesAllowed ? "oui" : "non"} · revue le{" "}
+                      {dateLabel(rule.reviewedAt)}
+                    </p>
+                    <p className="text-muted-foreground wrap-anywhere">
+                      {rule.legalNote}
+                    </p>
+                    {rule.status !== "blocked" && <CloseCountry rule={rule} />}
+                  </li>
+                ))}
+            </ul>
+          )
+        }
+      </ReadList>
       <AddVersion isOwner={isOwner} />
     </section>
   );

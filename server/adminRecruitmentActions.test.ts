@@ -96,6 +96,12 @@ import { buildClientBriefOwnerNotification } from "./clientBriefNotification";
 import { campaignBatchIdempotencyKey } from "./routers/admin/recruitmentCampaigns";
 
 const REFUSED = "Resend campaign email failed: Invalid `to` field";
+/**
+ * The tests that seed 250 candidates in the in-memory database: about 2 s
+ * alone, past vitest's 5 s default on a loaded CI runner (D8-02). The
+ * behaviour they assert does not depend on time.
+ */
+const LARGE_AUDIENCE_TEST_TIMEOUT_MS = 30_000;
 
 let memory: MemoryPg;
 // The candidate agreed to be presented for the mission (RGPD-03).
@@ -1058,19 +1064,25 @@ describe("actions d’administration du recrutement", () => {
     expect(state.sentTo).toEqual(["parti@test.local"]);
   });
 
-  it("l’aperçu d’une campagne à tous les éligibles lit les désinscriptions dans sa requête, sans un paramètre par adresse que PostgreSQL limite à 65 535 (REC-2)", async () => {
-    for (let index = 1; index <= 250; index += 1) seedCandidate(index);
-    const before = memory.statements.length;
-    const preview = await admin().admin.recruitment.campaigns.previewAudience({
-      mode: "all_eligible",
-    });
-    expect(preview).toHaveLength(200);
-    const reads = memory.statements
-      .slice(before)
-      .filter(statement => statement.sql.includes('from "cv_applications"'));
-    expect(reads).toHaveLength(1);
-    expect(reads[0]!.params.length).toBeLessThan(10);
-  });
+  it(
+    "l’aperçu d’une campagne à tous les éligibles lit les désinscriptions dans sa requête, sans un paramètre par adresse que PostgreSQL limite à 65 535 (REC-2)",
+    async () => {
+      for (let index = 1; index <= 250; index += 1) seedCandidate(index);
+      const before = memory.statements.length;
+      const preview = await admin().admin.recruitment.campaigns.previewAudience(
+        {
+          mode: "all_eligible",
+        }
+      );
+      expect(preview).toHaveLength(200);
+      const reads = memory.statements
+        .slice(before)
+        .filter(statement => statement.sql.includes('from "cv_applications"'));
+      expect(reads).toHaveLength(1);
+      expect(reads[0]!.params.length).toBeLessThan(10);
+    },
+    LARGE_AUDIENCE_TEST_TIMEOUT_MS
+  );
 
   it.each([
     { mode: "all_eligible" as const },
@@ -1123,41 +1135,48 @@ describe("actions d’administration du recrutement", () => {
       expect([...state.sentTo].sort()).toEqual(
         preview.map(candidate => candidate.email).sort()
       );
-    }
+    },
+    LARGE_AUDIENCE_TEST_TIMEOUT_MS
   );
 
-  it("départage par leur id, la plus récente d’abord, les candidatures de même score et de même date : l’aperçu et l’envoi coupent la 200e place au même endroit (D4)", async () => {
-    const candidates = Array.from({ length: 250 }, (_, index) =>
-      seedCandidate(index + 1, { createdAt: "2026-01-01 00:00:00.000" })
-    );
-    const preview = await admin().admin.recruitment.campaigns.previewAudience({
-      mode: "all_eligible",
-    });
-    expect(preview.map(candidate => candidate.id)).toEqual(
-      candidates
-        .slice(50)
-        .reverse()
-        .map(candidate => candidate.id)
-    );
+  it(
+    "départage par leur id, la plus récente d’abord, les candidatures de même score et de même date : l’aperçu et l’envoi coupent la 200e place au même endroit (D4)",
+    async () => {
+      const candidates = Array.from({ length: 250 }, (_, index) =>
+        seedCandidate(index + 1, { createdAt: "2026-01-01 00:00:00.000" })
+      );
+      const preview = await admin().admin.recruitment.campaigns.previewAudience(
+        {
+          mode: "all_eligible",
+        }
+      );
+      expect(preview.map(candidate => candidate.id)).toEqual(
+        candidates
+          .slice(50)
+          .reverse()
+          .map(candidate => candidate.id)
+      );
 
-    await expect(
-      admin().admin.recruitment.campaigns.send({
-        title: "Offre test",
-        subject: "Offre Suisse",
-        body: "Une mission à Genève, répondez par email.",
-        language: "fr",
-        mode: "all_eligible",
-        confirmed: true,
-      })
-    ).resolves.toMatchObject({ total: 200, sent: 200, failed: 0 });
-    const byId = (a: number, b: number) => a - b;
-    expect(
-      memory
-        .rows(recruitmentCampaignRecipients)
-        .map(row => row.application_id as number)
-        .sort(byId)
-    ).toEqual(preview.map(candidate => candidate.id).sort(byId));
-  });
+      await expect(
+        admin().admin.recruitment.campaigns.send({
+          title: "Offre test",
+          subject: "Offre Suisse",
+          body: "Une mission à Genève, répondez par email.",
+          language: "fr",
+          mode: "all_eligible",
+          confirmed: true,
+        })
+      ).resolves.toMatchObject({ total: 200, sent: 200, failed: 0 });
+      const byId = (a: number, b: number) => a - b;
+      expect(
+        memory
+          .rows(recruitmentCampaignRecipients)
+          .map(row => row.application_id as number)
+          .sort(byId)
+      ).toEqual(preview.map(candidate => candidate.id).sort(byId));
+    },
+    LARGE_AUDIENCE_TEST_TIMEOUT_MS
+  );
 
   it("l’aperçu d’une campagne ne renvoie au navigateur que les champs qu’il affiche, jamais le jeton de désinscription (D4)", async () => {
     const token = "a".repeat(32);

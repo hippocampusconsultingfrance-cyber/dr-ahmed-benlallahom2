@@ -45,8 +45,9 @@ import {
   listFactsToVerify,
 } from "../../prospectionAdmin/facts";
 import {
+  cancelImport,
   IMPORT_TOO_LARGE_MESSAGE,
-  listImports,
+  importsOverview,
   uploadImport,
 } from "../../prospectionAdmin/imports";
 import {
@@ -105,6 +106,32 @@ import { readProspectionStatus } from "../../prospectionAdmin/status";
 
 const OWNER_ONLY_LIFT_MESSAGE = "Seul le propriétaire lève l'arrêt général.";
 
+/*
+ * Chaque borne d'une saisie a son message en français (D3-01) : le site
+ * renvoie le premier message du schéma (server/_core/trpc.ts), jamais le
+ * JSON ni les messages anglais de zod.
+ */
+
+/** Un nombre écrit à la française (2 880, 1 000 000). */
+const frNumber = (value: number) => value.toLocaleString("fr-FR");
+
+/** Un texte obligatoire de `min` à `max` caractères, les deux bornes dites par leur message. */
+const boundedText = (label: string, min: number, max: number) =>
+  z
+    .string()
+    .trim()
+    .min(
+      min,
+      min === 1
+        ? `${label} obligatoire.`
+        : `${label} : ${frNumber(min)} caractères au moins.`
+    )
+    .max(max, `${label} : ${frNumber(max)} caractères au plus.`);
+
+/** Un nombre entier de `min` à `max`, refusé (type, décimale, bornes) avec un seul message. */
+const boundedInt = (message: string, min: number, max: number) =>
+  z.number(message).int(message).min(min, message).max(max, message);
+
 const reference = (prefix: string) =>
   z
     .string()
@@ -113,31 +140,39 @@ const reference = (prefix: string) =>
 const siteReference = z
   .string()
   .trim()
-  .regex(/^[A-Za-z0-9-]{1,40}$/, "Référence invalide.");
+  .regex(
+    /^[A-Za-z0-9-]{1,40}$/,
+    "Référence invalide : lettres, chiffres et tirets seulement, 40 caractères au plus."
+  );
 const reasonText = (min: number, max = 500) =>
   z
     .string()
     .trim()
     .min(min, `Motif obligatoire (${min} caractères au moins).`)
-    .max(max);
-const cents = z.number().int().min(0).max(100_000_000);
+    .max(max, `Motif trop long (${frNumber(max)} caractères au plus).`);
+/** Un plafond en centimes : de 0 à 1 000 000 €. */
+const cents = (label: string) =>
+  boundedInt(
+    `${label} : un montant entre 0 et ${frNumber(1_000_000)} €.`,
+    0,
+    100_000_000
+  );
 /** La confirmation du propriétaire pour une adresse connue comme patient (design § 7.5.3). */
 const ownerOverride = z.object({
-  confirmed: z.literal(true),
+  confirmed: z.literal(true, "Cochez la confirmation du propriétaire."),
   reason: reasonText(OVERRIDE_REASON_MIN_CHARS),
 });
-const emailText = z.string().trim().min(3).max(320);
+const emailText = boundedText("Adresse", 3, 320);
 const sha256 = z
   .string()
   .regex(/^[0-9a-f]{64}$/, "Empreinte du texte invalide.");
-const subjectText = z
-  .string()
-  .trim()
-  .min(1, "Objet obligatoire.")
-  .max(MESSAGE_SUBJECT_MAX_CHARS);
+const subjectText = boundedText("Objet", 1, MESSAGE_SUBJECT_MAX_CHARS);
 const bodyText = z
   .string()
-  .max(MESSAGE_BODY_MAX_CHARS)
+  .max(
+    MESSAGE_BODY_MAX_CHARS,
+    `Texte : ${frNumber(MESSAGE_BODY_MAX_CHARS)} caractères au plus.`
+  )
   .transform(value => value.trimEnd())
   .refine(value => value.trim().length > 0, "Texte obligatoire.");
 const campaignRef = z
@@ -150,7 +185,24 @@ const campaignRef = z
   .nullable();
 const clockTime = z
   .string()
-  .regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Heure invalide.");
+  .regex(
+    /^([01]\d|2[0-3]):[0-5]\d$/,
+    "Fenêtre d'envoi : heure invalide (HH:MM)."
+  );
+const jurisdiction = z
+  .string()
+  .trim()
+  .regex(
+    new RegExp(JURISDICTION_PATTERN),
+    "Pays invalide : un code de deux lettres (FR), suivi au besoin d'une région (AE-DIFC)."
+  );
+
+const sourcePublicLabel = boundedText("Libellé montré aux personnes", 2, 200);
+const sourceLicenseTerms = boundedText("Conditions d'utilisation", 2, 2000);
+/** Les faits cités par un message : 20 au plus. */
+const citedFacts = z
+  .array(reference("EVD-"))
+  .max(20, "20 faits cités au plus.");
 
 const isOwner = (openId: string) => isConfiguredAdminOpenId(openId);
 
@@ -164,7 +216,15 @@ const controlRouter = router({
     ),
   /** Double geste : la case de confirmation, puis le motif ; propriétaire seul. */
   lift: adminProcedure
-    .input(z.object({ reason: reasonText(10), confirmed: z.literal(true) }))
+    .input(
+      z.object({
+        reason: reasonText(10),
+        confirmed: z.literal(
+          true,
+          "Cochez la case de confirmation de la levée de l'arrêt."
+        ),
+      })
+    )
     .mutation(({ ctx, input }) => {
       if (!isOwner(ctx.user.openId))
         throw new TRPCError({
@@ -181,10 +241,14 @@ const controlRouter = router({
   setCaps: adminProcedure
     .input(
       z.object({
-        monthlyCapCents: cents,
-        dailyCapCents: cents,
-        establishmentCapCents: cents,
-        softCapPercent: z.number().int().min(50).max(100),
+        monthlyCapCents: cents("Plafond du mois"),
+        dailyCapCents: cents("Plafond du jour"),
+        establishmentCapCents: cents("Plafond par établissement"),
+        softCapPercent: boundedInt(
+          "Seuil d'alerte : un pourcentage entier entre 50 et 100.",
+          50,
+          100
+        ),
       })
     )
     .mutation(({ ctx, input }) =>
@@ -195,26 +259,62 @@ const controlRouter = router({
   setSettings: adminProcedure
     .input(
       z.object({
-        infoDeadlineDays: z.number().int().min(1).max(30).optional(),
+        infoDeadlineDays: boundedInt(
+          "Délai d'information : un nombre entier de jours, entre 1 et 30.",
+          1,
+          30
+        ).optional(),
         day28WritesSuppression: z.boolean().optional(),
-        maxPagesPerEstablishment: z.number().int().min(1).max(10).optional(),
-        dailyPushCap: z.number().int().min(0).max(200).optional(),
-        silenceMarginMinutes: z.number().int().min(30).max(2880).optional(),
-        extractionMinFillPercent: z.number().int().min(0).max(100).optional(),
-        senderSignature: z.string().trim().max(500).nullable().optional(),
-        rightsContactEmail: z.string().trim().max(320).nullable().optional(),
+        maxPagesPerEstablishment: boundedInt(
+          "Pages lues par établissement : un nombre entier entre 1 et 10.",
+          1,
+          10
+        ).optional(),
+        dailyPushCap: boundedInt(
+          "Messages poussés par jour : un nombre entier entre 0 et 200.",
+          0,
+          200
+        ).optional(),
+        silenceMarginMinutes: boundedInt(
+          `Marge de silence du séquenceur : un nombre entier de minutes, entre 30 et ${frNumber(2880)} (48 heures).`,
+          30,
+          2880
+        ).optional(),
+        extractionMinFillPercent: boundedInt(
+          "Remplissage minimal d'une extraction : un pourcentage entier entre 0 et 100.",
+          0,
+          100
+        ).optional(),
+        senderSignature: z
+          .string()
+          .trim()
+          .max(500, "Signature des messages : 500 caractères au plus.")
+          .nullable()
+          .optional(),
+        rightsContactEmail: z
+          .string()
+          .trim()
+          .max(
+            320,
+            "Adresse pour l'exercice des droits : 320 caractères au plus."
+          )
+          .nullable()
+          .optional(),
         sequencerCampaigns: z
           .object({ fr: campaignRef, en: campaignRef })
           .optional(),
         sequencerSendWindow: z
           .object({
-            days: z.array(z.number().int().min(1).max(7)).min(1).max(7),
+            days: z
+              .array(boundedInt("Fenêtre d'envoi : jour inconnu.", 1, 7))
+              .min(1, "Fenêtre d'envoi : cochez au moins un jour.")
+              .max(7, "Fenêtre d'envoi : sept jours au plus."),
             start: clockTime,
             end: clockTime,
           })
           .refine(
             window => window.start < window.end,
-            "Fenêtre d'envoi invalide."
+            "Fenêtre d'envoi : l'heure de fin doit venir après l'heure de début."
           )
           .optional(),
       })
@@ -231,15 +331,12 @@ const countriesRouter = router({
   addVersion: adminProcedure
     .input(
       z.object({
-        jurisdiction: z
-          .string()
-          .trim()
-          .regex(new RegExp(JURISDICTION_PATTERN), "Pays invalide."),
+        jurisdiction,
         status: z.enum(COUNTRY_RULE_STATUSES),
         b2bEmailRegime: z.enum(B2B_EMAIL_REGIMES),
         genericEmailAllowed: z.boolean(),
         namesAllowed: z.boolean(),
-        legalNote: z.string().trim().min(10).max(1000),
+        legalNote: boundedText("Note juridique", 10, 1000),
       })
     )
     .mutation(({ ctx, input }) =>
@@ -254,10 +351,7 @@ const countriesRouter = router({
   close: adminProcedure
     .input(
       z.object({
-        jurisdiction: z
-          .string()
-          .trim()
-          .regex(new RegExp(JURISDICTION_PATTERN), "Pays invalide."),
+        jurisdiction,
         reason: reasonText(10, 1000),
       })
     )
@@ -272,7 +366,7 @@ const oppositionsRouter = router({
   add: adminProcedure
     .input(
       z.object({
-        value: z.string().trim().min(3).max(320),
+        value: boundedText("Adresse ou domaine", 3, 320),
         scope: z.enum(SUPPRESSION_SCOPES).optional(),
         reason: z.enum(HANDOFF_REASONS),
         override: ownerOverride.optional(),
@@ -339,8 +433,14 @@ const rightsRouter = router({
   lookupResult: adminProcedure
     .input(z.object({ lookupReference: reference("RGT-") }))
     .query(({ input }) => withProspection(db => rightsLookupResult(db, input))),
+  /** Sans recherche RGT-… (null) : seulement quand le robot n'a jamais fonctionné sur cette base. */
   export: adminProcedure
-    .input(z.object({ email: emailText, lookupReference: reference("RGT-") }))
+    .input(
+      z.object({
+        email: emailText,
+        lookupReference: reference("RGT-").nullable(),
+      })
+    )
     .mutation(({ ctx, input }) =>
       withProspection(db =>
         exportRights(db, { ...input, openId: ctx.user.openId })
@@ -370,10 +470,10 @@ const sourcesRouter = router({
   add: adminProcedure
     .input(
       z.object({
-        name: z.string().trim().min(2).max(120),
+        name: boundedText("Nom de la source", 2, 120),
         kind: z.enum(SOURCE_KINDS),
-        publicLabel: z.string().trim().min(2).max(200),
-        licenseTerms: z.string().trim().min(2).max(2000),
+        publicLabel: sourcePublicLabel,
+        licenseTerms: sourceLicenseTerms,
       })
     )
     .mutation(({ ctx, input }) =>
@@ -386,8 +486,8 @@ const sourcesRouter = router({
       z.object({
         reference: reference("SRC-"),
         termsOk: z.boolean(),
-        licenseTerms: z.string().trim().min(2).max(2000).optional(),
-        publicLabel: z.string().trim().min(2).max(200).optional(),
+        licenseTerms: sourceLicenseTerms.optional(),
+        publicLabel: sourcePublicLabel.optional(),
       })
     )
     .mutation(({ ctx, input }) =>
@@ -406,7 +506,7 @@ const importsRouter = router({
         // Le compte exact, en octets, est fait par uploadImport.
         csvText: z
           .string()
-          .min(1)
+          .min(1, "Fichier vide.")
           .max(IMPORT_CSV_MAX_BYTES, IMPORT_TOO_LARGE_MESSAGE),
         /** Un fichier d'oppositions portant une adresse connue comme patient : le propriétaire seul. */
         override: ownerOverride.optional(),
@@ -421,7 +521,16 @@ const importsRouter = router({
         })
       )
     ),
-  list: adminProcedure.query(() => withProspection(db => listImports(db))),
+  /** Les derniers fichiers, et l'état du robot (un fichier de données n'est déposé que s'il est en service). */
+  list: adminProcedure.query(() => withProspection(importsOverview)),
+  /** « Annuler le dépôt » d'un fichier encore « déposé » : texte effacé, journal import_refused. */
+  cancel: adminProcedure
+    .input(z.object({ reference: reference("IMP-") }))
+    .mutation(({ ctx, input }) =>
+      withProspection(db =>
+        cancelImport(db, { ...input, openId: ctx.user.openId })
+      )
+    ),
 });
 
 export const adminProspectionRouter = router({
@@ -457,7 +566,11 @@ export const adminProspectionRouter = router({
       withProspection(db => listQuarantinedJobs(db))
     ),
     retry: adminProcedure
-      .input(z.object({ id: z.number().int().positive() }))
+      .input(
+        z.object({
+          id: boundedInt("Tâche invalide.", 1, Number.MAX_SAFE_INTEGER),
+        })
+      )
       .mutation(({ ctx, input }) =>
         withProspection(db =>
           retryJob(db, { ...input, openId: ctx.user.openId })
@@ -484,8 +597,12 @@ export const adminProspectionRouter = router({
           establishment: reference("ETAB-"),
           contact: reference("CTC-").nullable().optional(),
           field: z.enum(EVIDENCE_FIELDS),
-          value: z.string().trim().min(1).max(500),
-          excerpt: z.string().trim().min(1).max(EVIDENCE_EXCERPT_MAX_CHARS),
+          value: boundedText("Valeur", 1, 500),
+          excerpt: boundedText(
+            "Citation de la source",
+            1,
+            EVIDENCE_EXCERPT_MAX_CHARS
+          ),
           source: reference("SRC-"),
         })
       )
@@ -525,10 +642,13 @@ export const adminProspectionRouter = router({
           language: z.enum(MESSAGE_LANGUAGES),
           subject: subjectText,
           body: bodyText,
-          evidence: z.array(reference("EVD-")).max(20).default([]),
+          evidence: citedFacts.default([]),
           requestId: z
             .string()
-            .regex(/^[A-Za-z0-9_-]{8,24}$/)
+            .regex(
+              /^[A-Za-z0-9_-]{8,24}$/,
+              "Identifiant de la demande invalide."
+            )
             .optional(),
         })
       )
@@ -545,7 +665,7 @@ export const adminProspectionRouter = router({
           bodySha256: sha256,
           subject: subjectText,
           body: bodyText,
-          evidence: z.array(reference("EVD-")).max(20).optional(),
+          evidence: citedFacts.optional(),
         })
       )
       .mutation(({ ctx, input }) =>
@@ -605,9 +725,14 @@ export const adminProspectionRouter = router({
         z.object({
           runReference: reference("REC-"),
           gapKeys: z
-            .array(z.string().min(1).max(GAP_KEY_MAX_LENGTH))
-            .min(1)
-            .max(200),
+            .array(
+              z
+                .string()
+                .min(1, "Écart invalide.")
+                .max(GAP_KEY_MAX_LENGTH, "Écart invalide.")
+            )
+            .min(1, "Choisissez au moins un écart à acquitter.")
+            .max(200, "200 écarts au plus à la fois."),
           reason: reasonText(ACK_REASON_MIN_CHARS),
         })
       )
@@ -640,7 +765,15 @@ export const adminProspectionRouter = router({
     /** Le journal jusqu'à sa tête ; au-delà de 5 000 lignes, par parties (`fromSeq` : le dernier rang déjà exporté). */
     export: adminProcedure
       .input(
-        z.object({ fromSeq: z.number().int().min(0).optional() }).optional()
+        z
+          .object({
+            fromSeq: boundedInt(
+              "Rang de départ invalide.",
+              0,
+              Number.MAX_SAFE_INTEGER
+            ).optional(),
+          })
+          .optional()
       )
       .mutation(({ ctx, input }) =>
         withProspection(db =>

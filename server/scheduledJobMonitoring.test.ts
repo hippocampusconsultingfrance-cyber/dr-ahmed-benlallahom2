@@ -214,6 +214,41 @@ describe("surveillance externe des tâches planifiées (EXPL-03)", () => {
     ]);
   });
 
+  it("une nuit où la purge des demandes RGPD est suspendue (vérification de la prospection en échec) est signalée en échec, résumé compris", async () => {
+    mocks.runSecurityPostureReview.mockResolvedValue({
+      available: true,
+      highSeverityEvents24h: 0,
+    });
+    const retention = {
+      gdprRequests: 0,
+      gdprRequestsKeptUnforwarded: 0,
+      gdprRequestsSkipped: true,
+      complete: false,
+    };
+    mocks.runPersonalDataRetention.mockResolvedValueOnce(retention);
+    expect(await call("/api/scheduled/security-posture", cron)).toEqual({
+      status: 503,
+      body: {
+        error: "gdpr_request_purge_skipped",
+        highSeverityEvents24h: 0,
+        retention,
+      },
+    });
+    // Le service de surveillance prévient le propriétaire dès cette nuit ; la nuit suivante, réussie, le referme.
+    mocks.runPersonalDataRetention.mockResolvedValueOnce({
+      ...retention,
+      gdprRequestsSkipped: false,
+      complete: true,
+    });
+    expect((await call("/api/scheduled/security-posture", cron)).status).toBe(
+      200
+    );
+    expect(pings.map(ping => ping.url)).toEqual([
+      `${POSTURE_PING}/fail`,
+      POSTURE_PING,
+    ]);
+  });
+
   it("le traitement des candidatures signale son succès ou son échec", async () => {
     mocks.runRecruitmentProcessingWorker.mockResolvedValueOnce({
       elapsedMs: 10,

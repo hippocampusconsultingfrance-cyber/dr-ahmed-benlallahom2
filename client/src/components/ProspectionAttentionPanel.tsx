@@ -1,14 +1,22 @@
 import { Link } from "wouter";
 import { trpc } from "@/lib/trpc";
 import { adminPath } from "@shared/adminTabs";
+import {
+  KEEP_STOP_UNTIL_IN_SERVICE_NOTICE,
+  ROBOT_NOT_IN_SERVICE_NOTICE,
+} from "@shared/prospection/labels";
+import {
+  HEARTBEAT_SILENT_MS,
+  robotMarkTime,
+  robotPresence,
+} from "@shared/prospection/robotPresence";
 import { formatAdminDateTime } from "./adminDateFormat";
 
-/** Un robot sans battement depuis 15 minutes est signalé (design § 8.4). */
-const HEARTBEAT_SILENT_MS = 15 * 60_000;
 /**
  * Une opposition transmise que le robot n'a pas menée à terme au bout d'une
  * heure est signalée (design § 7.5.2) : avant, elle attend simplement son
- * prochain passage (chaque minute).
+ * prochain passage (chaque minute). Robot jamais vu : elle attend son
+ * premier démarrage, une information, jamais une urgence.
  */
 const INBOX_PENDING_MS = 60 * 60_000;
 
@@ -17,10 +25,26 @@ type Item = { key: string; text: string; reference?: string; urgent?: boolean };
 const since = (value: Date | string | null | undefined) =>
   value ? ` depuis le ${formatAdminDateTime(value)}` : "";
 
+/** Pourquoi un robot vu est silencieux : battement absent ou en retard, ou passe quotidienne en retard. */
+function silentText(heartbeatAt: unknown, dailyAt: unknown, now: number) {
+  const heartbeat = robotMarkTime(heartbeatAt);
+  const daily = robotMarkTime(dailyAt);
+  if (heartbeat === null)
+    return `Robot silencieux : aucun battement${daily === null ? "" : `, dernière passe quotidienne le ${formatAdminDateTime(new Date(daily))}`}`;
+  if (now - heartbeat > HEARTBEAT_SILENT_MS)
+    return `Robot silencieux : dernier signe de vie le ${formatAdminDateTime(new Date(heartbeat))}`;
+  return `Robot silencieux : dernière passe quotidienne le ${daily === null ? "—" : formatAdminDateTime(new Date(daily))}`;
+}
+
 /**
  * « À traiter — prospection » (design § 8.3), sous le panneau « À traiter »
  * de la vue d'ensemble. Une lecture en échec s'affiche en rouge, jamais
- * comme « rien à traiter » ; le module non installé n'affiche rien.
+ * comme « rien à traiter » ; le module non installé n'affiche rien. L'état
+ * du robot est celui du bilan quotidien (shared/prospection/robotPresence.ts) :
+ * jamais vu, une seule ligne neutre, et ni l'arrêt posé à l'installation ni
+ * les oppositions qui attendent son premier démarrage ne sont urgents ;
+ * l'arrêt posé est suivi de la consigne de ne pas le lever avant le
+ * déploiement ; silencieux, une ligne urgente.
  */
 export default function ProspectionAttentionPanel() {
   const { data, error, isLoading } =
@@ -45,20 +69,29 @@ export default function ProspectionAttentionPanel() {
       </section>
     );
   if (!data.installed) return null;
+  const now = Date.now();
+  const presence = robotPresence(
+    { heartbeatAt: data.heartbeatAt, dailyAt: data.dailyAt },
+    now
+  );
+  const neverSeen = presence === "never_seen";
   const items: Item[] = [];
   if (data.stop?.active)
     items.push({
       key: "stop",
       text: `Arrêt général${since(data.stop.since)}${data.stop.reason ? ` : ${data.stop.reason}` : ""}`,
-      urgent: true,
+      // Robot jamais vu : l'arrêt posé à l'installation, rien ne peut tourner.
+      urgent: !neverSeen,
     });
-  const heartbeat = data.heartbeatAt ? new Date(data.heartbeatAt).getTime() : 0;
-  if (Date.now() - heartbeat > HEARTBEAT_SILENT_MS)
+  // Le motif posé par 0007 dit « à lever par le propriétaire » : pas avant que le robot soit déployé.
+  if (data.stop?.active && neverSeen)
+    items.push({ key: "stop-keep", text: KEEP_STOP_UNTIL_IN_SERVICE_NOTICE });
+  if (neverSeen)
+    items.push({ key: "robot", text: ROBOT_NOT_IN_SERVICE_NOTICE });
+  else if (presence === "silent")
     items.push({
       key: "silent",
-      text: data.heartbeatAt
-        ? `Robot silencieux : dernier signe de vie le ${formatAdminDateTime(data.heartbeatAt)}`
-        : "Robot silencieux : aucun signe de vie",
+      text: silentText(data.heartbeatAt, data.dailyAt, now),
       urgent: true,
     });
   for (const alert of data.alerts)
@@ -74,13 +107,20 @@ export default function ProspectionAttentionPanel() {
   if (
     data.inbox.pending > 0 &&
     inboxOldest !== null &&
-    Date.now() - inboxOldest > INBOX_PENDING_MS
+    now - inboxOldest > INBOX_PENDING_MS
   )
-    items.push({
-      key: "inbox",
-      text: `${data.inbox.pending} opposition(s) transmise(s) au robot en attente${since(data.inbox.oldestAt)}`,
-      urgent: true,
-    });
+    items.push(
+      neverSeen
+        ? {
+            key: "inbox",
+            text: `${data.inbox.pending} opposition(s) transmise(s) en attente du premier démarrage du robot (non déployé)${since(data.inbox.oldestAt)}`,
+          }
+        : {
+            key: "inbox",
+            text: `${data.inbox.pending} opposition(s) transmise(s) au robot en attente${since(data.inbox.oldestAt)}`,
+            urgent: true,
+          }
+    );
   if (data.siteOppositionsPending > 0)
     items.push({
       key: "site",

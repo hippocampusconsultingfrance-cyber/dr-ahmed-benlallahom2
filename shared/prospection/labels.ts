@@ -347,20 +347,48 @@ export function robotSilentFinding(hours: number): string {
 export const ROBOT_NEVER_SEEN_FINDING =
   "Prospection : robot jamais vu sur cette base (aucun battement ni passe quotidienne).";
 
+/**
+ * Le même état dans l'administration (vue d'ensemble, onglet Prospection) :
+ * une information, jamais une urgence, puisque rien ne peut partir. Ce qui
+ * attend vraiment le robot (les oppositions transmises, scellées), ce que
+ * le site refuse d'ici là (les fichiers de données : importsRobotAbsentNotice),
+ * et ce qui n'attend pas (les droits des personnes, répondus sans la liste
+ * d'exclusion : RIGHTS_ROBOT_NEVER_SEEN_TEXT).
+ */
+export const ROBOT_NOT_IN_SERVICE_NOTICE =
+  "Robot pas encore en service (jamais vu sur cette base) : rien ne part ; les oppositions transmises attendent, scellées, son premier passage ; les fichiers d'établissements, de contacts et d'oppositions sont refusés d'ici là ; les demandes de droits des personnes se traitent dès maintenant.";
+
+/**
+ * Arrêt général posé et robot jamais vu : la consigne au propriétaire, sans
+ * chemin du dépôt (il ne l'ouvre pas depuis l'administration). Le motif
+ * posé par 0007 (« à lever par le propriétaire ») ne dit pas quand.
+ */
+export const KEEP_STOP_UNTIL_IN_SERVICE_NOTICE =
+  "Ne levez pas l'arrêt général tant que le robot n'est pas déployé et affiché « En service » : il doit démarrer arrêté.";
+
 /** Le robot bat, mais sa passe quotidienne n'a encore jamais été écrite. */
 export const DAILY_NEVER_RUN_FINDING =
   "Prospection : passe quotidienne du robot jamais faite sur cette base.";
 
-/** Des oppositions transmises par le site attendent le robot depuis plus d'une heure ; urgent à partir de 7 jours. */
+/**
+ * Des oppositions transmises par le site attendent le robot depuis plus
+ * d'une heure ; urgent à partir de 7 jours. Robot jamais vu
+ * (`robotNeverSeen`) : elles attendent son premier démarrage, et rien ne
+ * peut partir d'ici là ; c'est une information, jamais URGENT.
+ */
 export function pendingOppositionsFinding(
   count: number,
-  oldestHours: number
+  oldestHours: number,
+  options: { robotNeverSeen?: boolean } = {}
 ): string {
   const age =
     oldestHours >= 48
       ? plural(Math.floor(oldestHours / 24), "jour", "jours")
       : plural(Math.floor(oldestHours), "heure", "heures");
-  const text = `Prospection : ${plural(count, "opposition transmise", "oppositions transmises")} par le site en attente depuis ${age}.`;
+  const handedOff = `Prospection : ${plural(count, "opposition transmise", "oppositions transmises")} par le site`;
+  if (options.robotNeverSeen)
+    return `${handedOff}, en attente du premier démarrage du robot (non déployé) depuis ${age} ; rien ne part d'ici là.`;
+  const text = `${handedOff} en attente depuis ${age}.`;
   return oldestHours >= 7 * 24 ? `URGENT ${text}` : text;
 }
 
@@ -378,6 +406,8 @@ export function generalStopFinding(since: Date): string {
 
 export const IMPORT_REFUSAL_LABELS: Readonly<Record<string, string>> = {
   csv_too_large: "Fichier trop volumineux (600 Ko au plus) : découpez-le",
+  csv_not_utf8:
+    "Fichier qui n'est pas en UTF-8 (lettres accentuées illisibles) : enregistrez-le au format « CSV UTF-8 », puis déposez-le de nouveau",
   csv_empty: "Fichier vide",
   csv_unterminated_quote: "Guillemet non refermé dans le fichier",
   csv_quote_misplaced: "Guillemet mal placé dans le fichier",
@@ -428,6 +458,8 @@ export const IMPORT_REFUSAL_LABELS: Readonly<Record<string, string>> = {
   duplicate_contact: "Contact déjà connu",
   import_quarantined:
     "Import abandonné après trois échecs : texte du fichier effacé. Pour le reprendre, déposez-le modifié (un fichier identique est refusé ; une ligne vide ajoutée à la fin suffit) : les lignes déjà importées y compteront comme doublons",
+  import_cancelled:
+    "Dépôt annulé depuis l'onglet Prospection : texte du fichier effacé, rien n'a été importé",
 };
 
 /** Le libellé d'un code de refus d'import ; une colonne manquante ou en double est nommée. */
@@ -440,6 +472,68 @@ export function importRefusalLabel(code: string): string {
     return `Colonne « ${detail} » en double`;
   if (code.endsWith("_too_long")) return "Valeur trop longue";
   return `Refus « ${code.replace(/[^a-z0-9_:.-]/g, "")} »`;
+}
+
+/* Le robot pas en service (shared/prospection/robotPresence.ts) : imports et droits des personnes. */
+
+const PARIS_MINUTE = new Intl.DateTimeFormat("fr-FR", {
+  timeZone: "Europe/Paris",
+  day: "2-digit",
+  month: "2-digit",
+  year: "numeric",
+  hour: "2-digit",
+  minute: "2-digit",
+});
+
+/**
+ * Le robot n'est pas en service : jamais vu sur cette base, ou silencieux
+ * depuis `since` (son dernier battement, ou sa dernière passe quotidienne
+ * quand c'est elle qui manque), daté à l'heure de Paris.
+ */
+export function robotNotRunningText(
+  presence: "never_seen" | "silent",
+  since: Date | string | null
+): string {
+  if (presence === "never_seen")
+    return "Le robot de prospection n'est pas encore en service : il n'a jamais fonctionné sur cette base";
+  const date = since === null ? null : new Date(since);
+  return date === null || Number.isNaN(date.getTime())
+    ? "Le robot de prospection ne répond pas (aucun battement enregistré)"
+    : `Le robot de prospection ne répond pas depuis le ${PARIS_MINUTE.format(date)} (heure de Paris)`;
+}
+
+/** Un fichier d'établissements, de contacts ou d'oppositions refusé tant que le robot n'est pas en service. */
+export function importRobotAbsentMessage(
+  presence: "never_seen" | "silent",
+  since: Date | string | null
+): string {
+  return `${robotNotRunningText(presence, since)}. Ce fichier ne serait pas traité, et ses données resteraient en clair dans la base : gardez-le, et déposez-le une fois le robot en service. Pour une opposition isolée, utilisez « Ajouter une opposition » (section « Oppositions ») : elle part scellée.`;
+}
+
+/** Ce que le formulaire d'import dit avant tout envoi, tant que le robot n'est pas en service. */
+export function importsRobotAbsentNotice(
+  presence: "never_seen" | "silent",
+  since: Date | string | null
+): string {
+  return `${robotNotRunningText(presence, since)}. Les fichiers d'établissements, de contacts et d'oppositions sont refusés : ils ne seraient pas traités, et leurs données resteraient en clair dans la base. Gardez-les, et déposez-les une fois le robot en service ; pour une opposition isolée, utilisez « Ajouter une opposition » (section « Oppositions ») : elle part scellée. La sauvegarde des exclusions reste acceptée.`;
+}
+
+/** « Droits des personnes », robot jamais vu : ce que l'écran dit de la liste d'exclusion. */
+export const RIGHTS_ROBOT_NEVER_SEEN_TEXT =
+  "Liste d'exclusion non consultée : le robot de prospection n'a encore jamais fonctionné sur cette base, elle ne contient donc aucune inscription. Les oppositions transmises par le site attendent, scellées, son premier passage : le site ne peut pas les rapprocher de cette adresse. L'export peut être fait dès maintenant ; il précise que la liste d'exclusion n'a pas été consultée.";
+
+/** « Droits des personnes », robot jamais vu : ce que l'export remis à la personne dit de la liste d'exclusion. */
+export const RIGHTS_EXPORT_NEVER_SEEN_NOTE =
+  "La liste d'exclusion n'a pas été consultée : le robot de prospection n'a encore jamais fonctionné sur cette base, elle ne contient donc aucune inscription. Une opposition transmise par le site attend, scellée, son premier passage : le site ne peut pas la rapprocher de cette adresse.";
+
+/** Dans l'export remis à la personne : les fichiers déposés, pas encore traités, dont le texte contient son adresse. */
+export const RIGHTS_EXPORT_PENDING_FILES_NOTE =
+  "Fichiers déposés dans l'outil de prospection et pas encore traités dont le texte contient cette adresse : leurs lignes ne figurent pas dans « contacts » tant qu'ils ne sont pas traités.";
+
+/** « Droits des personnes » : les fichiers déposés, pas encore traités, dont le texte contient l'adresse cherchée. */
+export function rightsPendingFilesText(references: readonly string[]): string {
+  const count = references.length;
+  return `${plural(count, "fichier déposé, pas encore traité, contient", "fichiers déposés, pas encore traités, contiennent")} cette adresse (${references.join(", ")}) : leurs lignes ne figurent pas ci-dessus, et l'export les signale. Un dépôt encore en attente (« Déposé ») s'annule depuis la section « Sources et imports ».`;
 }
 
 /* File de validation, faits, rapprochement et conformité (design § 7.6, § 7.7, § 7.9). */
@@ -596,9 +690,16 @@ export function statusFindingLabel(finding: StatusFinding): string {
   }
 }
 
+/**
+ * Le début de chaque refus d'une adresse connue comme patient que le
+ * propriétaire peut lever (opposition, demande du site, effacement, fichier
+ * d'oppositions) : l'onglet le reconnaît pour montrer sa confirmation
+ * (design § 7.5.3). Les messages du serveur sont construits à partir de lui.
+ */
+export const PATIENT_REFUSAL_PREFIX = "Adresse aussi connue comme patient";
+
 /** Le texte que l'écran montre pour `patient_address_manual` (design § 7.5.2). */
-export const PATIENT_ADDRESS_NOTICE =
-  "Adresse aussi connue comme patient (consultation ou question santé) : aucune transmission automatique. Si la personne s'oppose aussi à la prospection, inscrivez-la depuis l'onglet Prospection en confirmant qu'il s'agit de son adresse professionnelle.";
+export const PATIENT_ADDRESS_NOTICE = `${PATIENT_REFUSAL_PREFIX} (consultation ou question santé) : aucune transmission automatique. Si la personne s'oppose aussi à la prospection, inscrivez-la depuis l'onglet Prospection en confirmant qu'il s'agit de son adresse professionnelle.`;
 
 /** Ce que l'effacement RGPD a fait de la transmission au robot, dans son compte rendu. */
 export const PROSPECTION_HAND_OFF_LABELS: Readonly<

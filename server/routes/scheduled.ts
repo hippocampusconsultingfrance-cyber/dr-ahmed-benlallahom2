@@ -184,14 +184,23 @@ export function registerScheduledJobRoutes(app: Express) {
       // L'état précalculé de la prospection, lu en 2 s au plus (jamais de code du robot ici).
       const { readProspectionFindings } =
         await import("../prospectionAdmin/summary");
-      const extra = await readProspectionFindings(new Date());
+      const prospection = await readProspectionFindings(new Date());
       const { runSecurityPostureReview } = await import("../scheduledJobs");
-      const review = await runSecurityPostureReview(new Date(), extra);
+      const review = await runSecurityPostureReview(new Date(), prospection);
       if (!review.available)
         return { httpStatus: 503, error: "security_database_unavailable" };
       const { runPersonalDataRetention } =
         await import("../personalDataRetention");
       const retention = await runPersonalDataRetention();
+      // Purge des demandes RGPD suspendue (vérification de la prospection en échec) : la tâche le
+      // dit en échec, et son service de surveillance prévient le propriétaire dès cette nuit.
+      if (retention.gdprRequestsSkipped)
+        return {
+          httpStatus: 503,
+          error: "gdpr_request_purge_skipped",
+          highSeverityEvents24h: review.highSeverityEvents24h,
+          retention,
+        };
       return { highSeverityEvents24h: review.highSeverityEvents24h, retention };
     }
   );

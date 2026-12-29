@@ -405,13 +405,15 @@ type CandidateCopy = (typeof candidateAccessCopy)[CandidateLanguage];
 /**
  * Message shown for a refusal. The stable reason sent by the server comes first
  * (EN-06), a name refused for its characters (INTL-05) included; the tRPC code
- * and the input-validation fields cover the rest.
+ * and the fields an input refused by validation names (`data.fields`, D3-01:
+ * the message is no longer the validation's JSON) cover the rest.
  */
 export function candidateNotice(
   message: string,
   copy: CandidateCopy,
   code?: string,
-  reason?: string
+  reason?: string,
+  fields: readonly string[] = []
 ) {
   if (reason === INVALID_CHARACTERS_REASON) return copy.invalidCharacters;
   if (isCandidateAccessReason(reason)) {
@@ -428,17 +430,18 @@ export function candidateNotice(
     if (byReason[reason]) return byReason[reason];
   }
   if (code === "TOO_MANY_REQUESTS") return copy.tooManyRequests;
-  if (message.includes("termsAccepted") && message.includes("documentConsent"))
+  const refused = new Set(fields);
+  if (refused.has("termsAccepted") && refused.has("documentConsent"))
     return copy.bothConsentMissing;
-  if (message.includes("termsAccepted")) return copy.termsMissing;
-  if (message.includes("documentConsent")) return copy.documentConsentMissing;
+  if (refused.has("termsAccepted")) return copy.termsMissing;
+  if (refused.has("documentConsent")) return copy.documentConsentMissing;
   if (
+    refused.has("turnstileToken") ||
     message.includes("candidate_turnstile") ||
     message.includes("vérification anti-bot")
   )
     return copy.turnstileError;
-  if (message.toLowerCase().includes("invitation"))
-    return copy.invitationInvalid;
+  if (refused.has("invitationToken")) return copy.invitationInvalid;
   return copy.genericError;
 }
 
@@ -544,7 +547,13 @@ export default function CandidateAccessPage() {
         return;
       }
       setNotice(
-        candidateNotice(error.message, copy, undefined, error.data?.reason)
+        candidateNotice(
+          error.message,
+          copy,
+          undefined,
+          error.data?.reason,
+          error.data?.fields
+        )
       );
     },
   });
@@ -556,7 +565,8 @@ export default function CandidateAccessPage() {
           error.message,
           copy,
           error.data?.code,
-          error.data?.reason
+          error.data?.reason,
+          error.data?.fields
         )
       ),
     onSettled: renewTurnstile,
@@ -569,7 +579,8 @@ export default function CandidateAccessPage() {
           error.message,
           copy,
           error.data?.code,
-          error.data?.reason
+          error.data?.reason,
+          error.data?.fields
         )
       ),
     onSettled: renewTurnstile,
@@ -582,7 +593,8 @@ export default function CandidateAccessPage() {
           error.message,
           copy,
           error.data?.code,
-          error.data?.reason
+          error.data?.reason,
+          error.data?.fields
         )
       ),
     onSettled: renewTurnstile,

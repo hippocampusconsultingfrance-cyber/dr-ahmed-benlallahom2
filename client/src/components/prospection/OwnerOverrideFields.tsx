@@ -8,9 +8,6 @@ import { FIELD_CLASS } from "./prospectionCopy";
 
 export const OVERRIDE_REASON_MIN = 20;
 
-/** Le début du refus d'une adresse connue comme patient (le serveur demande alors la confirmation du propriétaire). */
-export const PATIENT_REFUSAL_PREFIX = "Adresse aussi connue comme patient";
-
 export type OverrideDraft = { confirmed: boolean; reason: string };
 
 export const EMPTY_OVERRIDE: OverrideDraft = { confirmed: false, reason: "" };
@@ -60,7 +57,9 @@ export function OwnerOverrideFields({
           className={FIELD_CLASS}
           value={draft.reason}
           onChange={event => onChange({ ...draft, reason: event.target.value })}
+          minLength={OVERRIDE_REASON_MIN}
           maxLength={500}
+          required
           disabled={!isOwner}
         />
       </label>

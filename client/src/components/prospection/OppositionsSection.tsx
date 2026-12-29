@@ -6,14 +6,14 @@ import {
   HANDOFF_REASONS,
   type HandoffReason,
 } from "@shared/prospection/constants";
-import { AdminErrorState } from "../AdminStatePanel";
+import { PATIENT_REFUSAL_PREFIX } from "@shared/prospection/labels";
 import { GDPR_REQUEST_TYPE_LABELS } from "../gdprRequestAdmin";
+import { ReadList, readCount } from "./ListState";
 import {
   EMPTY_OVERRIDE,
   overrideInput,
   overrideReady,
   OwnerOverrideFields,
-  PATIENT_REFUSAL_PREFIX,
   type OverrideDraft,
 } from "./OwnerOverrideFields";
 import {
@@ -36,7 +36,19 @@ const PATIENT_NOTICE =
 const PATIENT_CONFIRM_LABEL =
   "Je confirme qu'il s'agit d'une adresse professionnelle et que la personne s'oppose à la prospection";
 
-function AddOpposition({ isOwner }: { isOwner: boolean }) {
+/** Ce que dit l'ajout d'une opposition : à son prochain passage, ou au premier, robot jamais vu. */
+const addedMessage = (robotNeverSeen: boolean) =>
+  robotNeverSeen
+    ? "Opposition transmise au robot : elle sera inscrite et transmise au séquenceur à son premier passage, après sa mise en service."
+    : "Opposition transmise au robot : elle sera inscrite et transmise au séquenceur au prochain passage.";
+
+function AddOpposition({
+  isOwner,
+  robotNeverSeen,
+}: {
+  isOwner: boolean;
+  robotNeverSeen: boolean;
+}) {
   const utils = trpc.useUtils();
   const [value, setValue] = useState("");
   const [reason, setReason] = useState<HandoffReason>("opposition");
@@ -44,9 +56,7 @@ function AddOpposition({ isOwner }: { isOwner: boolean }) {
   const [override, setOverride] = useState<OverrideDraft>(EMPTY_OVERRIDE);
   const add = trpc.admin.prospection.oppositions.add.useMutation({
     onSuccess: () => {
-      toast.success(
-        "Opposition transmise au robot : elle sera inscrite et transmise au séquenceur au prochain passage."
-      );
+      toast.success(addedMessage(robotNeverSeen));
       setValue("");
       setPatient(false);
       setOverride(EMPTY_OVERRIDE);
@@ -78,6 +88,7 @@ function AddOpposition({ isOwner }: { isOwner: boolean }) {
               setValue(event.target.value);
               setPatient(false);
             }}
+            minLength={3}
             maxLength={320}
             required
             autoComplete="off"
@@ -279,7 +290,8 @@ function SiteOppositions({
   return (
     <div className="space-y-3">
       <h4 className="font-medium text-foreground">
-        Oppositions reçues par le site ({pending.data?.count ?? 0})
+        Oppositions reçues par le site
+        {readCount(pending, data => data.count)}
       </h4>
       <p className="text-sm text-muted-foreground">
         Demandes RGPD d'opposition, d'effacement, de limitation ou de retrait du
@@ -288,43 +300,47 @@ function SiteOppositions({
         et seul le propriétaire peut la transmettre en confirmant une adresse
         professionnelle.
       </p>
-      {pending.error ? (
-        <AdminErrorState
-          headingLevel={4}
-          description={pending.error.message}
-          onRetry={() => void pending.refetch()}
-          retrying={pending.isFetching}
-        />
-      ) : (
-        <>
-          <ul className="space-y-2">
-            {(pending.data?.items ?? []).map(item => (
-              <PendingLine
-                key={item.trackingId}
-                item={item}
-                highlighted={item.trackingId === reference}
-              >
-                <Button
-                  size="sm"
-                  variant="outline"
-                  disabled={fromRequest.isPending}
-                  onClick={() =>
-                    fromRequest.mutate({ trackingId: item.trackingId })
-                  }
+      <ReadList
+        query={pending}
+        loading="Chargement des demandes reçues par le site…"
+      >
+        {data => (
+          <>
+            {/* Les demandes d'une adresse connue comme patient ont leur propre ligne, plus bas. */}
+            {data.items.length === 0 && data.patient.count === 0 && (
+              <p className="text-sm text-muted-foreground">
+                Aucune demande à transmettre.
+              </p>
+            )}
+            <ul className="space-y-2">
+              {data.items.map(item => (
+                <PendingLine
+                  key={item.trackingId}
+                  item={item}
+                  highlighted={item.trackingId === reference}
                 >
-                  Transmettre au robot
-                </Button>
-              </PendingLine>
-            ))}
-          </ul>
-          <PatientRequests
-            isOwner={isOwner}
-            items={pending.data?.patient.items ?? []}
-            count={pending.data?.patient.count ?? 0}
-            onDone={done}
-          />
-        </>
-      )}
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={fromRequest.isPending}
+                    onClick={() =>
+                      fromRequest.mutate({ trackingId: item.trackingId })
+                    }
+                  >
+                    Transmettre au robot
+                  </Button>
+                </PendingLine>
+              ))}
+            </ul>
+            <PatientRequests
+              isOwner={isOwner}
+              items={data.patient.items}
+              count={data.patient.count}
+              onDone={done}
+            />
+          </>
+        )}
+      </ReadList>
       <form
         className="space-y-2"
         onSubmit={event => {
@@ -348,6 +364,7 @@ function SiteOppositions({
                 setMessagePatient(false);
               }}
               maxLength={40}
+              required
             />
           </label>
           <Button
@@ -378,67 +395,84 @@ function SiteOppositions({
 
 function RecentOppositions() {
   const recent = trpc.admin.prospection.oppositions.recent.useQuery();
-  if (recent.error)
-    return (
-      <AdminErrorState
-        headingLevel={4}
-        description={recent.error.message}
-        onRetry={() => void recent.refetch()}
-        retrying={recent.isFetching}
-      />
-    );
   return (
-    <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-      <div>
-        <h4 className="font-medium text-foreground">Transmissions récentes</h4>
-        <ul className="mt-2 space-y-1 text-sm">
-          {(recent.data?.handOffs ?? []).map(row => (
-            <li key={row.id} className="text-muted-foreground">
-              {labelOf(SCOPE_LABELS, row.scope)} ·{" "}
-              {labelOf(REASON_LABELS, row.reason)} ·{" "}
-              {labelOf(ORIGIN_LABELS, row.origin)}
-              {row.sourceRef ? ` · ${row.sourceRef}` : ""} ·{" "}
-              {labelOf(HANDOFF_STATUS_LABELS, row.status)} ·{" "}
-              {dateLabel(row.createdAt)}
-            </li>
-          ))}
-        </ul>
-      </div>
-      <div>
-        <h4 className="font-medium text-foreground">Liste d'exclusion</h4>
-        <ul className="mt-2 space-y-1 text-sm">
-          {(recent.data?.suppressions ?? []).map(row => (
-            <li key={row.reference} className="text-muted-foreground">
-              <span className="font-mono">{row.reference}</span> ·{" "}
-              {labelOf(SCOPE_LABELS, row.scope)}
-              {row.domain ? ` ${row.domain}` : ""} ·{" "}
-              {labelOf(REASON_LABELS, row.reason)} ·{" "}
-              {labelOf(ORIGIN_LABELS, row.origin)} ·{" "}
-              {row.forwardedAt
-                ? `transmise le ${dateLabel(row.forwardedAt)}`
-                : row.sequencerRequired
-                  ? "transmission au séquenceur en cours"
-                  : "inscrite"}
-            </li>
-          ))}
-        </ul>
-      </div>
-    </div>
+    <ReadList
+      query={recent}
+      loading="Chargement des transmissions et de la liste d'exclusion…"
+    >
+      {data => (
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+          <div>
+            <h4 className="font-medium text-foreground">
+              Transmissions récentes
+            </h4>
+            {data.handOffs.length === 0 && (
+              <p className="mt-2 text-sm text-muted-foreground">
+                Aucune transmission récente.
+              </p>
+            )}
+            <ul className="mt-2 space-y-1 text-sm">
+              {data.handOffs.map(row => (
+                <li key={row.id} className="text-muted-foreground">
+                  {labelOf(SCOPE_LABELS, row.scope)} ·{" "}
+                  {labelOf(REASON_LABELS, row.reason)} ·{" "}
+                  {labelOf(ORIGIN_LABELS, row.origin)}
+                  {row.sourceRef ? ` · ${row.sourceRef}` : ""} ·{" "}
+                  {labelOf(HANDOFF_STATUS_LABELS, row.status)} ·{" "}
+                  {dateLabel(row.createdAt)}
+                </li>
+              ))}
+            </ul>
+          </div>
+          <div>
+            <h4 className="font-medium text-foreground">Liste d'exclusion</h4>
+            {data.suppressions.length === 0 && (
+              <p className="mt-2 text-sm text-muted-foreground">
+                Aucune exclusion inscrite.
+              </p>
+            )}
+            <ul className="mt-2 space-y-1 text-sm">
+              {data.suppressions.map(row => (
+                <li key={row.reference} className="text-muted-foreground">
+                  <span className="font-mono">{row.reference}</span> ·{" "}
+                  {labelOf(SCOPE_LABELS, row.scope)}
+                  {row.domain ? ` ${row.domain}` : ""} ·{" "}
+                  {labelOf(REASON_LABELS, row.reason)} ·{" "}
+                  {labelOf(ORIGIN_LABELS, row.origin)} ·{" "}
+                  {row.forwardedAt
+                    ? `transmise le ${dateLabel(row.forwardedAt)}`
+                    : row.sequencerRequired
+                      ? "transmission au séquenceur en cours"
+                      : "inscrite"}
+                </li>
+              ))}
+            </ul>
+          </div>
+        </div>
+      )}
+    </ReadList>
   );
 }
 
-/** Oppositions : ajout manuel (règle patient), oppositions reçues par le site, transmissions et liste d'exclusion. */
+/**
+ * Oppositions : ajout manuel (règle patient), oppositions reçues par le
+ * site, transmissions et liste d'exclusion. `robotNeverSeen` : le robot n'a
+ * encore jamais tourné (l'état de l'onglet) : ce qui est transmis attend son
+ * premier passage.
+ */
 export default function OppositionsSection({
   isOwner,
   reference,
+  robotNeverSeen,
 }: {
   isOwner: boolean;
   reference: string;
+  robotNeverSeen: boolean;
 }) {
   return (
     <section className={SECTION_CLASS} aria-label="Oppositions">
       <h3 className="text-lg font-semibold text-foreground">Oppositions</h3>
-      <AddOpposition isOwner={isOwner} />
+      <AddOpposition isOwner={isOwner} robotNeverSeen={robotNeverSeen} />
       <SiteOppositions isOwner={isOwner} reference={reference} />
       <RecentOppositions />
     </section>

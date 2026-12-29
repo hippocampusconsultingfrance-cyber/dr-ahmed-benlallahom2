@@ -5,20 +5,23 @@ import { trpc } from "@/lib/trpc";
 import {
   CONTACT_STATUS_LABELS,
   MESSAGE_STATUS_LABELS,
+  PATIENT_REFUSAL_PREFIX,
+  RIGHTS_ROBOT_NEVER_SEEN_TEXT,
+  rightsPendingFilesText,
+  robotNotRunningText,
 } from "@shared/prospection/labels";
 import {
   EMPTY_OVERRIDE,
   overrideInput,
   overrideReady,
   OwnerOverrideFields,
-  PATIENT_REFUSAL_PREFIX,
   type OverrideDraft,
 } from "./OwnerOverrideFields";
 import {
   dateLabel,
-  downloadText,
   EVENT_LABELS,
   FIELD_CLASS,
+  handExportToBrowser,
   labelOf,
   ORIGIN_LABELS,
   REASON_LABELS,
@@ -27,10 +30,26 @@ import {
 } from "./prospectionCopy";
 
 type Found = ProspectionOutputs["rights"]["find"];
-type Suppression =
-  ProspectionOutputs["rights"]["lookupResult"]["suppressions"][number];
+type Lookup = ProspectionOutputs["rights"]["lookupResult"];
+type Suppression = Lookup["suppressions"][number];
 
 const LOOKUP_REFRESH_MS = 15_000;
+/** Relectures automatiques au plus (10 minutes) ; ensuite, « Actualiser ». */
+export const LOOKUP_REFRESH_MAX = 40;
+
+/**
+ * Relire la réponse toutes les 15 secondes tant que le robot est en
+ * service, 10 minutes au plus ; pas d'un robot silencieux (sa réponse
+ * viendra à son prochain passage) ni d'un robot jamais vu : « Actualiser ».
+ */
+export function lookupRefreshInterval(
+  data: Lookup | undefined,
+  updates: number
+): number | false {
+  if (data?.state === "traité") return false;
+  if (data?.robot && data.robot.presence !== "alive") return false;
+  return updates < LOOKUP_REFRESH_MAX ? LOOKUP_REFRESH_MS : false;
+}
 
 /** La réponse du robot à la recherche, partagée par l'affichage et le bouton d'export. */
 function useLookup(lookupReference: string | null) {
@@ -39,7 +58,7 @@ function useLookup(lookupReference: string | null) {
     {
       enabled: lookupReference !== null,
       refetchInterval: query =>
-        query.state.data?.state === "traité" ? false : LOOKUP_REFRESH_MS,
+        lookupRefreshInterval(query.state.data, query.state.dataUpdateCount),
     }
   );
 }
@@ -71,13 +90,30 @@ function LookupResult({
         {result.error.message}
       </p>
     );
-  if (!result.data || result.data.state === "en_cours")
+  if (!result.data || result.data.state === "en_cours") {
+    const robot = result.data?.robot ?? null;
     return (
-      <p className="text-sm text-muted-foreground">
-        Liste d'exclusion : recherche {lookupReference} en cours (le robot
-        répond en une minute environ).
-      </p>
+      <div className="flex flex-wrap items-center gap-2 text-sm">
+        <p className="min-w-0 flex-1 text-muted-foreground">
+          {robot?.presence === "never_seen"
+            ? RIGHTS_ROBOT_NEVER_SEEN_TEXT
+            : robot?.presence === "silent"
+              ? `Liste d'exclusion : recherche ${lookupReference} en attente. ${robotNotRunningText("silent", robot.since)} : sa réponse viendra à son prochain passage.`
+              : `Liste d'exclusion : recherche ${lookupReference} en cours (le robot répond en une minute environ).`}
+        </p>
+        {robot?.presence !== "never_seen" && (
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={result.isFetching}
+            onClick={() => void result.refetch()}
+          >
+            Actualiser
+          </Button>
+        )}
+      </div>
     );
+  }
   if (result.data.unreadable)
     return (
       <p className="text-sm text-red-400">
@@ -188,6 +224,12 @@ export default function RightsSection({ isOwner }: { isOwner: boolean }) {
   const lookup = useLookup(found?.lookupReference ?? null);
   const lookupAnswered =
     lookup.data?.state === "traité" && !lookup.data.unreadable;
+  // Robot jamais vu : sa liste d'exclusion est vide, l'export se fait sans attendre et précise qu'elle n'a pas été consultée.
+  const robotNeverSeen =
+    found?.exclusionLookup === "robot_never_seen" ||
+    (lookup.data?.state === "en_cours" &&
+      lookup.data.robot?.presence === "never_seen");
+  const exportReady = lookupAnswered || robotNeverSeen;
   const resetErase = () => {
     setConfirmErase(false);
     setPatient(false);
@@ -202,7 +244,7 @@ export default function RightsSection({ isOwner }: { isOwner: boolean }) {
   });
   const exportRights = trpc.admin.prospection.rights.export.useMutation({
     onSuccess: file => {
-      downloadText(file.filename, file.content, "application/json");
+      if (!handExportToBrowser(file, "application/json")) return;
       toast.success("Réponse exportée. L'export est journalisé.");
     },
     onError: error => toast.error(error.message),
@@ -210,7 +252,9 @@ export default function RightsSection({ isOwner }: { isOwner: boolean }) {
   const erase = trpc.admin.prospection.rights.erase.useMutation({
     onSuccess: () => {
       toast.success(
-        "Effacement demandé : le robot efface les données et garde l'empreinte de l'adresse dans la liste d'exclusion."
+        robotNeverSeen
+          ? "Effacement demandé : le robot effacera les données à son premier passage, après sa mise en service, et gardera l'empreinte de l'adresse dans la liste d'exclusion."
+          : "Effacement demandé : le robot efface les données et garde l'empreinte de l'adresse dans la liste d'exclusion."
       );
       resetErase();
     },
@@ -239,6 +283,7 @@ export default function RightsSection({ isOwner }: { isOwner: boolean }) {
               setEmail(event.target.value);
               setFound(null);
             }}
+            minLength={3}
             maxLength={320}
             required
             autoComplete="off"
@@ -251,7 +296,16 @@ export default function RightsSection({ isOwner }: { isOwner: boolean }) {
       {found && (
         <div className="space-y-3">
           <Holdings found={found} />
-          {found.lookupReference ? (
+          {found.pendingFiles.length > 0 && (
+            <p role="alert" className="text-sm text-red-400">
+              {rightsPendingFilesText(found.pendingFiles)}
+            </p>
+          )}
+          {found.exclusionLookup === "robot_never_seen" ? (
+            <p className="text-sm text-muted-foreground">
+              {RIGHTS_ROBOT_NEVER_SEEN_TEXT}
+            </p>
+          ) : found.lookupReference ? (
             <LookupResult
               lookupReference={found.lookupReference}
               result={lookup}
@@ -262,24 +316,34 @@ export default function RightsSection({ isOwner }: { isOwner: boolean }) {
               recherche n'a pas pu lui être demandée.
             </p>
           )}
-          {found.lookupReference && (
-            <Button
-              variant="outline"
-              disabled={exportRights.isPending || !lookupAnswered}
-              title={
-                lookupAnswered
-                  ? undefined
-                  : "Disponible quand le robot a répondu sur la liste d'exclusion"
-              }
-              onClick={() =>
-                exportRights.mutate({
-                  email: found.email,
-                  lookupReference: found.lookupReference!,
-                })
-              }
-            >
-              Exporter la réponse (JSON)
-            </Button>
+          {found.exclusionLookup !== "no_key" && (
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                variant="outline"
+                disabled={exportRights.isPending || !exportReady}
+                aria-describedby={
+                  exportReady ? undefined : "rights-export-waiting"
+                }
+                onClick={() =>
+                  exportRights.mutate({
+                    email: found.email,
+                    lookupReference: found.lookupReference,
+                  })
+                }
+              >
+                Exporter la réponse (JSON)
+              </Button>
+              {!exportReady && (
+                <p
+                  id="rights-export-waiting"
+                  className="text-sm text-muted-foreground"
+                >
+                  {lookup.data?.unreadable
+                    ? "L'export attend une recherche que le robot a pu lire : relancez-la."
+                    : "L'export attend la réponse du robot sur la liste d'exclusion."}
+                </p>
+              )}
+            </div>
           )}
           <div className="space-y-2 rounded-md border border-border p-3">
             <h4 className="font-medium text-foreground">Effacer</h4>

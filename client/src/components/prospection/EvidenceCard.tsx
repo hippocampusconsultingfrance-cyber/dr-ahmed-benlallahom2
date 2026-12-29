@@ -6,6 +6,8 @@ import {
   EVIDENCE_FIELD_LABELS,
   EVIDENCE_STATUS_LABELS,
 } from "@shared/prospection/labels";
+import { EVIDENCE_EXCERPT_MAX_CHARS } from "@shared/prospection/constants";
+import { OptionsState, ReadList } from "./ListState";
 import {
   dateLabel,
   FIELD_CLASS,
@@ -62,34 +64,35 @@ export function RobotFactsToVerify() {
   const facts = trpc.admin.prospection.facts.toVerify.useQuery();
   return (
     <div className="space-y-3">
-      {facts.error ? (
-        <p role="alert" className="text-sm text-red-400">
-          {facts.error.message}
-        </p>
-      ) : null}
-      {facts.data && facts.data.length === 0 ? (
-        <p className="text-sm text-muted-foreground">
-          Aucun fait relevé par le robot n'attend de vérification.
-        </p>
-      ) : null}
-      {(facts.data ?? []).map(group => (
-        <div key={group.reference} className="space-y-2">
-          <p className="text-sm font-semibold text-foreground">
-            <span className="font-mono">{group.reference}</span> ·{" "}
-            <bdi>{group.name}</bdi>
-          </p>
-          <ul className="space-y-2">
-            {group.facts.map(fact => (
-              <FactItem
-                key={fact.reference}
-                fact={fact}
-                onChanged={() => void facts.refetch()}
-              />
+      <ReadList query={facts} loading="Chargement des faits à vérifier…">
+        {groups => (
+          <>
+            {groups.length === 0 ? (
+              <p className="text-sm text-muted-foreground">
+                Aucun fait relevé par le robot n'attend de vérification.
+              </p>
+            ) : null}
+            {groups.map(group => (
+              <div key={group.reference} className="space-y-2">
+                <p className="text-sm font-semibold text-foreground">
+                  <span className="font-mono">{group.reference}</span> ·{" "}
+                  <bdi>{group.name}</bdi>
+                </p>
+                <ul className="space-y-2">
+                  {group.facts.map(fact => (
+                    <FactItem
+                      key={fact.reference}
+                      fact={fact}
+                      onChanged={() => void facts.refetch()}
+                    />
+                  ))}
+                </ul>
+                <MissingFields fields={group.missingFields} />
+              </div>
             ))}
-          </ul>
-          <MissingFields fields={group.missingFields} />
-        </div>
-      ))}
+          </>
+        )}
+      </ReadList>
     </div>
   );
 }
@@ -298,22 +301,29 @@ function AddFactForm({
             ))}
           </select>
         </label>
-        <label>
-          Source
-          <select
-            className={FIELD_CLASS}
-            value={source}
-            onChange={e => setSource(e.target.value)}
-            required
-          >
-            <option value="">Choisir…</option>
-            {(sources.data ?? []).map(row => (
-              <option key={row.reference} value={row.reference}>
-                {row.name}
-              </option>
-            ))}
-          </select>
-        </label>
+        <div>
+          <label className="block">
+            Source
+            <select
+              className={FIELD_CLASS}
+              value={source}
+              onChange={e => setSource(e.target.value)}
+              required
+            >
+              <option value="">Choisir…</option>
+              {(sources.data ?? []).map(row => (
+                <option key={row.reference} value={row.reference}>
+                  {row.name}
+                </option>
+              ))}
+            </select>
+          </label>
+          <OptionsState
+            query={sources}
+            loading="Chargement des sources…"
+            failed="Sources illisibles"
+          />
+        </div>
         <label>
           Contact (CTC-…, pour un fait sur une personne)
           <input
@@ -342,7 +352,7 @@ function AddFactForm({
           className={FIELD_CLASS}
           value={excerpt}
           onChange={e => setExcerpt(e.target.value)}
-          maxLength={300}
+          maxLength={EVIDENCE_EXCERPT_MAX_CHARS}
           dir="auto"
           required
         />

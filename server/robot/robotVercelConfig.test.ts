@@ -29,8 +29,18 @@ useNoNetwork();
 const ROOT = path.resolve(import.meta.dirname, "..", "..");
 const DEPLOY = path.join(ROOT, "deploy", "robot");
 const STAGE_SCRIPT = "scripts/stage-robot-bundle.mjs";
+const IGNORE_SCRIPT = "scripts/robot-ignored-build-step.mjs";
 
 const read = (file: string) => readFileSync(path.join(ROOT, file), "utf8");
+
+/** The paths the Ignored Build Step compares: ROBOT_PATHS of its script. */
+function robotPaths(): string[] {
+  const list = /const ROBOT_PATHS = \[([^\]]*)\];/.exec(
+    read(IGNORE_SCRIPT)
+  )?.[1];
+  expect(list, IGNORE_SCRIPT).toBeDefined();
+  return [...list!.matchAll(/"([^"]+)"/g)].map(match => match[1]!);
+}
 
 const EXPECTED_CONFIG = {
   $schema: "https://openapi.vercel.sh/vercel.json",
@@ -53,8 +63,7 @@ const EXPECTED_CONFIG = {
     { path: "/api/work", schedule: "*/10 * * * *" },
     { path: "/api/daily", schedule: "10 5 * * *" },
   ],
-  ignoreCommand:
-    "cd ../.. && git diff --quiet HEAD^ HEAD -- server/robot server/guardrails server/exclusionHandoff.ts server/_core/secureReference.ts server/_core/logError.ts server/_core/scheduledJobMonitor.ts server/_core/cronAuth.ts server/processingDeadline.ts server/dbMutation.ts server/pdfExtractionSandbox.ts server/pdfVisibleText.ts server/documentDecompressionLimits.ts server/pdfStreamDictionaries.ts shared drizzle/prospectionSchema.ts drizzle/pg deploy/robot scripts/stage-robot-bundle.mjs package.json pnpm-lock.yaml",
+  ignoreCommand: "node ../../scripts/robot-ignored-build-step.mjs",
   headers: [
     {
       source: "/(.*)",
@@ -94,7 +103,7 @@ describe("projet Vercel du robot (deploy/robot)", () => {
   });
 
   it("ne reconstruit que pour un commit qui touche le robot ou ses dépendances", () => {
-    const paths = config.ignoreCommand.split(" -- ")[1].split(" ");
+    const paths = robotPaths();
     // The site's helpers in the bundle too (robotBundle.test.ts checks every input).
     for (const file of [
       "server/robot",
@@ -106,8 +115,15 @@ describe("projet Vercel du robot (deploy/robot)", () => {
       STAGE_SCRIPT,
       "package.json",
       "pnpm-lock.yaml",
+      // Read by pnpm install (overrides, allowed builds) and by esbuild (tsconfig.json).
+      "pnpm-workspace.yaml",
+      "tsconfig.json",
     ])
       expect(paths).toContain(file);
+    // A misspelt or moved path would match nothing, silently.
+    expect(paths.filter(entry => !existsSync(path.join(ROOT, entry)))).toEqual(
+      []
+    );
   });
 
   it("sert chaque fonction par une seule ligne qui ré-exporte le gestionnaire du bundle", () => {
@@ -156,6 +172,166 @@ describe("projet Vercel du robot (deploy/robot)", () => {
     expect(JSON.parse(site).crons).toHaveLength(7);
     expect(read(".gitignore").split("\n")).toContain("deploy/robot/_bundle/");
   });
+});
+
+describe("étape de build ignorée du robot (scripts/robot-ignored-build-step.mjs)", () => {
+  /**
+   * A scratch repository holding the script, in which each commit changes
+   * the given files; the script is run by Node from deploy/robot, as Vercel
+   * runs the ignoreCommand, with only the given VERCEL_GIT_PREVIOUS_SHA.
+   */
+  function scratchRepository() {
+    const directory = mkdtempSync(path.join(tmpdir(), "robot-ignore-"));
+    const gitEnv: NodeJS.ProcessEnv = {
+      PATH: process.env.PATH ?? "",
+      HOME: directory,
+      GIT_CONFIG_GLOBAL: path.join(directory, "absent-gitconfig"),
+      GIT_CONFIG_NOSYSTEM: "1",
+      GIT_AUTHOR_NAME: "Robot Test",
+      GIT_AUTHOR_EMAIL: "robot-test@example.invalid",
+      GIT_COMMITTER_NAME: "Robot Test",
+      GIT_COMMITTER_EMAIL: "robot-test@example.invalid",
+    };
+    const git = (...args: string[]) => {
+      const run = spawnSync("git", args, {
+        cwd: directory,
+        encoding: "utf8",
+        env: gitEnv,
+      });
+      expect(run.status, run.stderr).toBe(0);
+      return run.stdout.trim();
+    };
+    let revision = 0;
+    const commit = (...files: string[]) => {
+      for (const file of files) {
+        mkdirSync(path.dirname(path.join(directory, file)), {
+          recursive: true,
+        });
+        revision += 1;
+        writeFileSync(path.join(directory, file), `révision ${revision}\n`);
+      }
+      git("add", "-A");
+      git("commit", "-q", "-m", files.join(" "));
+      return git("rev-parse", "HEAD");
+    };
+    git("init", "-q");
+    mkdirSync(path.join(directory, "scripts"));
+    copyFileSync(
+      path.join(ROOT, IGNORE_SCRIPT),
+      path.join(directory, IGNORE_SCRIPT)
+    );
+    const first = commit("deploy/robot/vercel.json", "README.md");
+    const decide = (previous?: string) => {
+      const run = spawnSync(
+        process.execPath,
+        [path.join(directory, IGNORE_SCRIPT)],
+        {
+          cwd: path.join(directory, "deploy", "robot"),
+          encoding: "utf8",
+          env: {
+            ...gitEnv,
+            ...(previous === undefined
+              ? {}
+              : { VERCEL_GIT_PREVIOUS_SHA: previous }),
+          },
+        }
+      );
+      expect(run.stderr).toBe("");
+      return { status: run.status, log: run.stdout.trim() };
+    };
+    /** Exit status of `git diff --quiet` between two revisions, on the robot's paths. */
+    const diffQuiet = (from: string, to: string) =>
+      spawnSync("git", ["diff", "--quiet", from, to, "--", ...robotPaths()], {
+        cwd: directory,
+        env: gitEnv,
+      }).status;
+    return {
+      first,
+      commit,
+      decide,
+      diffQuiet,
+      cleanup: () => rmSync(directory, { recursive: true, force: true }),
+    };
+  }
+
+  it("ne compare jamais HEAD^ à HEAD : la commande lance le script, qui part du dernier commit déployé", () => {
+    expect(JSON.parse(read("deploy/robot/vercel.json")).ignoreCommand).toBe(
+      `node ../../${IGNORE_SCRIPT}`
+    );
+    const script = read(IGNORE_SCRIPT);
+    expect(script).toContain("process.env.VERCEL_GIT_PREVIOUS_SHA");
+    expect(script).not.toMatch(/HEAD\s*[\^~]/);
+  });
+
+  it("construit sans dernier commit déployé à comparer, ou quand ce commit manque au clone", () => {
+    const repository = scratchRepository();
+    try {
+      for (const previous of [undefined, "", "  ", "--output=/tmp/x", "HEAD"]) {
+        const { status, log } = repository.decide(previous);
+        expect(status, String(previous)).toBe(1);
+        expect(log).toBe(
+          "[robot] Build du robot : aucun déploiement précédent à comparer (VERCEL_GIT_PREVIOUS_SHA)."
+        );
+      }
+      const absent = "0".repeat(40);
+      expect(repository.decide(absent)).toEqual({
+        status: 1,
+        log: `[robot] Build du robot : le dernier commit déployé ${absent} manque au clone.`,
+      });
+    } finally {
+      repository.cleanup();
+    }
+  }, 30_000);
+
+  it("construit quand le robot a changé avant le dernier commit : plusieurs commits poussés ensemble, ou un déploiement du robot en échec", () => {
+    const repository = scratchRepository();
+    try {
+      const robotChange = repository.commit("server/robot/runtime.ts");
+      const docs = repository.commit("docs/robot/EXPLOITATION.md");
+      // Le seul dernier commit ne touche pas le robot : HEAD^..HEAD aurait sauté le build.
+      expect(repository.diffQuiet(robotChange, docs)).toBe(0);
+      expect(repository.decide(repository.first)).toEqual({
+        status: 1,
+        log: `[robot] Build du robot : fichiers du robot changés depuis le dernier commit déployé ${repository.first}.`,
+      });
+    } finally {
+      repository.cleanup();
+    }
+  }, 30_000);
+
+  it("saute le build quand aucun fichier du robot n’a changé depuis le dernier commit déployé", () => {
+    const repository = scratchRepository();
+    try {
+      const deployed = repository.commit("server/robot/runtime.ts");
+      const head = repository.commit(
+        "docs/robot/EXPLOITATION.md",
+        "client/src/App.tsx",
+        "server/routers.ts"
+      );
+      for (const previous of [deployed, head, deployed.slice(0, 12)])
+        expect(repository.decide(previous)).toEqual({
+          status: 0,
+          log: `[robot] Build sauté : aucun fichier du robot n'a changé depuis le dernier commit déployé ${previous}.`,
+        });
+    } finally {
+      repository.cleanup();
+    }
+  }, 30_000);
+
+  it("construit pour un changement de chacun des chemins du robot", () => {
+    const repository = scratchRepository();
+    try {
+      for (const entry of robotPaths()) {
+        const deployed = repository.commit("docs/autre.md");
+        // Un dossier : un fichier dedans ; un fichier : lui-même.
+        const changed = path.extname(entry) ? entry : `${entry}/fichier.ts`;
+        repository.commit(changed);
+        expect(repository.decide(deployed).status, entry).toBe(1);
+      }
+    } finally {
+      repository.cleanup();
+    }
+  }, 30_000);
 });
 
 describe("copie du bundle dans le Root Directory (scripts/stage-robot-bundle.mjs)", () => {

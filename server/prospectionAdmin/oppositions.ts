@@ -5,6 +5,7 @@ import type {
   HandoffReason,
   SuppressionScope,
 } from "../../shared/prospection/constants";
+import { PATIENT_REFUSAL_PREFIX } from "../../shared/prospection/labels";
 import { EXCLUSION_HANDOFF_PUBLIC_KEY } from "../exclusionHandoff";
 import {
   handOffValue,
@@ -35,8 +36,7 @@ export const OVERRIDE_REASON_MIN_CHARS = 20;
 export const HANDOFF_KEY_MISSING_MESSAGE =
   "Clé de transmission du robot non inscrite dans le code : aucune opposition ne peut lui être transmise pour l'instant.";
 
-export const PATIENT_OVERRIDE_REQUIRED_MESSAGE =
-  "Adresse aussi connue comme patient (consultation ou question santé) : seul le propriétaire peut la transmettre, en confirmant qu'il s'agit de son adresse professionnelle, avec un motif d'au moins 20 caractères.";
+export const PATIENT_OVERRIDE_REQUIRED_MESSAGE = `${PATIENT_REFUSAL_PREFIX} (consultation ou question santé) : seul le propriétaire peut la transmettre, en confirmant qu'il s'agit de son adresse professionnelle, avec un motif d'au moins 20 caractères.`;
 
 export const VALUE_REFUSED_MESSAGE =
   "Adresse ou domaine invalide (une messagerie publique n'est jamais exclue en entier).";

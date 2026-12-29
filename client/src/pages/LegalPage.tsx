@@ -537,7 +537,8 @@ function LegalPageFr() {
                       <strong>Traitement 3 - Demande GDPR :</strong> Collecte
                       des données pour traiter les demandes d'accès,
                       rectification ou suppression. Base légale : obligation
-                      légale. Durée : 1 an.
+                      légale. Durée : 1 an après le traitement complet de la
+                      demande.
                     </li>
                     <li>
                       <strong>Traitement 4 - Logs d'accès :</strong> Collecte
@@ -735,7 +736,7 @@ function LegalPageFr() {
           {/* Date de mise à jour */}
           <section className="pt-8 border-t border-border">
             <p className="text-sm text-muted-foreground">
-              Dernière mise à jour : août 2026
+              Dernière mise à jour : décembre 2026
             </p>
           </section>
         </div>
@@ -1230,7 +1231,8 @@ function LegalPageEn() {
                       <strong>Processing 3 - GDPR request:</strong> Collection
                       of the data needed to handle access, rectification or
                       erasure requests. Legal basis: legal obligation.
-                      Retention: 1 year.
+                      Retention: 1 year after the request has been fully
+                      handled.
                     </li>
                     <li>
                       <strong>Processing 4 - Access logs:</strong> Automatic
@@ -1411,7 +1413,7 @@ function LegalPageEn() {
           {/* Last update date */}
           <section className="pt-8 border-t border-border">
             <p className="text-sm text-muted-foreground">
-              Last updated: August 2026
+              Last updated: December 2026
             </p>
           </section>
         </div>

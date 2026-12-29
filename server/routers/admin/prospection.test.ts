@@ -1,3 +1,4 @@
+import { domainToASCII } from "node:url";
 import { TRPCError } from "@trpc/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -12,12 +13,23 @@ import {
   prospImportFiles,
   prospRightsLookups,
   prospSources,
+  prospStatus,
   prospSuppressionInbox,
   prospSuppressions,
 } from "../../../drizzle/prospectionSchema";
 import { SEALED_ADDRESS_PATTERN } from "../../../shared/prospection/constants";
+import {
+  importRefusalLabel,
+  importRobotAbsentMessage,
+  PATIENT_REFUSAL_PREFIX,
+} from "../../../shared/prospection/labels";
 import type { TrpcContext } from "../../_core/context";
-import { createMemoryPg, type MemoryPg } from "../../testing/memoryPgProxy";
+import { formatTrpcErrorShape, INVALID_INPUT_MESSAGE } from "../../_core/trpc";
+import {
+  createMemoryPg,
+  pgTimestamp,
+  type MemoryPg,
+} from "../../testing/memoryPgProxy";
 
 const state = vi.hoisted(() => ({
   memory: null as null | { db: unknown },
@@ -48,15 +60,20 @@ vi.mock("../../prospectionAdmin/status", async importOriginal => ({
 import { appRouter } from "../../routers";
 import { PATIENT_ADDRESS_NOTICE } from "../../prospectionAdmin/handoff";
 import {
+  IMPORT_NOT_CANCELLABLE_MESSAGE,
   IMPORT_TOO_LARGE_MESSAGE,
   patientContactsMessage,
   patientOppositionsMessage,
+  pendingImportFilesHolding,
 } from "../../prospectionAdmin/imports";
+import type { ProspectionDb } from "../../prospectionAdmin/journal";
 import { PATIENT_OVERRIDE_REQUIRED_MESSAGE } from "../../prospectionAdmin/oppositions";
 import {
   GDPR_REQUEST_MISMATCH_MESSAGE,
   RIGHTS_LOOKUP_PENDING_MESSAGE,
+  RIGHTS_LOOKUP_REQUIRED_MESSAGE,
   RIGHTS_LOOKUP_UNREADABLE_MESSAGE,
+  rightsLookupSilentMessage,
 } from "../../prospectionAdmin/rights";
 import {
   ALREADY_HANDED_OFF_MESSAGE,
@@ -76,7 +93,21 @@ import {
 const OWNER = "user_owner";
 const OTHER_ADMIN = "user_assistant";
 const SEALED = new RegExp(SEALED_ADDRESS_PATTERN);
+const MINUTE_MS = 60_000;
 let memory: MemoryPg;
+
+/** Les marques du robot dans prosp_status (null : jamais écrite, comme 0007 les laisse). */
+function robotMarks(marks: {
+  heartbeatAt?: Date | null;
+  dailyAt?: Date | null;
+}) {
+  const [row] = memory.rows(prospStatus);
+  row!.heartbeat_at = marks.heartbeatAt ? pgTimestamp(marks.heartbeatAt) : null;
+  row!.daily_at = marks.dailyAt ? pgTimestamp(marks.dailyAt) : null;
+}
+
+/** Un robot en service : battement à l'instant, passe quotidienne pas encore faite. */
+const robotAlive = () => robotMarks({ heartbeatAt: new Date() });
 
 function context(
   openId: string,
@@ -118,6 +149,21 @@ async function refusal(promise: Promise<unknown>) {
   throw new Error("expected a refusal");
 }
 
+/** Le message que l'onglet affiche d'un refus : celui que le formateur d'erreurs du site envoie (D3-01). */
+async function shownMessage(promise: Promise<unknown>) {
+  try {
+    await promise;
+  } catch (error) {
+    expect(error).toBeInstanceOf(TRPCError);
+    const { code, message } = error as TRPCError;
+    return formatTrpcErrorShape(
+      { message, code: -32600, data: { code } },
+      error as TRPCError
+    ).message;
+  }
+  throw new Error("expected a refusal");
+}
+
 beforeEach(() => {
   vi.stubEnv("CLERK_OWNER_USER_ID", OWNER);
   state.mfa = true;
@@ -132,9 +178,12 @@ beforeEach(() => {
     prospImportFiles,
     prospRightsLookups,
     prospSources,
+    prospStatus,
     prospSuppressionInbox,
     prospSuppressions,
   ]);
+  // La ligne que 0007 insère, marques nulles : le robot n'a jamais tourné (état de la production).
+  memory.seed(prospStatus, [{ id: 1 }]);
   state.memory = memory;
 });
 
@@ -510,6 +559,7 @@ describe("oppositions reçues par le site : adresse connue comme patient", () =>
 
 describe("imports contrôlés : règle patient", () => {
   const SOURCE_REFERENCE = "SRC-AAAAAAAAAAAA";
+  beforeEach(robotAlive);
   function seedSource() {
     memory.seed(prospSources, [
       {
@@ -621,8 +671,225 @@ describe("imports contrôlés : règle patient", () => {
   });
 });
 
+describe("imports contrôlés : robot pas en service", () => {
+  const SOURCE_REFERENCE = "SRC-AAAAAAAAAAAA";
+  const CONTACTS =
+    "source;établissement;email;date de collecte\nListe officielle;clinique.test;direction@clinique.test;2026-12-20\n";
+  const ESTABLISHMENTS =
+    "source;nom;type;pays\nListe officielle;Clinique du Parc;clinique;FR\n";
+  const OPPOSITIONS = "adresse;motif\nachats@clinique.test;opposition\n";
+  const BACKUP = `portée;empreinte;motif;origine\nemail;${"a".repeat(64)};opposition;admin_manual\n`;
+  beforeEach(() => {
+    memory.seed(prospSources, [
+      {
+        reference: SOURCE_REFERENCE,
+        name: "Liste officielle",
+        kind: "official_list",
+        public_label: "Liste officielle",
+        license_terms: "Licence ouverte",
+        terms_ok: true,
+        created_by: "admin:test",
+      },
+    ]);
+  });
+  const upload = (
+    kind: "establishments" | "contacts" | "oppositions" | "exclusion_backup",
+    csvText: string
+  ) =>
+    caller().imports.upload({
+      kind,
+      sourceReference: kind === "exclusion_backup" ? null : SOURCE_REFERENCE,
+      csvText,
+    });
+
+  it("refuse établissements, contacts et oppositions tant que le robot n'a jamais tourné ; la sauvegarde des exclusions passe", async () => {
+    const neverSeen = {
+      code: "PRECONDITION_FAILED",
+      message: importRobotAbsentMessage("never_seen", null),
+    };
+    expect(await refusal(upload("establishments", ESTABLISHMENTS))).toEqual(
+      neverSeen
+    );
+    expect(await refusal(upload("contacts", CONTACTS))).toEqual(neverSeen);
+    expect(await refusal(upload("oppositions", OPPOSITIONS))).toEqual(
+      neverSeen
+    );
+    expect(neverSeen.message).toContain("resteraient en clair dans la base");
+    expect(neverSeen.message).toContain("« Ajouter une opposition »");
+    expect(memory.rows(prospImportFiles)).toHaveLength(0);
+    expect(memory.rows(prospAuditLogs)).toHaveLength(0);
+    const { reference } = await upload("exclusion_backup", BACKUP);
+    expect(memory.rows(prospImportFiles).map(row => row.reference)).toEqual([
+      reference,
+    ]);
+  });
+
+  it("refuse aussi pendant un silence du robot, en disant depuis quand ; l'accepte en service", async () => {
+    const lastBeat = new Date(Date.now() - 20 * MINUTE_MS);
+    robotMarks({ heartbeatAt: lastBeat });
+    expect(await refusal(upload("contacts", CONTACTS))).toEqual({
+      code: "PRECONDITION_FAILED",
+      message: importRobotAbsentMessage("silent", lastBeat.toISOString()),
+    });
+    // Battement récent, mais passe quotidienne manquante depuis 30 heures : silencieux depuis elle.
+    const lastDaily = new Date(Date.now() - 30 * 60 * MINUTE_MS);
+    robotMarks({ heartbeatAt: new Date(), dailyAt: lastDaily });
+    expect(await refusal(upload("oppositions", OPPOSITIONS))).toEqual({
+      code: "PRECONDITION_FAILED",
+      message: importRobotAbsentMessage("silent", lastDaily.toISOString()),
+    });
+    expect(memory.rows(prospImportFiles)).toHaveLength(0);
+    robotAlive();
+    await expect(upload("contacts", CONTACTS)).resolves.toMatchObject({
+      reference: expect.stringMatching(/^IMP-/),
+    });
+    expect(memory.rows(prospAuditLogs).map(row => row.action)).toEqual([
+      "import_uploaded",
+    ]);
+  });
+
+  it("refuse un fichier qui n'est pas en UTF-8 avant toute lecture de la base", async () => {
+    robotAlive();
+    // « Hôpital » lu en UTF-8 depuis du Windows-1252 : l'octet 0xF4 devient U+FFFD.
+    const latin1 = new TextDecoder().decode(
+      new Uint8Array([
+        ...new TextEncoder().encode("source;nom;type;pays\nListe officielle;H"),
+        0xf4,
+        ...new TextEncoder().encode("pital;clinique;FR\n"),
+      ])
+    );
+    expect(latin1).toContain("\uFFFD");
+    const statements = memory.statements.length;
+    for (const kind of ["establishments", "oppositions"] as const)
+      expect(await refusal(upload(kind, latin1))).toEqual({
+        code: "BAD_REQUEST",
+        message: importRefusalLabel("csv_not_utf8"),
+      });
+    expect(importRefusalLabel("csv_not_utf8")).toContain("« CSV UTF-8 »");
+    expect(memory.statements).toHaveLength(statements);
+    expect(memory.rows(prospImportFiles)).toHaveLength(0);
+  });
+
+  it("« Annuler le dépôt » : référence invalide, fichier introuvable ou qui n'attend plus, sans rien changer", async () => {
+    memory.seed(prospImportFiles, [
+      {
+        reference: "IMP-AAAAAAAAAAAA",
+        kind: "contacts",
+        source_id: 1,
+        file_sha256: "a".repeat(64),
+        csv_text: null,
+        status: "done",
+        uploaded_by: "admin:test",
+      },
+      {
+        reference: "IMP-BBBBBBBBBBBB",
+        kind: "oppositions",
+        source_id: 1,
+        file_sha256: "b".repeat(64),
+        csv_text: "adresse\nx@clinique.test\n",
+        status: "processing",
+        uploaded_by: "admin:test",
+      },
+    ]);
+    expect(
+      await refusal(caller().imports.cancel({ reference: "IMP-1" }))
+    ).toMatchObject({ code: "BAD_REQUEST" });
+    expect(
+      await refusal(caller().imports.cancel({ reference: "IMP-CCCCCCCCCCCC" }))
+    ).toEqual({ code: "NOT_FOUND", message: "Fichier introuvable." });
+    for (const reference of ["IMP-AAAAAAAAAAAA", "IMP-BBBBBBBBBBBB"])
+      expect(await refusal(caller().imports.cancel({ reference }))).toEqual({
+        code: "CONFLICT",
+        message: IMPORT_NOT_CANCELLABLE_MESSAGE,
+      });
+    expect(
+      memory.rows(prospImportFiles).map(row => [row.status, row.csv_text])
+    ).toEqual([
+      ["done", null],
+      ["processing", "adresse\nx@clinique.test\n"],
+    ]);
+    expect(memory.rows(prospAuditLogs)).toHaveLength(0);
+  });
+});
+
+describe("droits des personnes : fichiers déposés pas encore traités", () => {
+  it("trouve l'adresse sans tenir compte de la casse, dans les fichiers déposés ou en traitement seulement, et ne rend que leurs références", async () => {
+    const file = (
+      reference: string,
+      status: string,
+      csvText: string | null,
+      sha: string
+    ) => ({
+      reference,
+      kind: "oppositions",
+      source_id: 1,
+      file_sha256: sha.repeat(64),
+      csv_text: csvText,
+      status,
+      uploaded_by: "admin:test",
+    });
+    memory.seed(prospImportFiles, [
+      file(
+        "IMP-AAAAAAAAAAAA",
+        "uploaded",
+        "adresse\nJean_Dupont@Clinique.test\n",
+        "a"
+      ),
+      file(
+        "IMP-BBBBBBBBBBBB",
+        "processing",
+        "adresse\njean_dupont@clinique.test\n",
+        "b"
+      ),
+      file("IMP-CCCCCCCCCCCC", "done", null, "c"),
+      // « _ » pris à la lettre : « jeanXdupont » ne correspond pas.
+      file(
+        "IMP-DDDDDDDDDDDD",
+        "uploaded",
+        "adresse\njeanXdupont@clinique.test\n",
+        "d"
+      ),
+      file(
+        "IMP-EEEEEEEEEEEE",
+        "uploaded",
+        "adresse\nautre@clinique.test\n",
+        "e"
+      ),
+    ]);
+    const db = memory.db as unknown as ProspectionDb;
+    await expect(
+      pendingImportFilesHolding(db, "jean_dupont@clinique.test")
+    ).resolves.toEqual(["IMP-AAAAAAAAAAAA", "IMP-BBBBBBBBBBBB"]);
+    await expect(
+      pendingImportFilesHolding(db, "personne@clinique.test")
+    ).resolves.toEqual([]);
+  });
+
+  it("cherche aussi le domaine internationalisé écrit en Unicode", async () => {
+    memory.seed(prospImportFiles, [
+      {
+        reference: "IMP-AAAAAAAAAAAA",
+        kind: "contacts",
+        source_id: 1,
+        file_sha256: "a".repeat(64),
+        csv_text:
+          "source;établissement;email\nListe officielle;clinique-hélène.fr;direction@clinique-hélène.fr\n",
+        status: "uploaded",
+        uploaded_by: "admin:test",
+      },
+    ]);
+    await expect(
+      pendingImportFilesHolding(
+        memory.db as unknown as ProspectionDb,
+        `direction@${domainToASCII("clinique-hélène.fr")}`
+      )
+    ).resolves.toEqual(["IMP-AAAAAAAAAAAA"]);
+  });
+});
+
 describe("droits des personnes : export", () => {
   it("refuse l'export tant que le robot n'a pas répondu, ou quand il n'a pas pu lire la recherche", async () => {
+    robotAlive();
     memory.seed(prospRightsLookups, [
       {
         reference: "RGT-AAAAAAAAAAAA",
@@ -646,6 +913,103 @@ describe("droits des personnes : export", () => {
       code: "PRECONDITION_FAILED",
       message: RIGHTS_LOOKUP_UNREADABLE_MESSAGE,
     });
+    expect(memory.rows(prospAuditLogs)).toHaveLength(0);
+  });
+
+  it("robot silencieux : la recherche attend son prochain passage, sans promettre une minute ; plus de relance automatique côté écran", async () => {
+    const lastBeat = new Date("2026-12-28T13:05:00Z");
+    robotMarks({ heartbeatAt: lastBeat });
+    memory.seed(prospRightsLookups, [
+      {
+        reference: "RGT-AAAAAAAAAAAA",
+        sealed_address: "v1.a.b.c",
+        requested_by: "admin:test",
+      },
+    ]);
+    const silent = rightsLookupSilentMessage(lastBeat.toISOString());
+    expect(silent).toBe(
+      "Le robot de prospection ne répond pas depuis le 28/12/2026 14:05 (heure de Paris) : sa réponse sur la liste d'exclusion viendra à son prochain passage, et l'export l'attend."
+    );
+    expect(silent).not.toContain("minute");
+    await expect(
+      caller().rights.lookupResult({ lookupReference: "RGT-AAAAAAAAAAAA" })
+    ).resolves.toEqual({
+      state: "en_cours",
+      suppressions: [],
+      unreadable: false,
+      robot: { presence: "silent", since: lastBeat.toISOString() },
+    });
+    expect(
+      await refusal(
+        caller().rights.export({
+          email: "a@clinique.test",
+          lookupReference: "RGT-AAAAAAAAAAAA",
+        })
+      )
+    ).toEqual({ code: "PRECONDITION_FAILED", message: silent });
+    expect(memory.rows(prospAuditLogs)).toHaveLength(0);
+  });
+
+  it("sans recherche RGT-…, l'export n'est permis qu'à un robot jamais vu", async () => {
+    for (const marks of [
+      { heartbeatAt: new Date() },
+      { heartbeatAt: new Date(Date.now() - 60 * MINUTE_MS) },
+    ]) {
+      robotMarks(marks);
+      expect(
+        await refusal(
+          caller().rights.export({
+            email: "a@clinique.test",
+            lookupReference: null,
+          })
+        )
+      ).toEqual({
+        code: "PRECONDITION_FAILED",
+        message: RIGHTS_LOOKUP_REQUIRED_MESSAGE,
+      });
+    }
+    expect(memory.rows(prospAuditLogs)).toHaveLength(0);
+  });
+
+  it("ligne d'état du robot absente : tenu pour silencieux, jamais pour jamais vu ; ni export sans sa liste d'exclusion, ni fichier de données accepté", async () => {
+    // 0007 pose la ligne ; seul un geste à la main l'enlève, et le robot peut alors tourner sans elle.
+    memory.rows(prospStatus).splice(0);
+    expect(
+      await refusal(
+        caller().rights.export({
+          email: "a@clinique.test",
+          lookupReference: null,
+        })
+      )
+    ).toEqual({
+      code: "PRECONDITION_FAILED",
+      message: RIGHTS_LOOKUP_REQUIRED_MESSAGE,
+    });
+    memory.seed(prospSources, [
+      {
+        reference: "SRC-AAAAAAAAAAAA",
+        name: "Liste officielle",
+        kind: "official_list",
+        public_label: "Liste officielle",
+        license_terms: "Licence ouverte",
+        terms_ok: true,
+        created_by: "admin:test",
+      },
+    ]);
+    expect(
+      await refusal(
+        caller().imports.upload({
+          kind: "establishments",
+          sourceReference: "SRC-AAAAAAAAAAAA",
+          csvText:
+            "source;nom;type;pays\nListe officielle;Clinique;clinique;FR\n",
+        })
+      )
+    ).toEqual({
+      code: "PRECONDITION_FAILED",
+      message: importRobotAbsentMessage("silent", null),
+    });
+    expect(memory.rows(prospImportFiles)).toHaveLength(0);
     expect(memory.rows(prospAuditLogs)).toHaveLength(0);
   });
 });
@@ -1077,6 +1441,132 @@ describe("export du journal", () => {
     const secondLines = second.content.trimEnd().split("\r\n");
     expect(secondLines.at(-2)).toBe(
       `"export partiel";"rangs 5001 à 5003 sur 5003";"dernière partie"`
+    );
+  });
+});
+
+describe("saisie refusée : un message en français, jamais le JSON de zod (D3-01)", () => {
+  const settings = (input: Record<string, unknown>) =>
+    caller().control.setSettings(
+      input as Parameters<
+        ReturnType<typeof caller>["control"]["setSettings"]
+      >[0]
+    );
+
+  it("réglages et plafonds : chaque borne dit la sienne", async () => {
+    expect(await shownMessage(settings({ maxPagesPerEstablishment: 20 }))).toBe(
+      "Pages lues par établissement : un nombre entier entre 1 et 10."
+    );
+    expect(await shownMessage(settings({ silenceMarginMinutes: 15 }))).toBe(
+      `Marge de silence du séquenceur : un nombre entier de minutes, entre 30 et ${(2880).toLocaleString("fr-FR")} (48 heures).`
+    );
+    expect(await shownMessage(settings({ infoDeadlineDays: 2.5 }))).toBe(
+      "Délai d'information : un nombre entier de jours, entre 1 et 30."
+    );
+    expect(
+      await shownMessage(
+        settings({
+          sequencerSendWindow: { days: [], start: "09:00", end: "18:00" },
+        })
+      )
+    ).toBe("Fenêtre d'envoi : cochez au moins un jour.");
+    expect(
+      await shownMessage(
+        settings({
+          sequencerSendWindow: { days: [1, 2], start: "19:00", end: "08:00" },
+        })
+      )
+    ).toBe(
+      "Fenêtre d'envoi : l'heure de fin doit venir après l'heure de début."
+    );
+    expect(
+      await shownMessage(
+        caller().control.setCaps({
+          monthlyCapCents: 0,
+          dailyCapCents: 0,
+          establishmentCapCents: 0,
+          softCapPercent: 40,
+        })
+      )
+    ).toBe("Seuil d'alerte : un pourcentage entier entre 50 et 100.");
+    expect(
+      await shownMessage(
+        caller().control.setCaps({
+          monthlyCapCents: 150_000_000,
+          dailyCapCents: 0,
+          establishmentCapCents: 0,
+          softCapPercent: 80,
+        })
+      )
+    ).toBe(
+      `Plafond du mois : un montant entre 0 et ${(1_000_000).toLocaleString("fr-FR")} €.`
+    );
+    expect(memory.statements).toHaveLength(0);
+  });
+
+  it("pays, référence d'un message de contact, levée sans confirmation : le message du schéma seul", async () => {
+    expect(
+      await shownMessage(
+        caller().countries.addVersion({
+          jurisdiction: "FRANCE",
+          status: "to_review",
+          b2bEmailRegime: "unknown_block",
+          genericEmailAllowed: false,
+          namesAllowed: false,
+          legalNote: "Note de l'avocat sur ce pays.",
+        })
+      )
+    ).toBe(
+      "Pays invalide : un code de deux lettres (FR), suivi au besoin d'une région (AE-DIFC)."
+    );
+    expect(
+      await shownMessage(
+        caller().oppositions.fromContactMessage({ trackingId: "C_123 45" })
+      )
+    ).toBe(
+      "Référence invalide : lettres, chiffres et tirets seulement, 40 caractères au plus."
+    );
+    expect(
+      await shownMessage(
+        caller().control.lift({
+          reason: "Incident résolu, reprise.",
+          confirmed: false as true,
+        })
+      )
+    ).toBe("Cochez la case de confirmation de la levée de l'arrêt.");
+    expect(
+      await shownMessage(caller().control.stop({ reason: "x".repeat(501) }))
+    ).toBe("Motif trop long (500 caractères au plus).");
+    expect(memory.statements).toHaveLength(0);
+  });
+
+  it("une valeur que le formulaire n'envoie jamais (champ absent, choix inconnu) : « Saisie refusée : … » en français", async () => {
+    for (const promise of [
+      caller().control.stop({} as { reason: string }),
+      caller().sources.add({
+        name: "Annuaire",
+        kind: "catalogue" as "official_list",
+        publicLabel: "Annuaire public",
+        licenseTerms: "Licence ouverte",
+      }),
+    ]) {
+      const message = await shownMessage(promise);
+      expect(message).toBe(INVALID_INPUT_MESSAGE);
+      expect(message).not.toMatch(/^\[|Invalid|Too (big|small)|expected/);
+    }
+  });
+});
+
+describe("refus d'une adresse aussi connue comme patient : le début que l'onglet reconnaît (D3-07)", () => {
+  it("chaque refus que le propriétaire peut lever commence par PATIENT_REFUSAL_PREFIX ; celui d'un fichier de contacts, qu'il ne lève pas, non", () => {
+    expect(
+      PATIENT_OVERRIDE_REQUIRED_MESSAGE.startsWith(PATIENT_REFUSAL_PREFIX)
+    ).toBe(true);
+    expect(
+      patientOppositionsMessage([2, 5]).startsWith(PATIENT_REFUSAL_PREFIX)
+    ).toBe(true);
+    expect(patientContactsMessage([2]).startsWith(PATIENT_REFUSAL_PREFIX)).toBe(
+      false
     );
   });
 });
