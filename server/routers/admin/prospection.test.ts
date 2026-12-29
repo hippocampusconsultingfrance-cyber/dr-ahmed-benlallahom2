@@ -970,6 +970,48 @@ describe("droits des personnes : export", () => {
     }
     expect(memory.rows(prospAuditLogs)).toHaveLength(0);
   });
+
+  it("ligne d'état du robot absente : tenu pour silencieux, jamais pour jamais vu ; ni export sans sa liste d'exclusion, ni fichier de données accepté", async () => {
+    // 0007 pose la ligne ; seul un geste à la main l'enlève, et le robot peut alors tourner sans elle.
+    memory.rows(prospStatus).splice(0);
+    expect(
+      await refusal(
+        caller().rights.export({
+          email: "a@clinique.test",
+          lookupReference: null,
+        })
+      )
+    ).toEqual({
+      code: "PRECONDITION_FAILED",
+      message: RIGHTS_LOOKUP_REQUIRED_MESSAGE,
+    });
+    memory.seed(prospSources, [
+      {
+        reference: "SRC-AAAAAAAAAAAA",
+        name: "Liste officielle",
+        kind: "official_list",
+        public_label: "Liste officielle",
+        license_terms: "Licence ouverte",
+        terms_ok: true,
+        created_by: "admin:test",
+      },
+    ]);
+    expect(
+      await refusal(
+        caller().imports.upload({
+          kind: "establishments",
+          sourceReference: "SRC-AAAAAAAAAAAA",
+          csvText:
+            "source;nom;type;pays\nListe officielle;Clinique;clinique;FR\n",
+        })
+      )
+    ).toEqual({
+      code: "PRECONDITION_FAILED",
+      message: importRobotAbsentMessage("silent", null),
+    });
+    expect(memory.rows(prospImportFiles)).toHaveLength(0);
+    expect(memory.rows(prospAuditLogs)).toHaveLength(0);
+  });
 });
 
 describe("droits des personnes : effacement", () => {

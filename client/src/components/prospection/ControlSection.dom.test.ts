@@ -9,7 +9,10 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ROBOT_NOT_IN_SERVICE_NOTICE } from "@shared/prospection/labels";
+import {
+  KEEP_STOP_UNTIL_IN_SERVICE_NOTICE,
+  ROBOT_NOT_IN_SERVICE_NOTICE,
+} from "@shared/prospection/labels";
 
 // Le pilotage de l'onglet Prospection monté par React dans un DOM, avec un
 // faux tRPC : il ne dit jamais « La prospection tourne. » quand le robot
@@ -290,10 +293,17 @@ describe("levée de l'arrêt avant la mise en service du robot", () => {
     fireEvent.click(screen.getByRole("button", { name: "Lever l'arrêt" }));
   };
 
-  it("robot jamais vu : le formulaire avertit et renvoie à la liste de contrôle du runbook ; le message de levée ne promet rien", async () => {
+  it("robot jamais vu : le formulaire dit d'abord, en clair, de ne pas lever l'arrêt, avertit et renvoie à la liste de contrôle du runbook ; le message de levée ne promet rien", async () => {
     mount(NEVER_SEEN, STOPPED);
 
     const warning = screen.getByText(/Le robot n'est pas encore en service/);
+    // La consigne, sans chemin du dépôt, en tête de l'avertissement.
+    const instruction = screen.getByText(KEEP_STOP_UNTIL_IN_SERVICE_NOTICE);
+    expect(instruction.parentElement).toBe(warning);
+    expect(
+      warning.textContent?.startsWith(KEEP_STOP_UNTIL_IN_SERVICE_NOTICE)
+    ).toBe(true);
+    expect(instruction.textContent).not.toContain("docs/");
     expect(warning.textContent).toContain(
       "Avant de lever, suivez la « Liste de contrôle du séquenceur (avant la première levée) » de docs/robot/EXPLOITATION.md."
     );
@@ -317,6 +327,7 @@ describe("levée de l'arrêt avant la mise en service du robot", () => {
     expect(
       screen.queryByText(/Le robot n'est pas encore en service/)
     ).toBeNull();
+    expect(screen.queryByText(KEEP_STOP_UNTIL_IN_SERVICE_NOTICE)).toBeNull();
     lift();
     await waitFor(() =>
       expect(view.toasts).toEqual([

@@ -1,7 +1,10 @@
 import { Link } from "wouter";
 import { trpc } from "@/lib/trpc";
 import { adminPath } from "@shared/adminTabs";
-import { ROBOT_NOT_IN_SERVICE_NOTICE } from "@shared/prospection/labels";
+import {
+  KEEP_STOP_UNTIL_IN_SERVICE_NOTICE,
+  ROBOT_NOT_IN_SERVICE_NOTICE,
+} from "@shared/prospection/labels";
 import {
   HEARTBEAT_SILENT_MS,
   robotMarkTime,
@@ -40,7 +43,8 @@ function silentText(heartbeatAt: unknown, dailyAt: unknown, now: number) {
  * du robot est celui du bilan quotidien (shared/prospection/robotPresence.ts) :
  * jamais vu, une seule ligne neutre, et ni l'arrêt posé à l'installation ni
  * les oppositions qui attendent son premier démarrage ne sont urgents ;
- * silencieux, une ligne urgente.
+ * l'arrêt posé est suivi de la consigne de ne pas le lever avant le
+ * déploiement ; silencieux, une ligne urgente.
  */
 export default function ProspectionAttentionPanel() {
   const { data, error, isLoading } =
@@ -79,6 +83,9 @@ export default function ProspectionAttentionPanel() {
       // Robot jamais vu : l'arrêt posé à l'installation, rien ne peut tourner.
       urgent: !neverSeen,
     });
+  // Le motif posé par 0007 dit « à lever par le propriétaire » : pas avant que le robot soit déployé.
+  if (data.stop?.active && neverSeen)
+    items.push({ key: "stop-keep", text: KEEP_STOP_UNTIL_IN_SERVICE_NOTICE });
   if (neverSeen)
     items.push({ key: "robot", text: ROBOT_NOT_IN_SERVICE_NOTICE });
   else if (presence === "silent")

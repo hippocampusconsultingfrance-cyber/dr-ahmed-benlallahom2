@@ -23,9 +23,11 @@ import {
 // Les constats de la prospection jusqu'au propriétaire : la vraie route du
 // cron security-posture lit l'état de la prospection (summary.ts, une
 // lecture bornée), le passe à la revue de sécurité, qui les met à la fin du
-// « Bilan quotidien de sécurité » envoyé par notifyOwner, suivis de la tête
-// du journal, qui ne fait jamais partir l'email seule ; la conservation des
-// données tourne ensuite, même quand cette lecture échoue. La base du site
+// « Bilan quotidien de sécurité » envoyé par notifyOwner : la tête du
+// journal relevée par le robot en est un, qui fait partir l'email chaque
+// jour ; tant qu'il n'en a relevé aucune, la tête actuelle les suit, sans
+// jamais faire partir l'email seule ; la conservation des données tourne
+// ensuite, même quand cette lecture échoue. La base du site
 // est la base en mémoire des autres tests, et la lecture de la prospection,
 // un lot dont la réponse est posée par chaque test.
 
@@ -37,7 +39,9 @@ type StatusRow = {
   daily_at: Date | null;
   findings: unknown[];
   chain_head: string | null;
+  live_head: string | null;
   general_stop: boolean | null;
+  open_alerts: boolean;
 };
 
 const state = vi.hoisted(() => {
@@ -108,7 +112,9 @@ const NEVER_SEEN: StatusRow = {
   daily_at: null,
   findings: [],
   chain_head: null,
+  live_head: null,
   general_stop: true,
+  open_alerts: false,
 };
 
 /** Un événement de sécurité à gravité élevée : un constat du site, qui fait partir le bilan. */
@@ -189,7 +195,7 @@ describe("bilan quotidien de sécurité : les constats de la prospection, de la 
   it("robot jamais vu sous l'arrêt général, une ligne au journal : l'ancre seule ne fait pas partir l'email", async () => {
     state.prospection.status = {
       ...NEVER_SEEN,
-      chain_head: "0123456789abcdef",
+      live_head: "0123456789abcdef",
     };
 
     await runSecurityPosture();
@@ -202,7 +208,7 @@ describe("bilan quotidien de sécurité : les constats de la prospection, de la 
     seedSiteFinding();
     state.prospection.status = {
       ...NEVER_SEEN,
-      chain_head: "0123456789abcdef",
+      live_head: "0123456789abcdef",
     };
 
     await runSecurityPosture();
@@ -220,7 +226,7 @@ describe("bilan quotidien de sécurité : les constats de la prospection, de la 
     state.prospection.status = {
       ...NEVER_SEEN,
       general_stop: false,
-      chain_head: "0123456789abcdef",
+      live_head: "0123456789abcdef",
     };
 
     await runSecurityPosture();
@@ -236,7 +242,7 @@ describe("bilan quotidien de sécurité : les constats de la prospection, de la 
     state.prospection.status = {
       ...NEVER_SEEN,
       // La tête actuelle du journal, lue faute de relevé par la passe quotidienne.
-      chain_head: "0123456789abcdef",
+      live_head: "0123456789abcdef",
     };
     state.prospection.inbox = {
       pending: 1,
@@ -262,7 +268,7 @@ describe("bilan quotidien de sécurité : les constats de la prospection, de la 
     state.prospection.status = {
       ...NEVER_SEEN,
       general_stop: false,
-      chain_head: "0123456789abcdef",
+      live_head: "0123456789abcdef",
     };
     state.prospection.inbox = {
       pending: 1,
@@ -282,13 +288,34 @@ describe("bilan quotidien de sécurité : les constats de la prospection, de la 
     ]);
   });
 
-  it("robot en service : la même attente de 8 jours part en URGENT", async () => {
+  it("robot en service, aucun constat du site ni du robot : la tête relevée par la passe quotidienne fait partir l'email chaque jour", async () => {
     state.prospection.status = {
       heartbeat_at: new Date(Date.now() - 60_000),
       daily_at: new Date(Date.now() - 3_600_000),
       findings: [],
       chain_head: "fedcba9876543210",
+      // Le journal a avancé depuis la passe : c'est la tête relevée qui part, pas la tête actuelle.
+      live_head: "0123456789abcdef",
       general_stop: false,
+      open_alerts: false,
+    };
+
+    const result = await runSecurityPosture();
+
+    expect(result.status).toBe(200);
+    expect(emailedFindings()).toEqual([chainHeadFinding("fedcba9876543210")]);
+    expect(state.retention).toHaveBeenCalledTimes(1);
+  });
+
+  it("robot en service : la même attente de 8 jours part en URGENT, après la tête relevée", async () => {
+    state.prospection.status = {
+      heartbeat_at: new Date(Date.now() - 60_000),
+      daily_at: new Date(Date.now() - 3_600_000),
+      findings: [],
+      chain_head: "fedcba9876543210",
+      live_head: "fedcba9876543210",
+      general_stop: false,
+      open_alerts: false,
     };
     state.prospection.inbox = {
       pending: 1,
@@ -298,9 +325,18 @@ describe("bilan quotidien de sécurité : les constats de la prospection, de la 
     await runSecurityPosture();
 
     expect(emailedFindings()).toEqual([
-      "URGENT Prospection : 1 opposition transmise par le site en attente depuis 8 jours.",
       chainHeadFinding("fedcba9876543210"),
+      "URGENT Prospection : 1 opposition transmise par le site en attente depuis 8 jours.",
     ]);
+  });
+
+  it("robot jamais vu sous l'arrêt général, une alerte du robot ouverte (déployé, il refuse de démarrer) : « robot jamais vu » part", async () => {
+    state.prospection.status = { ...NEVER_SEEN, open_alerts: true };
+
+    await runSecurityPosture();
+
+    expect(emailedFindings()).toEqual([ROBOT_NEVER_SEEN_FINDING]);
+    expect(state.retention).toHaveBeenCalledTimes(1);
   });
 
   it("lecture de la prospection refusée : « état illisible » dans le bilan, et la conservation tourne quand même", async () => {

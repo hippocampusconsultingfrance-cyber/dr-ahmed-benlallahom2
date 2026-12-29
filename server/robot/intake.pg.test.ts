@@ -19,6 +19,7 @@ import {
 } from "../exclusionHandoff";
 import {
   liftProspectionStop,
+  resolveAlert,
   setProspectionCaps,
   setProspectionSettings,
   stopProspection,
@@ -66,6 +67,7 @@ import {
   ROBOT_NEVER_SEEN_FINDING,
   STATUS_UNREADABLE_FINDING,
 } from "../../shared/prospection/labels";
+import { raiseAlert } from "./db/alerts";
 import { createRobotDb, type RobotDb } from "./db/client";
 import { readGuard } from "./db/guard";
 import { fingerprint } from "./exclusion";
@@ -833,7 +835,7 @@ describePg(
       });
 
       it.each(["site", "owner"] as const)(
-        "robot jamais passé : la tête actuelle du journal sert d'ancre au bilan et à l'onglet, puis celle relevée par la passe quotidienne (%s)",
+        "robot jamais passé : la tête actuelle du journal sert d'ancre au bilan et à l'onglet ; une alerte ouverte fait dire « jamais vu » sous l'arrêt ; puis la tête relevée par la passe quotidienne est un constat (%s)",
         async role => {
           const env = await freshDatabase();
           const { t, fx, owner } = env;
@@ -883,7 +885,35 @@ describePg(
             []
           );
 
-          // La passe quotidienne relève sa tête : c'est elle qui part, même quand le journal avance ensuite.
+          // Robot déployé qui refuse de démarrer (rôle refusé, avant tout battement) : son alerte ouverte
+          // fait partir « robot jamais vu » sous l'arrêt ; close, il se tait. L'alerte de l'arrêt général,
+          // ouverte par l'arrêt ci-dessus, ne compte pas.
+          expect(
+            await fx.rows(
+              t.superuser,
+              "SELECT kind FROM prospection.prosp_alerts WHERE resolved_at IS NULL"
+            )
+          ).toEqual([{ kind: "general_stop" }]);
+          await raiseAlert(env.robotDb, {
+            kind: "role_check_failed",
+            dedupeKey: "role_check_failed",
+            details: { codes: "role_superuser" },
+          });
+          expect((await readProspectionFindings(new Date())).findings).toEqual([
+            ROBOT_NEVER_SEEN_FINDING,
+          ]);
+          const { reference: refusedStart } = await fx.one<{
+            reference: string;
+          }>(
+            t.superuser,
+            "SELECT reference FROM prospection.prosp_alerts WHERE kind = 'role_check_failed' AND resolved_at IS NULL"
+          );
+          await resolveAlert(owner, { openId: OWNER, reference: refusedStart });
+          expect((await readProspectionFindings(new Date())).findings).toEqual(
+            []
+          );
+
+          // La passe quotidienne relève sa tête : c'est un constat, qui part chaque jour, même quand le journal avance ensuite.
           const robot = robotOn(t);
           await robot.pass("tick");
           await robot.pass("daily");
@@ -902,8 +932,9 @@ describePg(
           const { findings, anchor } = await readProspectionFindings(
             new Date()
           );
-          expect(anchor).toBe(chainHeadFinding(relayed));
-          expect(anchor).not.toBe(chainHeadFinding(await liveHead()));
+          expect(findings).toContain(chainHeadFinding(relayed));
+          expect(findings).not.toContain(chainHeadFinding(await liveHead()));
+          expect(anchor).toBeNull();
           expect(findings).not.toContain(ROBOT_NEVER_SEEN_FINDING);
           expect(
             (await readProspectionStatus(db, { isOwner: true })).robot.chainHead
@@ -930,9 +961,11 @@ describePg(
             /^Prospection : arrêt général/.test(finding)
           )
         ).toBe(true);
-        expect(quiet.anchor).toMatch(
+        // La tête relevée par la passe quotidienne est le dernier constat (le bilan part chaque jour) ; pas d'ancre.
+        expect(quiet.findings.at(-1)).toMatch(
           /^Prospection : tête de la chaîne du journal [0-9a-f]{16}\.$/
         );
+        expect(quiet.anchor).toBeNull();
         // Deux oppositions transmises que le robot n'a pas encore reprises : 2 h et 8 jours.
         for (const value of ["un@clinique-bilan.fr", "deux@clinique-bilan.fr"])
           await addOpposition(owner, {
@@ -1474,6 +1507,115 @@ describePg(
               refusalSummary: { import_cancelled: 1 },
             }),
           ])
+        );
+        expect(
+          await fx.one<{ verified: number | null }>(
+            t.superuser,
+            "SELECT prospection.verify_audit_chain() AS verified"
+          )
+        ).toEqual({ verified: null });
+      });
+
+      it("« Annuler le dépôt » entre sa lecture du fichier et son écriture : le robot l'a pris, ou une autre annulation est passée ; rien n'est changé, aucune ligne de journal de plus", async () => {
+        const { t, fx, owner, robotDb } = env;
+        const csvText = (name: string) =>
+          `source;nom;type;pays\nListe officielle de test;${name};clinique;FR\n`;
+        const refusedLines = async (reference: string) =>
+          (await journal(fx, t, "import_refused")).filter(
+            line => line.entity_ref === reference
+          );
+        /**
+         * Le rôle propriétaire dont le prochain lot, l'écriture de cancelImport
+         * après sa lecture du fichier, n'est envoyé qu'une fois `meanwhile`
+         * passé : l'entrelacement est le même à chaque fois.
+         */
+        const racedBy = (meanwhile: () => Promise<unknown>) => {
+          let armed = true;
+          return new Proxy(owner, {
+            get(target, property, receiver) {
+              if (property !== "batch" || !armed)
+                return Reflect.get(target, property, receiver);
+              armed = false;
+              return async (queries: unknown) => {
+                await meanwhile();
+                return target.batch(queries as never);
+              };
+            },
+          });
+        };
+
+        // Conditions de la source vérifiées (comme l'a fait le premier cas) : ce cas tient seul.
+        await reviewSourceTerms(owner, {
+          openId: OWNER,
+          reference: source,
+          termsOk: true,
+        });
+
+        // Le robot prend le fichier (la première instruction de processDataImport, sous son rôle)
+        // juste après la lecture de cancelImport : le fichier reste au robot, texte compris.
+        const claimedText = csvText("Clinique prise pendant l'annulation");
+        const { reference: claimed } = await upload(
+          "establishments",
+          claimedText
+        );
+        const claimedByRobot = racedBy(() =>
+          robotDb.execute(sql`
+            UPDATE prospection.prosp_import_files SET status = 'processing'
+            WHERE reference = ${claimed} AND kind IN ('establishments', 'contacts')
+              AND status IN ('uploaded', 'processing')
+            RETURNING id`)
+        );
+        expect(
+          await refusal(
+            cancelImport(claimedByRobot, { openId: OWNER, reference: claimed })
+          )
+        ).toEqual({
+          code: "CONFLICT",
+          message: IMPORT_NOT_CANCELLABLE_MESSAGE,
+        });
+        expect(await file(claimed)).toMatchObject({
+          status: "processing",
+          csv_text: claimedText,
+          refusal_summary: {},
+        });
+        expect(await refusedLines(claimed)).toEqual([]);
+
+        // Une autre annulation passe entre la lecture et l'écriture : une seule ligne de journal, la sienne.
+        const { reference: twice } = await upload(
+          "establishments",
+          csvText("Clinique annulée deux fois")
+        );
+        const cancelledMeanwhile = racedBy(() =>
+          cancelImport(owner, { openId: OWNER, reference: twice })
+        );
+        expect(
+          await refusal(
+            cancelImport(cancelledMeanwhile, {
+              openId: OWNER,
+              reference: twice,
+            })
+          )
+        ).toEqual({
+          code: "CONFLICT",
+          message: IMPORT_NOT_CANCELLABLE_MESSAGE,
+        });
+        expect(await file(twice)).toMatchObject({
+          status: "refused",
+          csv_text: null,
+          refusal_summary: { import_cancelled: 1 },
+        });
+        expect(await refusedLines(twice)).toEqual([
+          {
+            actor_kind: "admin",
+            entity_ref: twice,
+            metadata: { kind: "establishments", code: "import_cancelled" },
+          },
+        ]);
+
+        // Le fichier pris reste au robot ; le test le referme pour les cas suivants.
+        await t.superuser.query(
+          "UPDATE prospection.prosp_import_files SET status = 'refused', csv_text = NULL WHERE reference = $1",
+          [claimed]
         );
         expect(
           await fx.one<{ verified: number | null }>(

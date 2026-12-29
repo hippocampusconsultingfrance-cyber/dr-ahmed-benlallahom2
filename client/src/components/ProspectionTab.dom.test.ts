@@ -1,7 +1,15 @@
 // @vitest-environment happy-dom
 import { createElement } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, render, screen, within } from "@testing-library/react";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
+import { toast } from "sonner";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   importsRobotAbsentNotice,
@@ -265,6 +273,11 @@ describe("l'état de la production : installé, arrêt posé, plafonds à 0, rob
       "« Liste de contrôle du séquenceur (avant la première levée) »"
     );
     expect(
+      within(control).getByText(
+        "Ne levez pas l'arrêt général tant que le robot n'est pas déployé et affiché « En service » : il doit démarrer arrêté."
+      )
+    ).toBeTruthy();
+    expect(
       within(control).getByText("Dépense IA du mois").nextElementSibling
         ?.textContent
     ).toMatch(/^0,00\s€ sur 0,00\s€$/);
@@ -334,6 +347,42 @@ describe("l'état de la production : installé, arrêt posé, plafonds à 0, rob
       ).textContent
     ).toContain("0123456789abcdef");
     expect(container.textContent).not.toContain("une minute");
+  });
+});
+
+describe("ajout d'une opposition : ce que dit la confirmation selon l'état du robot", () => {
+  const add = async () => {
+    const oppositions = section("Oppositions");
+    fireEvent.change(within(oppositions).getByLabelText("Adresse ou domaine"), {
+      target: { value: "direction@clinique-exemple.fr" },
+    });
+    fireEvent.click(
+      within(oppositions).getByRole("button", {
+        name: "Ajouter une opposition",
+      })
+    );
+    await waitFor(() => expect(vi.mocked(toast.success)).toHaveBeenCalled());
+    return vi.mocked(toast.success).mock.calls.map(([text]) => text);
+  };
+  beforeEach(() => {
+    vi.mocked(toast.success).mockClear();
+  });
+
+  it("robot jamais vu : inscrite à son premier passage, après sa mise en service", async () => {
+    await mounted();
+
+    expect(await add()).toEqual([
+      "Opposition transmise au robot : elle sera inscrite et transmise au séquenceur à son premier passage, après sa mise en service.",
+    ]);
+  });
+
+  it("robot en service : au prochain passage", async () => {
+    view.queries = aliveState();
+    await mounted();
+
+    expect(await add()).toEqual([
+      "Opposition transmise au robot : elle sera inscrite et transmise au séquenceur au prochain passage.",
+    ]);
   });
 });
 

@@ -149,18 +149,20 @@ expressément.
   données du patient effacées (RGPD) » et quittent « À traiter » ;
   « Renvoyer » ne relance plus que vos propres alertes. Un remboursement
   fait ensuite dans Stripe n’écrit pas au patient, et votre alerte le dit.
-- **Demandes RGPD** : gardées 1 an après leur traitement complet comme
-  preuve du traitement (registre des traitements, politique de
-  confidentialité), puis supprimées automatiquement. Le traitement d’une
-  demande d’opposition, d’effacement, de limitation ou de retrait du
-  consentement venant d’une adresse professionnelle n’est complet qu’une
-  fois l’opposition transmise au robot de prospection (§ 6) : tant qu’elle
-  n’est ni transmise ni refusée, elle est gardée, même close et même après
-  un an ; une fois transmise, elle part au terme de son année, comptée
-  depuis sa clôture. Ne refuser que ce qui est réellement refusé (§ 2,
-  étape 5). Une demande d’une adresse connue comme patient (rien n’est
-  transmis d’office, § 6) ou d’une adresse dans un format que le robot
-  refuse part un an après sa clôture, comme les autres.
+- **Demandes RGPD** : gardées comme preuve du traitement (registre des
+  traitements, politique de confidentialité), puis supprimées
+  automatiquement la nuit qui suit le premier anniversaire de leur clôture
+  (réponse ou refus). Une demande d’opposition, d’effacement, de limitation
+  ou de retrait du consentement venant d’une adresse professionnelle, non
+  refusée, n’est pas supprimée avant d’avoir été transmise, scellée, au
+  robot de prospection (§ 6), qui l’inscrit dans sa liste d’exclusion à son
+  passage suivant : tant qu’elle ne l’est pas, elle est gardée, même close
+  et même après un an ; une fois transmise, elle part la nuit suivante si
+  son année est passée. Soit : 1 an après sa clôture, et pas avant sa
+  transmission. Ne refuser que ce qui est réellement refusé (§ 2, étape 5).
+  Une demande d’une adresse connue comme patient (rien n’est transmis
+  d’office, § 6) ou d’une adresse dans un format que le robot refuse part
+  un an après sa clôture, comme les autres.
 - **Empreinte d’une personne qui s’est opposée** : la liste d’exclusion de la
   prospection garde une empreinte de son adresse (jamais l’adresse), sans
   limite de durée, pour ne plus jamais la prospecter.
@@ -212,6 +214,8 @@ demande close part au bout d’un an. Si la lecture de la prospection échoue
 pour une autre raison, aucune demande close n’est supprimée cette nuit-là
 (`gdprRequestsSkipped`, résumé incomplet, code de l’erreur seul au
 journal) ; les autres durées s’appliquent, et la nuit suivante réessaie.
+La tâche répond alors en échec (`gdpr_request_purge_skipped`) : sa
+surveillance externe prévient le propriétaire dès cette nuit-là.
 
 Le recrutement a sa propre tâche (`recruitment-retention`) : 2 ans après la
 dernière activité du candidat.
@@ -297,12 +301,15 @@ fichier encore « Déposé » s’annule depuis la section « Sources et imports
 importé. Tant que le robot n’est pas en service, le site refuse ces
 fichiers ; mais il les a acceptés du 2026-12-28 (mise en production du
 schéma) jusqu’à la version qui les refuse (son formulaire d’import le
-dit). Une fois, après le déploiement de cette version : ouvrir « Sources
-et imports » et annuler (**Annuler le dépôt**) tout fichier
-d’établissements, de contacts ou d’oppositions encore « Déposé ». Déposé
-avant cette version, il ne sera pas traité avant le robot et garde ses
-adresses en clair ; une opposition qu’il portait se ressaisit avec
-« Ajouter une opposition », qui part scellée.
+dit). Déposé avant cette version, un fichier ne sera pas traité avant le
+robot et garde ses adresses en clair. Une fois, après le déploiement de
+cette version : ouvrir « Sources et imports » et annuler (**Annuler le
+dépôt**) tout fichier d’établissements ou de contacts encore « Déposé ».
+Pour un fichier d’oppositions encore « Déposé » : retrouvez d’abord le
+fichier d’origine sur votre poste (le site ne montre jamais son contenu)
+et ressaisissez chaque opposition avec « Ajouter une opposition », qui
+part scellée ; n’annulez le dépôt qu’ensuite. Sans le fichier d’origine,
+ne l’annulez pas : il sera traité par le robot à sa mise en service.
 
 **Effacement : « Effacer ».** Dans « Droits des personnes », **Effacer**
 (case de confirmation, référence `G…` de la demande, facultative mais de la

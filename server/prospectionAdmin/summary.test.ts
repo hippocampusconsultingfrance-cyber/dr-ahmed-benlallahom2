@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { STATUS_FINDING_CODES } from "../../shared/prospection/constants";
 import {
+  chainHeadFinding,
   DAILY_NEVER_RUN_FINDING,
   pendingOppositionsFinding,
   ROBOT_NEVER_SEEN_FINDING,
@@ -19,7 +20,9 @@ import { prospectionFindings, readProspectionFindings } from "./summary";
  * une lecture bornée à 2 s ; jamais une adresse ; schéma absent ou base
  * absente : aucun constat ; toute autre erreur, ou le délai dépassé :
  * « état illisible ». Robot jamais vu sous l'arrêt général : pas de
- * constat « jamais vu » ; la tête du journal est une ancre, à part.
+ * constat « jamais vu », sauf alerte ouverte. La tête relevée par la passe
+ * quotidienne est un constat (le bilan part chaque jour) ; la tête actuelle,
+ * faute de relevé, est une ancre, à part.
  */
 
 const NOW = new Date("2026-12-25T08:00:00Z");
@@ -30,7 +33,9 @@ const fresh = {
   daily_at: minutesAgo(60),
   findings: [] as unknown,
   chain_head: null as string | null,
+  live_head: null as string | null,
   general_stop: false as unknown,
+  open_alerts: false as unknown,
 };
 /** prosp_status et prosp_settings tels que 0007 les pose, et que la production les garde : jamais vu, à l'arrêt. */
 const installed = {
@@ -39,7 +44,7 @@ const installed = {
   daily_at: null,
   general_stop: true,
 };
-/** Les seuls constats (sans l'ancre du journal). */
+/** Les seuls constats (sans l'ancre du journal, la tête actuelle). */
 const findingsOf = (...args: Parameters<typeof prospectionFindings>) =>
   prospectionFindings(...args).findings;
 
@@ -81,22 +86,21 @@ describe("constats de la prospection pour le bilan quotidien", () => {
           { code: "inconnu@exemple.fr" },
         ],
         chain_head: "0123456789abcdef0123",
+        live_head: "fedcba9876543210",
       },
       { pending: 0, oldest: null },
       NOW
     );
-    expect(findings.length).toBeGreaterThanOrEqual(7);
+    expect(findings.length).toBeGreaterThanOrEqual(8);
     for (const finding of findings) {
       expect(finding.startsWith("Prospection :")).toBe(true);
       expect(finding).not.toContain("@");
     }
-    // La tête du journal est l'ancre, à part des constats : elle ne fait jamais partir le bilan seule.
-    expect(anchor).toBe(
+    // La tête relevée par la passe quotidienne est un constat, après ceux de l'état précalculé ; pas d'ancre.
+    expect(findings.at(-1)).toBe(
       "Prospection : tête de la chaîne du journal 0123456789abcdef."
     );
-    expect(
-      findings.some(finding => finding.includes("tête de la chaîne"))
-    ).toBe(false);
+    expect(anchor).toBeNull();
     expect(findings.some(finding => finding.includes("arrêt général"))).toBe(
       true
     );
@@ -178,6 +182,66 @@ describe("constats de la prospection pour le bilan quotidien", () => {
     expect(
       findingsOf({ ...fresh, general_stop: true }, undefined, NOW)
     ).toEqual([]);
+  });
+
+  it("robot jamais vu sous l'arrêt général, une alerte ouverte (robot déployé qui refuse de démarrer) : le constat part quand même", () => {
+    expect(
+      prospectionFindings(
+        { ...installed, open_alerts: true, live_head: "fedcba9876543210" },
+        { pending: 0, oldest: null },
+        NOW
+      )
+    ).toEqual({
+      findings: [ROBOT_NEVER_SEEN_FINDING],
+      anchor: chainHeadFinding("fedcba9876543210"),
+    });
+    // Sans alerte ouverte, rien ; une alerte ouverte ne change rien pour un robot déjà vu.
+    expect(
+      findingsOf({ ...installed, open_alerts: false }, undefined, NOW)
+    ).toEqual([]);
+    expect(
+      findingsOf(
+        { ...fresh, general_stop: true, open_alerts: true },
+        undefined,
+        NOW
+      )
+    ).toEqual([]);
+  });
+
+  it("robot en service, aucun constat : la tête relevée par la passe quotidienne part seule, chaque jour (contrôle d'ancrage)", () => {
+    expect(
+      prospectionFindings(
+        {
+          ...fresh,
+          chain_head: "0123456789abcdef",
+          live_head: "fedcba9876543210",
+        },
+        { pending: 0, oldest: null },
+        NOW
+      )
+    ).toEqual({
+      findings: [chainHeadFinding("0123456789abcdef")],
+      anchor: null,
+    });
+    // Robot silencieux : le silence, puis la tête relevée, puis l'attente (l'ordre des constats d'avant).
+    expect(
+      prospectionFindings(
+        {
+          ...fresh,
+          heartbeat_at: minutesAgo(3 * 60),
+          chain_head: "0123456789abcdef",
+        },
+        { pending: 1, oldest: minutesAgo(8 * 24 * 60) },
+        NOW
+      )
+    ).toEqual({
+      findings: [
+        "Prospection : robot silencieux depuis 3 h.",
+        chainHeadFinding("0123456789abcdef"),
+        "URGENT Prospection : 1 opposition transmise par le site en attente depuis 8 jours.",
+      ],
+      anchor: null,
+    });
   });
 
   it("a un libellé propre pour chaque code que le robot peut écrire", () => {
@@ -273,7 +337,7 @@ describe("constats de la prospection pour le bilan quotidien", () => {
   it("robot jamais vu : la tête actuelle du journal (lue faute de relevé) est l'ancre, à part des constats", () => {
     expect(
       prospectionFindings(
-        { ...installed, chain_head: "fedcba9876543210" },
+        { ...installed, live_head: "fedcba9876543210" },
         { pending: 0, oldest: null },
         NOW
       )
@@ -283,7 +347,7 @@ describe("constats de la prospection pour le bilan quotidien", () => {
     });
     expect(
       prospectionFindings(
-        { ...installed, general_stop: false, chain_head: "fedcba9876543210" },
+        { ...installed, general_stop: false, live_head: "fedcba9876543210" },
         { pending: 0, oldest: null },
         NOW
       )
@@ -301,24 +365,36 @@ describe("constats de la prospection pour le bilan quotidien", () => {
         statements = queries;
         return [
           [],
-          [{ ...fresh, chain_head: "abcdef0123456789" }],
+          [
+            {
+              ...fresh,
+              chain_head: "abcdef0123456789",
+              live_head: "0123456789abcdef",
+            },
+          ],
           [{ pending: 0, oldest: null }],
         ];
       },
     };
     await expect(readProspectionFindings(NOW)).resolves.toEqual({
-      findings: [],
-      anchor: "Prospection : tête de la chaîne du journal abcdef0123456789.",
+      findings: [
+        "Prospection : tête de la chaîne du journal abcdef0123456789.",
+      ],
+      anchor: null,
     });
     expect(statements).toHaveLength(3);
     expect(JSON.stringify(statements[0])).toContain("statement_timeout");
-    // Tête relevée par le robot, sinon la dernière empreinte du journal, et l'arrêt général : une seule instruction du lot.
+    // Tête relevée par le robot et dernière empreinte du journal à part, arrêt général et alertes ouvertes : une seule instruction du lot.
     const status = JSON.stringify(statements[1]);
-    expect(status).toContain("coalesce(s.chain_head");
+    expect(status).not.toContain("coalesce(s.chain_head");
+    expect(status).toContain("s.chain_head");
+    expect(status).toContain("AS live_head");
     expect(status).toContain("prospection.prosp_audit_logs");
     expect(status).not.toContain("prosp_audit_chain_head");
     expect(status).toContain("general_stop");
     expect(status).toContain("prospection.prosp_settings");
+    expect(status).toContain("prospection.prosp_alerts");
+    expect(status).toContain("AS open_alerts");
   });
 
   it("robot jamais vu : l'arrêt général lu dans le même lot décide du constat", async () => {
@@ -333,6 +409,12 @@ describe("constats de la prospection pour le bilan quotidien", () => {
       anchor: null,
     });
     answer.status = { ...installed, general_stop: false };
+    await expect(readProspectionFindings(NOW)).resolves.toEqual({
+      findings: [ROBOT_NEVER_SEEN_FINDING],
+      anchor: null,
+    });
+    // Une alerte ouverte, lue dans le même lot, le fait partir sous l'arrêt aussi.
+    answer.status = { ...installed, open_alerts: true };
     await expect(readProspectionFindings(NOW)).resolves.toEqual({
       findings: [ROBOT_NEVER_SEEN_FINDING],
       anchor: null,

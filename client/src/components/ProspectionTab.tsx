@@ -1,5 +1,6 @@
 import { lazy, Suspense } from "react";
 import { trpc } from "@/lib/trpc";
+import { robotPresence } from "@shared/prospection/robotPresence";
 import PublicContentSkeleton from "./PublicContentSkeleton";
 import { AdminErrorState } from "./AdminStatePanel";
 
@@ -51,6 +52,7 @@ export default function ProspectionTab({ reference }: { reference: string }) {
       </section>
     );
   const data = status.data;
+  const robotNeverSeen = robotPresence(data.robot) === "never_seen";
   return (
     <div className="space-y-6">
       <h2 className="text-xl font-semibold text-foreground">Prospection</h2>
@@ -61,7 +63,11 @@ export default function ProspectionTab({ reference }: { reference: string }) {
         <ValidationQueue />
         <ReconciliationSection isOwner={data.isOwner} />
         <CountriesSection isOwner={data.isOwner} />
-        <OppositionsSection isOwner={data.isOwner} reference={reference} />
+        <OppositionsSection
+          isOwner={data.isOwner}
+          reference={reference}
+          robotNeverSeen={robotNeverSeen}
+        />
         <RightsSection isOwner={data.isOwner} />
         <SourcesImportsSection isOwner={data.isOwner} />
         <JournalSection chainHead={data.robot.chainHead} />

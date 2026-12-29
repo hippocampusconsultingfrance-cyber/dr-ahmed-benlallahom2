@@ -88,8 +88,10 @@ describe("RGPD-01 — version de référence des traductions de la politique de 
       expect(html).toContain(text);
   });
 
-  it("compte la durée des demandes RGPD depuis leur traitement complet, en français comme en anglais (une opposition reste à transmettre au robot de prospection)", () => {
-    // personalDataRetention.ts garde une opposition d’une adresse professionnelle tant qu’elle n’est pas transmise.
+  it("annonce pour les demandes RGPD une durée maximale d’un an après leur traitement complet, en français comme en anglais (une opposition reste à transmettre au robot de prospection)", () => {
+    // personalDataRetention.ts compte l’année depuis la clôture et garde une opposition d’une adresse
+    // professionnelle tant qu’elle n’est pas transmise : jamais plus d’un an après son traitement complet,
+    // parfois moins (transmise plus d’un an après sa clôture, elle part la nuit suivante).
     expect(privacyPolicy("fr")).toContain(
       "Base légale : obligation légale. Durée : 1 an après le traitement complet de la demande."
     );

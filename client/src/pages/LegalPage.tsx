@@ -736,7 +736,7 @@ function LegalPageFr() {
           {/* Date de mise à jour */}
           <section className="pt-8 border-t border-border">
             <p className="text-sm text-muted-foreground">
-              Dernière mise à jour : août 2026
+              Dernière mise à jour : décembre 2026
             </p>
           </section>
         </div>
@@ -1413,7 +1413,7 @@ function LegalPageEn() {
           {/* Last update date */}
           <section className="pt-8 border-t border-border">
             <p className="text-sm text-muted-foreground">
-              Last updated: August 2026
+              Last updated: December 2026
             </p>
           </section>
         </div>

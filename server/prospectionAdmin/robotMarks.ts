@@ -14,7 +14,8 @@ import type { ProspectionDb } from "./journal";
  * prosp_status par robotPresence. `since` : pour un robot silencieux, la
  * marque qui manque (son dernier battement, ou sa dernière passe
  * quotidienne quand le battement est récent), en ISO ; null s'il n'a jamais
- * battu, et pour un robot jamais vu ou en service.
+ * battu (ou que sa ligne d'état manque), et pour un robot jamais vu ou en
+ * service.
  */
 export type RobotState = {
   presence: RobotPresence;
@@ -36,7 +37,13 @@ export function robotStateOf(
   return { presence, since: iso(robotMarkTime(marks.dailyAt)) };
 }
 
-/** L'état du robot lu dans prosp_status (une ligne absente vaut un robot jamais vu). */
+/**
+ * L'état du robot lu dans prosp_status. Une ligne absente (0007 la pose,
+ * seul un geste à la main l'enlève) ne dit pas que le robot n'a jamais
+ * tourné : il est tenu pour silencieux, sans date, pour que rien ne
+ * s'appuie sur une liste d'exclusion supposée vide (export des droits,
+ * dépôt de fichiers).
+ */
 export async function readRobotState(
   db: ProspectionDb,
   now: Date = new Date()
@@ -49,8 +56,9 @@ export async function readRobotState(
     .from(prospStatus)
     .where(eq(prospStatus.id, 1))
     .limit(1);
+  if (!row) return { presence: "silent", since: null };
   return robotStateOf(
-    { heartbeatAt: row?.heartbeatAt ?? null, dailyAt: row?.dailyAt ?? null },
+    { heartbeatAt: row.heartbeatAt, dailyAt: row.dailyAt },
     now
   );
 }

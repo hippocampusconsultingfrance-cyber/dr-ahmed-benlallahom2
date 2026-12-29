@@ -358,6 +358,14 @@ export const ROBOT_NEVER_SEEN_FINDING =
 export const ROBOT_NOT_IN_SERVICE_NOTICE =
   "Robot pas encore en service (jamais vu sur cette base) : rien ne part ; les oppositions transmises attendent, scellées, son premier passage ; les fichiers d'établissements, de contacts et d'oppositions sont refusés d'ici là ; les demandes de droits des personnes se traitent dès maintenant.";
 
+/**
+ * Arrêt général posé et robot jamais vu : la consigne au propriétaire, sans
+ * chemin du dépôt (il ne l'ouvre pas depuis l'administration). Le motif
+ * posé par 0007 (« à lever par le propriétaire ») ne dit pas quand.
+ */
+export const KEEP_STOP_UNTIL_IN_SERVICE_NOTICE =
+  "Ne levez pas l'arrêt général tant que le robot n'est pas déployé et affiché « En service » : il doit démarrer arrêté.";
+
 /** Le robot bat, mais sa passe quotidienne n'a encore jamais été écrite. */
 export const DAILY_NEVER_RUN_FINDING =
   "Prospection : passe quotidienne du robot jamais faite sur cette base.";

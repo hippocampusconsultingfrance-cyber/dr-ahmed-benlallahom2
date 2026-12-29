@@ -36,7 +36,19 @@ const PATIENT_NOTICE =
 const PATIENT_CONFIRM_LABEL =
   "Je confirme qu'il s'agit d'une adresse professionnelle et que la personne s'oppose à la prospection";
 
-function AddOpposition({ isOwner }: { isOwner: boolean }) {
+/** Ce que dit l'ajout d'une opposition : à son prochain passage, ou au premier, robot jamais vu. */
+const addedMessage = (robotNeverSeen: boolean) =>
+  robotNeverSeen
+    ? "Opposition transmise au robot : elle sera inscrite et transmise au séquenceur à son premier passage, après sa mise en service."
+    : "Opposition transmise au robot : elle sera inscrite et transmise au séquenceur au prochain passage.";
+
+function AddOpposition({
+  isOwner,
+  robotNeverSeen,
+}: {
+  isOwner: boolean;
+  robotNeverSeen: boolean;
+}) {
   const utils = trpc.useUtils();
   const [value, setValue] = useState("");
   const [reason, setReason] = useState<HandoffReason>("opposition");
@@ -44,9 +56,7 @@ function AddOpposition({ isOwner }: { isOwner: boolean }) {
   const [override, setOverride] = useState<OverrideDraft>(EMPTY_OVERRIDE);
   const add = trpc.admin.prospection.oppositions.add.useMutation({
     onSuccess: () => {
-      toast.success(
-        "Opposition transmise au robot : elle sera inscrite et transmise au séquenceur au prochain passage."
-      );
+      toast.success(addedMessage(robotNeverSeen));
       setValue("");
       setPatient(false);
       setOverride(EMPTY_OVERRIDE);
@@ -444,18 +454,25 @@ function RecentOppositions() {
   );
 }
 
-/** Oppositions : ajout manuel (règle patient), oppositions reçues par le site, transmissions et liste d'exclusion. */
+/**
+ * Oppositions : ajout manuel (règle patient), oppositions reçues par le
+ * site, transmissions et liste d'exclusion. `robotNeverSeen` : le robot n'a
+ * encore jamais tourné (l'état de l'onglet) : ce qui est transmis attend son
+ * premier passage.
+ */
 export default function OppositionsSection({
   isOwner,
   reference,
+  robotNeverSeen,
 }: {
   isOwner: boolean;
   reference: string;
+  robotNeverSeen: boolean;
 }) {
   return (
     <section className={SECTION_CLASS} aria-label="Oppositions">
       <h3 className="text-lg font-semibold text-foreground">Oppositions</h3>
-      <AddOpposition isOwner={isOwner} />
+      <AddOpposition isOwner={isOwner} robotNeverSeen={robotNeverSeen} />
       <SiteOppositions isOwner={isOwner} reference={reference} />
       <RecentOppositions />
     </section>

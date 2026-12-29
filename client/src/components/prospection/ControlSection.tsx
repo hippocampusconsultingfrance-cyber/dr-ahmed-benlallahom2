@@ -3,6 +3,7 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { trpc } from "@/lib/trpc";
 import {
+  KEEP_STOP_UNTIL_IN_SERVICE_NOTICE,
   ROBOT_NOT_IN_SERVICE_NOTICE,
   statusFindingLabel,
   type StatusFinding,
@@ -184,6 +185,9 @@ function StopControls({ status }: { status: ProspectionStatus }) {
           )}
           {presence === "never_seen" && (
             <p className="rounded-md border border-amber-500/50 bg-amber-500/10 p-2 text-sm text-foreground">
+              <strong className="block font-semibold">
+                {KEEP_STOP_UNTIL_IN_SERVICE_NOTICE}
+              </strong>{" "}
               Le robot n'est pas encore en service : lever l'arrêt maintenant ne
               fait rien partir, mais il démarrera alors sans arrêt général.
               Avant de lever, suivez la {FIRST_LIFT_CHECKLIST} de

@@ -446,9 +446,11 @@ export async function runCandidateDocumentProcessingWorker(options: {
 
 /**
  * `prospection` : les constats de la prospection, lus avant la revue
- * (server/prospectionAdmin/summary.ts), ajoutés à la fin du bilan, puis la
- * tête de son journal (`anchor`), jointe seulement à un bilan qui part pour
- * un autre constat : jamais un email pour elle seule.
+ * (server/prospectionAdmin/summary.ts), ajoutés à la fin du bilan (dont la
+ * tête du journal relevée par le robot, qui le fait partir chaque jour),
+ * puis, tant que le robot n'a relevé aucune tête, la tête actuelle de son
+ * journal (`anchor`), jointe seulement à un bilan qui part pour un autre
+ * constat : jamais un email pour elle seule.
  */
 export async function runSecurityPostureReview(
   now = new Date(),

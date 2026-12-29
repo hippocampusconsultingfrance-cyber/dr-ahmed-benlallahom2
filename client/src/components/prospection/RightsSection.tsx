@@ -252,7 +252,9 @@ export default function RightsSection({ isOwner }: { isOwner: boolean }) {
   const erase = trpc.admin.prospection.rights.erase.useMutation({
     onSuccess: () => {
       toast.success(
-        "Effacement demandé : le robot efface les données et garde l'empreinte de l'adresse dans la liste d'exclusion."
+        robotNeverSeen
+          ? "Effacement demandé : le robot effacera les données à son premier passage, après sa mise en service, et gardera l'empreinte de l'adresse dans la liste d'exclusion."
+          : "Effacement demandé : le robot efface les données et garde l'empreinte de l'adresse dans la liste d'exclusion."
       );
       resetErase();
     },

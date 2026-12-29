@@ -23,20 +23,25 @@ import { prospectionDatabaseError } from "./journal";
  * Les constats de la prospection dans le bilan quotidien du site (design
  * § 8.4) : une seule lecture, bornée (statement_timeout de 1,5 s dans le
  * lot, et 2 s au plus en tout), de l'état précalculé par le robot
- * (prosp_status), de l'arrêt général (prosp_settings) et des oppositions
- * transmises par le site qui attendent encore (prosp_suppression_inbox) :
- * celles-ci se voient même quand le robot est arrêté ou en panne. Aucun
- * code du robot ne tourne ici, et une lecture lente ou refusée ne retient
- * jamais la suite du bilan (la conservation des données). Schéma absent :
- * aucun constat. L'état du robot (jamais vu, silencieux, en service) est
- * celui de shared/prospection/robotPresence.ts, comme dans
- * l'administration. Robot jamais vu sous l'arrêt général (l'état de
- * l'installation, tant qu'il n'est pas déployé) : rien à signaler chaque
- * jour, l'onglet et la vue d'ensemble le montrent ; arrêt levé, le
- * propriétaire attend le robot : le constat part. La tête du journal est
- * celle relevée par la passe quotidienne, ou, tant qu'elle n'a rien relevé
- * (robot jamais passé), la tête actuelle : la dernière empreinte du
- * journal, comme la relève la passe quotidienne. C'est une ancre, pas un
+ * (prosp_status), de l'arrêt général (prosp_settings), des alertes encore
+ * ouvertes (prosp_alerts) et des oppositions transmises par le site qui
+ * attendent encore (prosp_suppression_inbox) : celles-ci se voient même
+ * quand le robot est arrêté ou en panne. Aucun code du robot ne tourne
+ * ici, et une lecture lente ou refusée ne retient jamais la suite du bilan
+ * (la conservation des données). Schéma absent : aucun constat. L'état du
+ * robot (jamais vu, silencieux, en service) est celui de
+ * shared/prospection/robotPresence.ts, comme dans l'administration. Robot
+ * jamais vu sous l'arrêt général (l'état de l'installation, tant qu'il
+ * n'est pas déployé) : rien à signaler chaque jour, l'onglet et la vue
+ * d'ensemble le montrent ; arrêt levé, le propriétaire attend le robot :
+ * le constat part ; une alerte autre que l'arrêt général ouverte (un robot
+ * déployé qui refuse de démarrer, rôle ou poivre refusés) : le constat
+ * part aussi, arrêt posé ou non. La tête du journal relevée par la passe
+ * quotidienne (le robot a tourné) est un constat : elle part chaque jour,
+ * même sans autre constat, seule copie de la tête gardée hors de la base
+ * pour le contrôle d'ancrage. Tant que la passe quotidienne n'a rien
+ * relevé (robot jamais passé), la tête actuelle (la dernière empreinte du
+ * journal, comme la relève la passe quotidienne) est une ancre, pas un
  * constat : elle accompagne un bilan qui part pour un autre constat, du
  * site ou de la prospection, et ne fait jamais partir l'email seule
  * (runSecurityPostureReview).
@@ -55,16 +60,21 @@ type StatusRow = {
   heartbeat_at: unknown;
   daily_at: unknown;
   findings: unknown;
+  /** prosp_status.chain_head : la tête relevée par la passe quotidienne du robot (null tant qu'il n'est jamais passé). */
   chain_head: string | null;
+  /** La tête actuelle du journal (16 caractères de la dernière empreinte), lue dans la même instruction. */
+  live_head?: string | null;
   /** prosp_settings.general_stop, lu dans la même instruction (null si la ligne manque : tenu pour levé). */
   general_stop?: unknown;
+  /** Une alerte autre que l'arrêt général est encore ouverte (prosp_alerts), lue dans la même instruction. */
+  open_alerts?: unknown;
 };
 
 /** Ce que la prospection ajoute au bilan quotidien. */
 export type ProspectionSummary = {
-  /** Les constats : chacun suffit à faire partir le bilan. */
+  /** Les constats : chacun suffit à faire partir le bilan (dont la tête relevée par le robot). */
   findings: string[];
-  /** La tête du journal (contrôle d'ancrage) : jointe au bilan, jamais envoyée seule. */
+  /** La tête actuelle du journal, faute de tête relevée par le robot : jointe au bilan, jamais envoyée seule. */
   anchor: string | null;
 };
 
@@ -93,8 +103,10 @@ export function prospectionFindings(
     const heartbeat = robotMarkTime(status.heartbeat_at);
     const daily = robotMarkTime(status.daily_at);
     if (presence === "never_seen") {
-      // Sous l'arrêt général, rien ne peut tourner : jamais vu est l'état attendu, pas un constat du jour.
-      if (status.general_stop !== true) findings.push(ROBOT_NEVER_SEEN_FINDING);
+      // Sous l'arrêt général, rien ne peut tourner : jamais vu est l'état attendu, pas un constat du jour,
+      // sauf si une alerte reste ouverte (un robot déployé qui refuse de démarrer n'a jamais battu).
+      if (status.general_stop !== true || status.open_alerts === true)
+        findings.push(ROBOT_NEVER_SEEN_FINDING);
     } else if (presence === "silent") {
       // Silencieux depuis la plus ancienne marque en retard ; sans battement, depuis la passe quotidienne.
       const stale = [
@@ -117,7 +129,9 @@ export function prospectionFindings(
         typeof (finding as StatusFinding).code === "string"
       )
         findings.push(statusFindingLabel(finding as StatusFinding));
-    if (status.chain_head) anchor = chainHeadFinding(status.chain_head);
+    // La tête relevée par la passe quotidienne part chaque jour, comme avant ; la tête actuelle n'est qu'une ancre.
+    if (status.chain_head) findings.push(chainHeadFinding(status.chain_head));
+    else if (status.live_head) anchor = chainHeadFinding(status.live_head);
   }
   const pending = Number(inbox?.pending ?? 0);
   const oldest = robotMarkTime(inbox?.oldest);
@@ -145,14 +159,15 @@ export async function readProspectionFindings(
   try {
     const read = db.batch([
       db.execute(sql`SELECT set_config('statement_timeout', '1500', true)`),
-      // La dernière empreinte du journal et l'arrêt général se lisent sous le rôle propriétaire
-      // comme sous prosp_site (prosp_audit_chain_head, lui, n'est ouvert à aucun des deux groupes).
+      // La dernière empreinte du journal, l'arrêt général et les alertes se lisent sous le rôle
+      // propriétaire comme sous prosp_site (prosp_audit_chain_head, lui, n'est ouvert à aucun des deux groupes).
       db.execute(sql`
-        SELECT s.heartbeat_at, s.daily_at, s.findings,
-          coalesce(s.chain_head,
-            (SELECT left(l.row_hash, 16) FROM prospection.prosp_audit_logs l
-             ORDER BY l.chain_seq DESC LIMIT 1)) AS chain_head,
-          (SELECT g.general_stop FROM prospection.prosp_settings g WHERE g.id = 1) AS general_stop
+        SELECT s.heartbeat_at, s.daily_at, s.findings, s.chain_head,
+          (SELECT left(l.row_hash, 16) FROM prospection.prosp_audit_logs l
+           ORDER BY l.chain_seq DESC LIMIT 1) AS live_head,
+          (SELECT g.general_stop FROM prospection.prosp_settings g WHERE g.id = 1) AS general_stop,
+          EXISTS (SELECT 1 FROM prospection.prosp_alerts a
+                  WHERE a.resolved_at IS NULL AND a.kind <> 'general_stop') AS open_alerts
         FROM prospection.prosp_status s WHERE s.id = 1`),
       pendingHandOffsQuery(db),
     ]);

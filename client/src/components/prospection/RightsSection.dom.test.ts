@@ -315,3 +315,68 @@ describe("relecture automatique de la réponse", () => {
     );
   });
 });
+
+describe("effacement : ce que dit la confirmation selon l'état du robot", () => {
+  const erase = async () => {
+    fireEvent.click(
+      screen.getByLabelText(
+        "Je confirme l'effacement des données de prospection de cette adresse"
+      )
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Effacer" }));
+  };
+
+  it("robot jamais vu : le robot effacera, à son premier passage après sa mise en service", async () => {
+    view.found = {
+      email: "personne@clinique.test",
+      contacts: [],
+      pendingFiles: [],
+      lookupReference: null,
+      exclusionLookup: "robot_never_seen",
+      robot: { presence: "never_seen", since: null },
+    };
+    mount();
+    await search();
+    await erase();
+
+    await waitFor(() =>
+      expect(view.toasts).toEqual([
+        [
+          "success",
+          "Effacement demandé : le robot effacera les données à son premier passage, après sa mise en service, et gardera l'empreinte de l'adresse dans la liste d'exclusion.",
+        ],
+      ])
+    );
+  });
+
+  it("robot en service : le robot efface", async () => {
+    view.found = {
+      email: "personne@clinique.test",
+      contacts: [],
+      pendingFiles: [],
+      lookupReference: "RGT-AAAAAAAAAAAA",
+      exclusionLookup: "requested",
+      robot: { presence: "alive", since: null },
+    };
+    view.lookup = {
+      data: {
+        state: "traité",
+        suppressions: [],
+        unreadable: false,
+        robot: null,
+      },
+    };
+    mount();
+    await search();
+    await erase();
+
+    await waitFor(() =>
+      expect(view.toasts).toEqual([
+        [
+          "success",
+          "Effacement demandé : le robot efface les données et garde l'empreinte de l'adresse dans la liste d'exclusion.",
+        ],
+      ])
+    );
+  });
+});

@@ -2,13 +2,17 @@
 import { createElement } from "react";
 import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ROBOT_NOT_IN_SERVICE_NOTICE } from "@shared/prospection/labels";
+import {
+  KEEP_STOP_UNTIL_IN_SERVICE_NOTICE,
+  ROBOT_NOT_IN_SERVICE_NOTICE,
+} from "@shared/prospection/labels";
 
 // « À traiter — prospection » monté par React dans un DOM, avec un faux
 // tRPC : l'état du robot est celui du bilan quotidien
 // (shared/prospection/robotPresence.ts). Robot jamais vu (la production
 // aujourd'hui) : une seule ligne neutre, ni l'arrêt posé à l'installation
-// ni une opposition qui attend son premier démarrage ne sont rouges. Robot
+// ni une opposition qui attend son premier démarrage ne sont rouges, et
+// l'arrêt est suivi de la consigne de ne pas le lever avant le déploiement. Robot
 // vu : les urgences de toujours (robot silencieux, arrêt, opposition en
 // attente depuis plus d'une heure).
 
@@ -88,13 +92,14 @@ describe("la production aujourd'hui : installé, arrêt posé, plafonds à 0, ro
   const production = () =>
     attention({ inbox: { pending: 1, oldestAt: ago(3 * 60 * MINUTE) } });
 
-  it("trois lignes neutres, dans l'ordre : l'arrêt d'installation, le robot pas encore en service, l'opposition qui attend son premier démarrage", () => {
+  it("quatre lignes neutres, dans l'ordre : l'arrêt d'installation, la consigne de ne pas le lever avant le déploiement, le robot pas encore en service, l'opposition qui attend son premier démarrage", () => {
     const links = mount(production());
 
     expect(links.map(link => link.textContent)).toEqual([
       expect.stringMatching(
         /^Arrêt général depuis le .* : Installation : arrêt initial, à lever par le propriétaire$/
       ),
+      "Ne levez pas l'arrêt général tant que le robot n'est pas déployé et affiché « En service » : il doit démarrer arrêté.",
       ROBOT_NOT_IN_SERVICE_NOTICE,
       expect.stringMatching(
         /^1 opposition\(s\) transmise\(s\) en attente du premier démarrage du robot \(non déployé\) depuis le /
@@ -109,11 +114,11 @@ describe("la production aujourd'hui : installé, arrêt posé, plafonds à 0, ro
   it("la ligne du robot dit ce qui l'attend (les oppositions), ce qui est refusé (les fichiers) et ce qui se fait dès maintenant (les droits)", () => {
     const links = mount(production());
 
-    expect(links[1]?.textContent).toBe(
+    expect(links[2]?.textContent).toBe(
       "Robot pas encore en service (jamais vu sur cette base) : rien ne part ; les oppositions transmises attendent, scellées, son premier passage ; les fichiers d'établissements, de contacts et d'oppositions sont refusés d'ici là ; les demandes de droits des personnes se traitent dès maintenant."
     );
     // Ni la recherche de droits ni les fichiers n'attendent le robot (l'export se fait aussitôt, les fichiers sont refusés).
-    expect(links[1]?.textContent).not.toMatch(
+    expect(links[2]?.textContent).not.toMatch(
       /recherches de droits|fichiers importés attendent/
     );
   });
@@ -144,6 +149,7 @@ describe("la production aujourd'hui : installé, arrêt posé, plafonds à 0, ro
 
     expect(links.map(link => link.textContent)).toEqual([
       expect.stringMatching(/^Arrêt général depuis le /),
+      KEEP_STOP_UNTIL_IN_SERVICE_NOTICE,
       ROBOT_NOT_IN_SERVICE_NOTICE,
     ]);
   });
@@ -181,6 +187,7 @@ describe("robot jamais vu : une information, aucune urgence", () => {
       expect.stringMatching(
         /^Arrêt général depuis le .* : Installation : arrêt initial, à lever par le propriétaire$/
       ),
+      KEEP_STOP_UNTIL_IN_SERVICE_NOTICE,
       ROBOT_NOT_IN_SERVICE_NOTICE,
     ]);
     expect(screen.queryByText(/Robot silencieux/)).toBeNull();
@@ -201,6 +208,17 @@ describe("robot jamais vu : une information, aucune urgence", () => {
     );
     expect(urgent(inbox)).toBe(false);
     expect(links.filter(urgent)).toEqual([]);
+  });
+
+  it("arrêt déjà levé, robot jamais vu : plus de consigne sur l'arrêt, le robot pas encore en service reste dit", () => {
+    const links = mount(
+      attention({ stop: { active: false, reason: null, since: null } })
+    );
+
+    expect(links.map(link => link.textContent)).toEqual([
+      ROBOT_NOT_IN_SERVICE_NOTICE,
+    ]);
+    expect(screen.queryByText(KEEP_STOP_UNTIL_IN_SERVICE_NOTICE)).toBeNull();
   });
 
   it("une vraie alerte urgente reste rouge, même robot jamais vu", () => {
