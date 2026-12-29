@@ -7,8 +7,9 @@ import { STRIPE_API_VERSION } from "./stripeApiVersion";
 import { listen } from "./testSupport/candidateUploadApp";
 
 // La version de l'API Stripe est fixée dans le code (server/stripeApiVersion.ts) : chaque client la
-// reçoit, et elle reste celle du SDK installé. Les évènements du webhook suivent la version par défaut
-// du compte, sans que les gestionnaires en dépendent : docs/EXPLOITATION.md.
+// reçoit, et elle reste celle du SDK installé. Les évènements du webhook suivent la version de
+// l'endpoint dans Stripe (sinon celle du compte), où vérifier les champs que lisent les
+// gestionnaires : docs/EXPLOITATION.md.
 
 const root = path.resolve(import.meta.dirname, "..");
 
