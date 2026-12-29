@@ -4,6 +4,7 @@ import {
   CHUNK_RELOAD_GUARD_MS,
   failedChunkUrl,
   installChunkLoadRecovery,
+  preloadWithoutReload,
 } from "./chunkLoadRecovery";
 
 const ORIGIN = "https://www.drahmedbenlallahom.com";
@@ -95,6 +96,40 @@ describe("reprise après un fragment JavaScript introuvable (redéploiement, ret
     now += CHUNK_RELOAD_GUARD_MS;
     await fire(new TypeError("Importing a module script failed."));
     expect(target.location.reload).toHaveBeenCalledTimes(2);
+  });
+
+  it("ne recharge rien pour un préchargement en arrière-plan qui échoue, puis reprend comme avant (préférences cookies)", async () => {
+    const { target, fire } = fakeWindow();
+    installChunkLoadRecovery(target as never, () => 5_000_000);
+    let fail!: (error: Error) => void;
+    const preload = preloadWithoutReload(
+      () =>
+        new Promise<never>((_resolve, reject) => {
+          fail = reject;
+        })
+    );
+    // Vite reports the failure while the preload is still pending: a mere hover reloads nothing.
+    await fire(
+      new TypeError(
+        `Failed to fetch dynamically imported module: ${ORIGIN}/static/CookiePreferencesDialog-OLDHASH0.js`
+      )
+    );
+    expect(target.fetch).not.toHaveBeenCalled();
+    expect(target.location.reload).not.toHaveBeenCalled();
+    fail(new TypeError("Importing a module script failed."));
+    await expect(preload).rejects.toThrow("Importing a module script failed.");
+
+    // Once it is over, a file the visitor needs is fetched again and the page reloaded.
+    await fire(
+      new TypeError(
+        `Failed to fetch dynamically imported module: ${ORIGIN}/static/BookingPage-OLDHASH0.js`
+      )
+    );
+    expect(target.fetch).toHaveBeenCalledWith(
+      `${ORIGIN}/static/BookingPage-OLDHASH0.js`,
+      { cache: "reload", credentials: "same-origin" }
+    );
+    expect(target.location.reload).toHaveBeenCalledTimes(1);
   });
 
   it("ne recharge jamais automatiquement sans stockage de session (pas de boucle possible)", async () => {

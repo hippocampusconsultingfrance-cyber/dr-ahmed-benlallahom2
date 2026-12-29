@@ -13,9 +13,27 @@
  * Without session storage (private mode, blocked storage) the page is not
  * reloaded automatically, so a broken deployment can never cause a reload
  * loop: the error page with its "Réessayer" button is shown instead.
+ *
+ * A preload that nobody waits for yet (preloadWithoutReload) reloads nothing
+ * when it fails: the file is asked for again when the visitor needs it.
  */
 export const CHUNK_RELOAD_GUARD_KEY = "abl:chunk-reload-at";
 export const CHUNK_RELOAD_GUARD_MS = 60_000;
+
+let backgroundPreloads = 0;
+
+/**
+ * Runs `load` as a background preload (the cookie preferences window, fetched
+ * as soon as the banner shows or « Gérer les cookies » is hovered or focused):
+ * a file that fails meanwhile does not reload the page, which a mere hover
+ * would otherwise do, losing what the visitor was typing.
+ */
+export function preloadWithoutReload<T>(load: () => Promise<T>): Promise<T> {
+  backgroundPreloads += 1;
+  return load().finally(() => {
+    backgroundPreloads -= 1;
+  });
+}
 
 /** Same-origin /static/ URL named in a module loading error (Chrome, Edge, Firefox name it; Safari does not). */
 export function failedChunkUrl(error: unknown, origin: string): string | null {
@@ -47,6 +65,7 @@ export function installChunkLoadRecovery(
   now: () => number = Date.now
 ) {
   target.addEventListener("vite:preloadError", event => {
+    if (backgroundPreloads > 0) return;
     let canReload = false;
     try {
       const last = Number(

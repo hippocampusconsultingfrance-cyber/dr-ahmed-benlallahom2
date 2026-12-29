@@ -99,6 +99,58 @@ describe("pages pré-rendues du build (SEOP-01)", () => {
   }, 120_000);
 });
 
+/** `file` et les fichiers JavaScript qu'il importe statiquement, de proche en proche (sans les import() à la demande). */
+async function staticImportGraph(
+  assets: string,
+  file: string,
+  seen = new Set<string>()
+): Promise<Set<string>> {
+  if (seen.has(file)) return seen;
+  seen.add(file);
+  const source = await readFile(path.join(assets, file), "utf8");
+  for (const match of source.matchAll(
+    /\b(?:from|import)\s*["']\.\/([^"']+\.js)["']/g
+  ))
+    await staticImportGraph(assets, match[1], seen);
+  return seen;
+}
+
+describe("fenêtre des préférences cookies hors du fichier d'entrée (PERFORMANCE_BUDGET.md, 29 décembre 2026)", () => {
+  it("ne charge la pile Radix Dialog qu'avec import() de la fenêtre, jamais avec la page", async () => {
+    const assets = path.join(publicDir, "static");
+    const html = await readFile(path.join(publicDir, "index.html"), "utf8");
+    const entry =
+      /<script type="module"[^>]*\ssrc="\/static\/([^"]+\.js)"/.exec(html)?.[1];
+    expect(entry).toMatch(/^index-[^.]+\.js$/);
+    // Ce que le navigateur télécharge avec la page : l'entrée, ses imports statiques et les modulepreload.
+    const withPage = await staticImportGraph(assets, entry!);
+    for (const [, preloaded] of html.matchAll(
+      /<link rel="modulepreload"[^>]*\shref="\/static\/([^"]+\.js)"/g
+    ))
+      await staticImportGraph(assets, preloaded, withPage);
+    const radixDialog = '"data-slot":"dialog-content"';
+    for (const file of withPage)
+      expect(
+        await readFile(path.join(assets, file), "utf8"),
+        file
+      ).not.toContain(radixDialog);
+
+    const preferences =
+      /\bimport\("\.\/(CookiePreferencesDialog-[^"]+\.js)"\)/.exec(
+        await readFile(path.join(assets, entry!), "utf8")
+      )?.[1];
+    expect(preferences).toBeDefined();
+    const withPreferences = await Promise.all(
+      [...(await staticImportGraph(assets, preferences!))].map(file =>
+        readFile(path.join(assets, file), "utf8")
+      )
+    );
+    expect(withPreferences.some(source => source.includes(radixDialog))).toBe(
+      true
+    );
+  });
+});
+
 /**
  * La page pré-rendue servie comme sur Vercel (cleanUrls : /faq → faq.html). Ne tourne que si un
  * Chromium est disponible, comme client/src/publicPages.browser.test.ts (CHROMIUM=/chemin/vers/chrome).

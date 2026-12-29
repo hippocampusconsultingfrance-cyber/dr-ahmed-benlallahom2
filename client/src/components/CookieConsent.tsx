@@ -1,14 +1,19 @@
 import { X } from "lucide-react";
-import { useEffect, useRef, useState, type MouseEvent } from "react";
+import {
+  Component,
+  lazy,
+  Suspense,
+  useEffect,
+  useRef,
+  useState,
+  type MouseEvent,
+  type ReactNode,
+  type RefObject,
+} from "react";
 import { useLocation } from "wouter";
 import { Button } from "@/components/ui/button";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogTitle,
-} from "@/components/ui/dialog";
 import { useLanguage } from "@/contexts/LanguageContext";
+import { preloadWithoutReload } from "@/lib/chunkLoadRecovery";
 import { isPrivateAreaPath } from "@/lib/privateAreaRoutes";
 import {
   readStoredPreference,
@@ -105,6 +110,8 @@ export const cookieCopy = {
     functionalDescription:
       "La langue, le thème et la lisibilité que vous choisissez sont enregistrés sur votre appareil pour fournir le service demandé. Ce stockage fonctionnel est exempté de consentement et ne sert à aucun suivi.",
     save: "Enregistrer mes préférences",
+    preferencesUnavailable:
+      "Le détail des préférences n’a pas pu être chargé. Vous pouvez faire votre choix ici, ou recharger la page pour réessayer.",
     close: "Fermer",
   },
   en: {
@@ -128,6 +135,8 @@ export const cookieCopy = {
     functionalDescription:
       "The language, theme and readability you choose are stored on your device to provide the service you asked for. This functional storage is exempt from consent and is never used for tracking.",
     save: "Save my preferences",
+    preferencesUnavailable:
+      "The detailed preferences could not be loaded. You can make your choice here, or reload the page to try again.",
     close: "Close",
   },
   de: {
@@ -151,6 +160,8 @@ export const cookieCopy = {
     functionalDescription:
       "Die von Ihnen gewählte Sprache, das Design und die Lesbarkeit werden auf Ihrem Gerät gespeichert, um den gewünschten Dienst zu erbringen. Diese funktionale Speicherung ist einwilligungsfrei und dient keinem Tracking.",
     save: "Einstellungen speichern",
+    preferencesUnavailable:
+      "Die detaillierten Einstellungen konnten nicht geladen werden. Sie können Ihre Auswahl hier treffen oder die Seite neu laden, um es erneut zu versuchen.",
     close: "Schließen",
   },
   zh: {
@@ -171,9 +182,127 @@ export const cookieCopy = {
     functionalDescription:
       "您选择的语言、主题和可读性设置保存在您的设备上，用于提供您所请求的服务。此类功能性存储无需同意，且不用于任何跟踪。",
     save: "保存我的偏好",
+    preferencesUnavailable:
+      "无法加载详细的偏好设置。您可以在此做出选择，或重新加载页面后重试。",
     close: "关闭",
   },
 } as const;
+
+/** Textes du bandeau et des préférences dans une langue du site. */
+export type CookieCopy = (typeof cookieCopy)[keyof typeof cookieCopy];
+
+let preferencesDialogModule: Promise<
+  typeof import("./CookiePreferencesDialog")
+> | null = null;
+
+/**
+ * Fenêtre des préférences, chargée à la demande pour garder la pile Radix Dialog hors du fichier
+ * d'entrée public (PERFORMANCE_BUDGET.md, 29 décembre 2026). Un seul téléchargement, partagé par le
+ * préchargement et React.lazy ; un échec (réseau coupé, fichier d'un déploiement précédent) est
+ * oublié, pour que la demande suivante réessaie.
+ */
+export function loadCookiePreferencesDialog() {
+  preferencesDialogModule ??= import("./CookiePreferencesDialog").catch(
+    (error: unknown) => {
+      preferencesDialogModule = null;
+      throw error;
+    }
+  );
+  return preferencesDialogModule;
+}
+
+/**
+ * Précharge la fenêtre dès que le bandeau s'affiche, ou au survol et au focus de « Gérer les
+ * cookies », pour que le premier clic ne l'attende pas. Un échec ici reste silencieux : la fenêtre
+ * redemande le fichier à son ouverture, le bandeau reste utilisable, et la page n'est pas rechargée
+ * pour un simple survol (preloadWithoutReload, lib/chunkLoadRecovery.ts).
+ */
+export function prefetchCookiePreferences() {
+  if (preferencesDialogModule) return;
+  preloadWithoutReload(loadCookiePreferencesDialog).catch(() => undefined);
+}
+
+const CookiePreferencesDialog = lazy(loadCookiePreferencesDialog);
+
+/** Fenêtre introuvable (chargement en échec) : CookieConsent affiche à sa place CookiePreferencesUnavailable. */
+class CookiePreferencesBoundary extends Component<
+  { fallback: ReactNode; children: ReactNode },
+  { failed: boolean }
+> {
+  state = { failed: false };
+
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+
+  render() {
+    return this.state.failed ? this.props.fallback : this.props.children;
+  }
+}
+
+/**
+ * À la place de la fenêtre des préférences quand elle n'a pas pu être chargée : le choix reste
+ * possible (essentiels ou tout accepter, comme sur le bandeau), le focus y est placé, Échap et
+ * « Fermer » la ferment et rendent le focus au bouton qui l'a ouverte.
+ */
+function CookiePreferencesUnavailable({
+  copy,
+  onClose,
+  onEssential,
+  onAcceptAll,
+  returnFocusTo,
+}: {
+  copy: CookieCopy;
+  onClose: () => void;
+  onEssential: () => void;
+  onAcceptAll: () => void;
+  returnFocusTo: RefObject<HTMLElement | null>;
+}) {
+  const panelRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    // Le bouton qui a ouvert le panneau, retenu à l'ouverture, retrouve le focus à la fermeture.
+    const trigger = returnFocusTo.current;
+    panelRef.current?.focus();
+    return () => {
+      if (trigger?.isConnected) trigger.focus();
+    };
+  }, [returnFocusTo]);
+  return (
+    <div
+      ref={panelRef}
+      role="alertdialog"
+      aria-labelledby="cookie-preferences-unavailable-title"
+      aria-describedby="cookie-preferences-unavailable-description"
+      tabIndex={-1}
+      onKeyDown={event => {
+        if (event.key === "Escape") onClose();
+      }}
+      className="fixed left-1/2 top-1/2 z-50 w-full max-w-[calc(100%-2rem)] -translate-x-1/2 -translate-y-1/2 rounded-2xl border border-border bg-background p-6 shadow-2xl focus-visible:outline-none sm:max-w-lg"
+    >
+      <h2
+        id="cookie-preferences-unavailable-title"
+        className="text-lg font-semibold text-foreground"
+      >
+        {copy.settings}
+      </h2>
+      <p
+        id="cookie-preferences-unavailable-description"
+        className="mt-2 text-sm leading-6 text-muted-foreground"
+      >
+        {copy.preferencesUnavailable}
+      </p>
+      <div className="mt-4 flex flex-wrap justify-end gap-2">
+        <Button variant="outline" onClick={onClose}>
+          {copy.close}
+        </Button>
+        <Button variant="outline" onClick={onEssential}>
+          {copy.essential}
+        </Button>
+        <Button onClick={onAcceptAll}>{copy.acceptAll}</Button>
+      </div>
+    </div>
+  );
+}
 
 /**
  * « Gérer les cookies », en bas de chaque page publique : dans le pied de page, et sous le contenu des
@@ -191,6 +320,8 @@ export function ManageCookiesButton({ className }: { className?: string }) {
     <button
       type="button"
       onClick={event => openCookiePreferences(event.currentTarget)}
+      onPointerEnter={prefetchCookiePreferences}
+      onFocus={prefetchCookiePreferences}
       className={className}
     >
       {copy.manage}
@@ -203,6 +334,9 @@ export default function CookieConsent() {
   const copy = cookieCopy[language as keyof typeof cookieCopy] || cookieCopy.fr;
   const [showBanner, setShowBanner] = useState(false);
   const [showPreferences, setShowPreferences] = useState(false);
+  // La fenêtre des préférences n'est montée (donc téléchargée, si le préchargement ne l'a pas fait)
+  // qu'à sa première ouverture ; elle reste montée ensuite pour se refermer comme une fenêtre Radix.
+  const [preferencesRequested, setPreferencesRequested] = useState(false);
   const [cookieConsent, setCookieConsent] = useState<CookieConsentValue | null>(
     null
   );
@@ -236,6 +370,11 @@ export default function CookieConsent() {
     return trackCookieBannerHeight(document.documentElement, bannerRef.current);
   }, [showBanner]);
 
+  // Bandeau affiché : « Personnaliser » peut ouvrir la fenêtre à tout moment.
+  useEffect(() => {
+    if (showBanner) prefetchCookiePreferences();
+  }, [showBanner]);
+
   const saveConsent = (performance: boolean) => {
     const withdrawn = cookieConsent?.performance === true && !performance;
     const consent = createCookieConsent(performance);
@@ -256,6 +395,7 @@ export default function CookieConsent() {
   const openPreferences = (trigger: HTMLElement | null) => {
     preferencesTriggerRef.current = trigger;
     setDraftPerformance(cookieConsent?.performance ?? false);
+    setPreferencesRequested(true);
     setShowPreferences(true);
   };
 
@@ -333,104 +473,44 @@ export default function CookieConsent() {
         </div>
       )}
 
-      {/* Fenêtre modale Radix : focus initial dans la fenêtre, tabulation piégée, Échap pour fermer (PUB-A11Y-04). */}
-      <Dialog
-        open={showPreferences}
-        onOpenChange={open => {
-          if (!open) closePreferences();
-        }}
-      >
-        <DialogContent
-          showCloseButton={false}
-          className="max-h-[calc(100dvh-2rem)] overflow-y-auto rounded-2xl p-6 sm:max-w-lg"
-          onCloseAutoFocus={event => {
-            // Rend le focus au bouton qui a ouvert la fenêtre (bandeau ou « Gérer les cookies »).
-            const trigger = preferencesTriggerRef.current;
-            if (trigger?.isConnected) {
-              event.preventDefault();
-              trigger.focus();
-            }
-          }}
+      {preferencesRequested && (
+        <CookiePreferencesBoundary
+          fallback={
+            showPreferences ? (
+              <CookiePreferencesUnavailable
+                copy={copy}
+                onClose={closePreferences}
+                onEssential={handleAcceptEssential}
+                onAcceptAll={handleAcceptAll}
+                returnFocusTo={preferencesTriggerRef}
+              />
+            ) : null
+          }
         >
-          <div className="flex items-start justify-between gap-4">
-            <div>
-              <DialogTitle className="text-lg font-semibold text-foreground">
-                {copy.settings}
-              </DialogTitle>
-              <DialogDescription className="mt-2 text-sm leading-6 text-muted-foreground">
-                {copy.settingsDescription}
-              </DialogDescription>
-            </div>
-            <button
-              type="button"
-              onClick={closePreferences}
-              className="rounded-md p-1 text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
-              aria-label={copy.close}
-            >
-              <X className="h-5 w-5" aria-hidden="true" />
-            </button>
-          </div>
-          <div className="mt-2 space-y-4">
-            <label className="flex items-start gap-3 rounded-xl border border-border p-4">
-              <input
-                type="checkbox"
-                checked
-                disabled
-                className="mt-1 h-4 w-4 accent-primary"
-              />
-              <span>
-                <span className="font-medium text-foreground">
-                  {copy.essential}
-                </span>
-                <span className="mt-1 block text-sm text-muted-foreground">
-                  {copy.essentialDescription}
-                </span>
-              </span>
-            </label>
-            <label className="flex cursor-pointer items-start gap-3 rounded-xl border border-border p-4">
-              <input
-                type="checkbox"
-                checked={draftPerformance}
-                onChange={event => setDraftPerformance(event.target.checked)}
-                className="mt-1 h-4 w-4 accent-primary"
-              />
-              <span>
-                <span className="font-medium text-foreground">
-                  {copy.performance}
-                </span>
-                <span className="mt-1 block text-sm text-muted-foreground">
-                  {copy.performanceDescription}
-                </span>
-              </span>
-            </label>
-            <div
-              className="rounded-xl border border-dashed border-border p-4"
-              data-testid="cookie-functional-storage"
-            >
-              <p className="font-medium text-foreground">{copy.functional}</p>
-              <p className="mt-1 text-sm text-muted-foreground">
-                {copy.functionalDescription}
-              </p>
-            </div>
-          </div>
-          <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
-            <a
-              href={COOKIE_POLICY_HREF}
-              className="text-sm font-medium text-primary underline underline-offset-2 hover:no-underline"
-            >
-              {copy.learnMore}
-            </a>
-            <div className="flex flex-wrap justify-end gap-2">
-              <Button variant="outline" onClick={closePreferences}>
-                {copy.close}
-              </Button>
-              <Button onClick={() => saveConsent(draftPerformance)}>
-                {copy.save}
-              </Button>
-            </div>
-          </div>
-        </DialogContent>
-      </Dialog>
+          {/* Rien n'est affiché pendant le chargement, préchargé dès que le bandeau ou « Gérer les cookies » est en vue : le focus reste sur le bouton qui a ouvert la fenêtre. */}
+          <Suspense fallback={null}>
+            <CookiePreferencesDialog
+              open={showPreferences}
+              copy={copy}
+              draftPerformance={draftPerformance}
+              onDraftPerformanceChange={setDraftPerformance}
+              onOpenChange={open => {
+                if (!open) closePreferences();
+              }}
+              onClose={closePreferences}
+              onSave={() => saveConsent(draftPerformance)}
+              onCloseAutoFocus={event => {
+                // Rend le focus au bouton qui a ouvert la fenêtre (bandeau ou « Gérer les cookies »).
+                const trigger = preferencesTriggerRef.current;
+                if (trigger?.isConnected) {
+                  event.preventDefault();
+                  trigger.focus();
+                }
+              }}
+            />
+          </Suspense>
+        </CookiePreferencesBoundary>
+      )}
     </>
   );
 }
