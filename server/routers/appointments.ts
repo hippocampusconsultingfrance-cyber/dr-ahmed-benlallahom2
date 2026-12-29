@@ -657,7 +657,7 @@ export const appointmentsRouter = router({
         let session: Stripe.Checkout.Session;
         try {
           session = await getStripeClient().checkout.sessions.create({
-            payment_method_types: ["card"],
+            allowed_payment_method_types: ["card"],
             line_items: [
               {
                 price_data: {
@@ -857,7 +857,7 @@ export const appointmentsRouter = router({
         }
 
         const session = await getStripeClient().checkout.sessions.create({
-          payment_method_types: ["card"],
+          allowed_payment_method_types: ["card"],
           line_items: [
             {
               price_data: {
