@@ -9,6 +9,7 @@ import {
   isNull,
   lt,
   ne,
+  not,
   or,
   sql,
   type SQL,
@@ -29,6 +30,8 @@ import {
 } from "../drizzle/schema";
 import { getDb } from "./db";
 import { mutationRowCount } from "./dbMutation";
+import { postgresErrorCode } from "./languageColumns";
+import { pendingSiteRequestCondition } from "./prospectionAdmin/siteOppositions";
 
 /**
  * Retention of the patient, contact and technical data (RGPD-09): the periods
@@ -52,7 +55,11 @@ export const ACCESS_LOG_RETENTION_DAYS = 90;
 export const PATIENT_EMAIL_EVENT_RETENTION_DAYS = 90;
 /** Post-payment jobs that completed: their state is only useful to follow the sending. */
 export const FULFILLMENT_JOB_RETENTION_DAYS = 30;
-/** GDPR requests, counted from their closure (completed or refused). */
+/**
+ * GDPR requests, counted from their closure (completed or refused). A closed
+ * opposition still to hand off to the prospection robot is kept until it is
+ * handed off (purgeGdprRequests).
+ */
 export const GDPR_REQUEST_RETENTION_YEARS = 1;
 /** Contact messages, counted from the person's latest message. */
 export const CONTACT_MESSAGE_RETENTION_YEARS = 3;
@@ -199,6 +206,61 @@ function purgeRows(
       ),
     };
   });
+}
+
+/**
+ * Closed requests older than the period, except an opposition the
+ * Prospection tab still lists as to hand off to the robot (« Oppositions
+ * reçues par le site »: objection, erasure, restriction or consent
+ * withdrawal, not refused, its reference handed off neither in the inbox,
+ * nor in the exclusion list, nor in the journal). Deleting it would take it
+ * off that list without a trace, and the person's opposition would never
+ * reach the robot's exclusion list. It is kept until it is handed off, then
+ * goes at the next run; a request refused in the GDPR tab is not to hand off
+ * and goes at the end of its period. The list's own condition decides, in the
+ * statement that selects each batch. `kept` counts those kept past their
+ * period (a number only). Without the prospection schema (42P01: migrations
+ * 0006 and 0007 not applied), every closed request goes, as before.
+ */
+async function purgeGdprRequests(
+  run: RetentionRun,
+  cutoff: Date
+): Promise<RuleResult & { kept: number }> {
+  const expired = and(
+    inArray(gdprRequests.status, ["completed", "rejected"]),
+    // Closure date: the answer date, else the last change of the request.
+    or(
+      and(
+        isNotNull(gdprRequests.responseDate),
+        lt(gdprRequests.responseDate, cutoff)
+      ),
+      and(isNull(gdprRequests.responseDate), lt(gdprRequests.updatedAt, cutoff))
+    )
+  );
+  let kept: number;
+  try {
+    // Read first: a missing schema is known before anything is deleted.
+    const [row] = await run.db
+      .select({ count: sql<number>`count(*)` })
+      .from(gdprRequests)
+      .where(and(expired, pendingSiteRequestCondition()));
+    kept = Number(row?.count ?? 0);
+  } catch (error) {
+    if (postgresErrorCode(error) !== "42P01") throw error;
+    return {
+      ...(await purgeRows(run, gdprRequests, gdprRequests.id, expired)),
+      kept: 0,
+    };
+  }
+  return {
+    ...(await purgeRows(
+      run,
+      gdprRequests,
+      gdprRequests.id,
+      and(expired, not(pendingSiteRequestCondition()))
+    )),
+    kept,
+  };
 }
 
 /**
@@ -371,6 +433,11 @@ export type PersonalDataRetentionReport = {
   fulfillmentJobs: number;
   patientEmailEvents: number;
   gdprRequests: number;
+  /**
+   * Closed GDPR requests past their period, kept because they are
+   * oppositions not yet handed off to the prospection robot (purgeGdprRequests).
+   */
+  gdprRequestsKeptUnforwarded: number;
   contactMessages: number;
   medicalQuestions: number;
   appointmentsAnonymised: number;
@@ -398,7 +465,6 @@ export async function runPersonalDataRetention(
   const accessLogCutoff = new Date(
     now.getTime() - ACCESS_LOG_RETENTION_DAYS * DAY_MS
   );
-  const gdprCutoff = yearsBefore(now, GDPR_REQUEST_RETENTION_YEARS);
 
   // Oldest personal data first: health and identity, then the technical records.
   const results = {
@@ -423,24 +489,9 @@ export async function runPersonalDataRetention(
       ),
       now
     ),
-    gdprRequests: await purgeRows(
+    gdprRequests: await purgeGdprRequests(
       run,
-      gdprRequests,
-      gdprRequests.id,
-      and(
-        inArray(gdprRequests.status, ["completed", "rejected"]),
-        // Closure date: the answer date, else the last change of the request.
-        or(
-          and(
-            isNotNull(gdprRequests.responseDate),
-            lt(gdprRequests.responseDate, gdprCutoff)
-          ),
-          and(
-            isNull(gdprRequests.responseDate),
-            lt(gdprRequests.updatedAt, gdprCutoff)
-          )
-        )
-      )
+      yearsBefore(now, GDPR_REQUEST_RETENTION_YEARS)
     ),
     securityEvents: await purgeRows(
       run,
@@ -507,6 +558,7 @@ export async function runPersonalDataRetention(
     fulfillmentJobs: results.fulfillmentJobs.count,
     patientEmailEvents: results.patientEmailEvents.count,
     gdprRequests: results.gdprRequests.count,
+    gdprRequestsKeptUnforwarded: results.gdprRequests.kept,
     contactMessages: results.contactMessages.count,
     medicalQuestions: results.medicalQuestions.count,
     appointmentsAnonymised: results.appointmentsAnonymised.count,
