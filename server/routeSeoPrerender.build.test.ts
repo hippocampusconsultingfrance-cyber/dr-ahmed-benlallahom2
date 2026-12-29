@@ -358,9 +358,27 @@ describe.skipIf(!executablePath)(
         release = resolve;
       });
       let requested = () => {};
-      const preferencesRequested = new Promise<void>(resolve => {
+      const requestSeen = new Promise<void>(resolve => {
         requested = resolve;
       });
+      // Borné : si la fenêtre n'est jamais préchargée, le test le dit au lieu d'attendre son délai.
+      let preloadTimer: ReturnType<typeof setTimeout> | undefined;
+      const preferencesRequested = Promise.race([
+        requestSeen,
+        new Promise<never>((_, reject) => {
+          preloadTimer = setTimeout(
+            () =>
+              reject(
+                new Error(
+                  "Fenêtre des préférences jamais préchargée en 15 s (FirstPageShown ?)"
+                )
+              ),
+            15_000
+          );
+        }),
+      ]).finally(() => clearTimeout(preloadTimer));
+      // Une page qui ne précharge pas exprès ne laisse pas de rejet non traité.
+      preferencesRequested.catch(() => {});
       await page.route(
         /\/static\/CookiePreferencesDialog-[^/]+\.js$/,
         async request => {
