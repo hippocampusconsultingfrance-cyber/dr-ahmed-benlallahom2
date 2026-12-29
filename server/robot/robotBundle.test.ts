@@ -76,12 +76,16 @@ function repositoryFiles(): string[] {
   return listed.stdout.split("\0").filter(Boolean);
 }
 
-/** The paths after `--` in the ignoreCommand of deploy/robot/vercel.json. */
+/** The paths the robot's Ignored Build Step compares (ROBOT_PATHS of its script, the ignoreCommand of deploy/robot/vercel.json). */
 function ignoreCommandPaths(): string[] {
-  const command: string = JSON.parse(
-    readFileSync(path.join(ROOT, "deploy", "robot", "vercel.json"), "utf8")
-  ).ignoreCommand;
-  return command.split(" -- ")[1]!.split(" ");
+  const list = /const ROBOT_PATHS = \[([^\]]*)\];/.exec(
+    readFileSync(
+      path.join(ROOT, "scripts", "robot-ignored-build-step.mjs"),
+      "utf8"
+    )
+  )?.[1];
+  expect(list).toBeDefined();
+  return [...list!.matchAll(/"([^"]+)"/g)].map(match => match[1]!);
 }
 
 const packageOf = (input: string) =>
