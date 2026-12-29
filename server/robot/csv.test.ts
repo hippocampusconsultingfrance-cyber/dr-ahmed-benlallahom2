@@ -11,6 +11,8 @@ import {
   httpUrlOf,
   isForbiddenSourceName,
   isSocialNetworkUrl,
+  OPPOSITIONS_CSV_SPEC,
+  parseCsv,
   readCsv,
   sourceCellMatches,
 } from "../../shared/prospection/csv";
@@ -248,6 +250,47 @@ describe("fichiers d'établissements et de contacts", () => {
     expect(dataFileRefusal(accented, "contacts", SOURCE)).toBe("csv_too_large");
   });
 
+  it("refuse en entier un fichier en Windows-1252 (« CSV » d'Excel sous Windows), lu comme le navigateur le lit ; accepte l'UTF-8 accentué, avec ou sans BOM", () => {
+    // Les lettres accentuées de ces textes sont toutes dans Latin-1 : un octet chacune en Windows-1252.
+    const windows1252 = (text: string) =>
+      Uint8Array.from([...text].map(character => character.charCodeAt(0)));
+    // Blob.text() et un TextDecoder non strict remplacent chaque octet invalide par U+FFFD.
+    const asBrowserReadsIt = (text: string) =>
+      new TextDecoder().decode(windows1252(text));
+    const files = [
+      [
+        ESTABLISHMENTS_CSV_SPEC,
+        "source;nom;type;pays;ville\nListe officielle de test;Hôpital privé Saint-André;clinique;FR;Orléans\n",
+      ],
+      [
+        CONTACTS_CSV_SPEC,
+        "source;établissement;email;prénom;nom\nListe officielle de test;c.fr;direction@c.fr;Françoise;Lefèvre\n",
+      ],
+      [
+        OPPOSITIONS_CSV_SPEC,
+        "adresse;motif\nhélène.dupont@clinique.fr;opposition\n",
+      ],
+    ] as const;
+    for (const [spec, text] of files) {
+      const read = asBrowserReadsIt(text);
+      expect(read).toContain("\uFFFD");
+      expect(readCsv(read, spec)).toEqual({ ok: false, code: "csv_not_utf8" });
+      // Le même fichier enregistré en « CSV UTF-8 » (Excel ajoute un BOM) est lu.
+      expect(readCsv(text, spec).ok).toBe(true);
+      expect(readCsv(`\uFEFF${text}`, spec).ok).toBe(true);
+    }
+    expect(parseCsv("nom\nH\uFFFDpital")).toEqual({
+      ok: false,
+      code: "csv_not_utf8",
+    });
+    expect(
+      dataFileRefusal(asBrowserReadsIt(files[0][1]), "establishments", SOURCE)
+    ).toBe("csv_not_utf8");
+    expect(importRefusalLabel("csv_not_utf8")).toBe(
+      "Fichier qui n'est pas en UTF-8 (lettres accentuées illisibles) : enregistrez-le au format « CSV UTF-8 », puis déposez-le de nouveau"
+    );
+  });
+
   it("rapproche la cellule source du nom ou de la référence de la source du fichier", () => {
     expect(sourceCellMatches("Liste officielle de test", SOURCE)).toBe(true);
     expect(sourceCellMatches("  liste OFFICIELLE de test ", SOURCE)).toBe(true);
@@ -324,7 +367,9 @@ describe("fichiers d'établissements et de contacts", () => {
       "source_url_invalid",
       "website_invalid",
       "import_quarantined",
+      "import_cancelled",
       "csv_too_large",
+      "csv_not_utf8",
       "csv_header_missing:source",
     ];
     for (const code of codes) {

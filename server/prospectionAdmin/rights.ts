@@ -10,6 +10,9 @@ import {
   CONTACT_STATUS_LABELS,
   MESSAGE_EVENT_LABELS,
   MESSAGE_STATUS_LABELS,
+  RIGHTS_EXPORT_NEVER_SEEN_NOTE,
+  RIGHTS_EXPORT_PENDING_FILES_NOTE,
+  robotNotRunningText,
   SOURCE_KIND_LABELS,
   SUPPRESSION_ORIGIN_LABELS,
   SUPPRESSION_REASON_LABELS,
@@ -27,6 +30,7 @@ import {
   prospectionHandOffInsert,
   sealForHandOff,
 } from "./handoff";
+import { pendingImportFilesHolding } from "./imports";
 import {
   adminActorRef,
   adminAuditInsert,
@@ -39,6 +43,7 @@ import {
   sealOrRefuse,
   type OwnerOverride,
 } from "./oppositions";
+import { readRobotState, type RobotState } from "./robotMarks";
 
 /**
  * « Droits des personnes » (design § 7.10, CONF-06, EX-M8-06) : retrouver
@@ -49,6 +54,15 @@ import {
  * la réponse, et demander l'effacement (une transmission scellée, motif
  * effacement, origine rights_request, référence G… de la demande RGPD).
  * Chaque geste a sa ligne de journal, jamais avec l'adresse.
+ *
+ * Selon l'état du robot (robotPresence) : jamais vu sur cette base, il n'a
+ * pas de liste d'exclusion (elle est vide) et ne répondrait pas ; la
+ * recherche ne lui est pas demandée, et l'export se fait aussitôt, en le
+ * disant. Silencieux, la liste existe et peut contenir l'adresse : la
+ * recherche lui est demandée, et l'export attend sa réponse, à son
+ * prochain passage. La recherche signale aussi les fichiers déposés, pas
+ * encore traités, dont le texte contient l'adresse (leurs lignes ne sont
+ * pas encore dans les tables lues ici).
  */
 
 const rowsOf = <Row>(result: unknown): Row[] =>
@@ -323,33 +337,65 @@ function holdingsForExport({
 }
 
 /**
- * « Rechercher » : ce que la prospection détient, et une demande scellée au
- * robot pour savoir si l'adresse figure dans la liste d'exclusion (RGT-…).
- * Sans clé de transmission inscrite, la recherche répond sans cette
- * demande (lookupReference null).
+ * Ce que la recherche a fait de la liste d'exclusion : demandée au robot
+ * (`requested`, référence RGT-…), pas demandée parce que le robot n'a
+ * jamais fonctionné sur cette base (`robot_never_seen` : la liste est
+ * vide, l'export se fait sans attendre), ou pas demandée faute de clé de
+ * transmission inscrite (`no_key`).
+ */
+export type RightsExclusionLookup = "requested" | "robot_never_seen" | "no_key";
+
+/**
+ * « Rechercher » : ce que la prospection détient, les fichiers déposés pas
+ * encore traités dont le texte contient l'adresse, et une demande scellée
+ * au robot pour savoir si l'adresse figure dans la liste d'exclusion
+ * (RGT-…). Sans clé de transmission inscrite, ou quand le robot n'a jamais
+ * fonctionné sur cette base, la recherche répond sans cette demande
+ * (lookupReference null) ; sa ligne de journal est toujours écrite.
  */
 export async function findRights(
   db: ProspectionDb,
-  input: { openId: string; email: string; handoffPublicKey?: string | null }
+  input: {
+    openId: string;
+    email: string;
+    handoffPublicKey?: string | null;
+    now?: Date;
+  }
 ) {
   const email = emailOrRefuse(input.email);
   const contacts = holdingsForScreen(
     await readHoldings(db, email, { forExport: false })
   );
-  const sealed = sealForHandOff(
-    "email",
-    email,
-    input.handoffPublicKey === undefined
-      ? EXCLUSION_HANDOFF_PUBLIC_KEY
-      : input.handoffPublicKey
-  );
+  const pendingFiles = await pendingImportFilesHolding(db, email);
+  const robot = await readRobotState(db, input.now);
+  const sealed =
+    robot.presence === "never_seen"
+      ? null
+      : sealForHandOff(
+          "email",
+          email,
+          input.handoffPublicKey === undefined
+            ? EXCLUSION_HANDOFF_PUBLIC_KEY
+            : input.handoffPublicKey
+        );
   const lookupReference = sealed ? prospectionReference("RGT-") : null;
+  const exclusionLookup: RightsExclusionLookup =
+    robot.presence === "never_seen"
+      ? "robot_never_seen"
+      : lookupReference
+        ? "requested"
+        : "no_key";
   const journal = adminAuditInsert(db, {
     openId: input.openId,
     action: "rights_lookup",
     entityType: "rights_lookup",
     entityRef: lookupReference,
-    metadata: { contacts: contacts.length, sealed: sealed !== null },
+    metadata: {
+      contacts: contacts.length,
+      sealed: sealed !== null,
+      robot: robot.presence,
+      pending_files: pendingFiles.length,
+    },
   });
   if (sealed && lookupReference)
     await db.batch([
@@ -359,7 +405,14 @@ export async function findRights(
       journal,
     ]);
   else await journal;
-  return { email, contacts, lookupReference };
+  return {
+    email,
+    contacts,
+    pendingFiles,
+    lookupReference,
+    exclusionLookup,
+    robot,
+  };
 }
 
 export type RightsSuppression = {
@@ -374,13 +427,25 @@ export type RightsSuppression = {
 export const RIGHTS_LOOKUP_PENDING_MESSAGE =
   "Attendez la réponse du robot sur la liste d'exclusion (une minute environ), puis exportez.";
 
+/** L'export attend la réponse d'un robot silencieux : elle viendra à son prochain passage. */
+export const rightsLookupSilentMessage = (since: string | null) =>
+  `${robotNotRunningText("silent", since)} : sa réponse sur la liste d'exclusion viendra à son prochain passage, et l'export l'attend.`;
+
 export const RIGHTS_LOOKUP_UNREADABLE_MESSAGE =
   "Le robot n'a pas pu lire cette recherche : relancez-la, puis exportez.";
 
-/** La réponse du robot à une recherche : en cours tant qu'il ne l'a pas traitée (au tick suivant). */
+/** Un export sans recherche RGT-… alors que le robot a déjà fonctionné : sa liste d'exclusion est à consulter. */
+export const RIGHTS_LOOKUP_REQUIRED_MESSAGE =
+  "Le robot de prospection a déjà fonctionné sur cette base : l'export attend sa réponse sur la liste d'exclusion. Relancez la recherche, puis exportez.";
+
+/**
+ * La réponse du robot à une recherche : en cours tant qu'il ne l'a pas
+ * traitée (au tick suivant) ; tant qu'elle est en cours, l'état du robot,
+ * pour dire s'il répondra bientôt ou à son prochain passage.
+ */
 export async function rightsLookupResult(
   db: ProspectionDb,
-  input: { lookupReference: string }
+  input: { lookupReference: string; now?: Date }
 ) {
   const [row] = await db
     .select({
@@ -398,50 +463,81 @@ export async function rightsLookupResult(
   const result = row.processedAt
     ? jsonValue<RightsSuppression[] | { unreadable?: boolean }>(row.result, [])
     : [];
+  const robot: RobotState | null = row.processedAt
+    ? null
+    : await readRobotState(db, input.now);
   return {
     state: row.processedAt ? ("traité" as const) : ("en_cours" as const),
     suppressions: Array.isArray(result) ? result : [],
     /** Le robot n'a pas pu ouvrir l'adresse scellée : relancer la recherche. */
     unreadable: !Array.isArray(result) && result.unreadable === true,
+    /** L'état du robot tant que la recherche est en cours ; null une fois traitée. */
+    robot,
   };
 }
 
 /**
  * L'export remis à la personne (art. 15) : ce que la prospection détient,
- * et les inscriptions de son adresse dans la liste d'exclusion. Refusé tant
- * que le robot n'a pas répondu à la recherche (ou n'a pas pu la lire) : la
- * réponse serait incomplète. Une exclusion du domaine de son établissement
- * n'y figure pas : elle porte sur l'établissement, pas sur la personne, et
- * pourrait révéler le geste d'un tiers.
+ * les inscriptions de son adresse dans la liste d'exclusion, et les
+ * fichiers déposés pas encore traités dont le texte la contient. Refusé
+ * tant que le robot n'a pas répondu à la recherche (ou n'a pas pu la
+ * lire) : la réponse serait incomplète. Sauf quand le robot n'a jamais
+ * fonctionné sur cette base : sa liste d'exclusion est vide, l'export se
+ * fait sans elle et le dit (listeExclusionConsultee: false, avec la
+ * note). Une exclusion du domaine de son établissement n'y figure pas :
+ * elle porte sur l'établissement, pas sur la personne, et pourrait
+ * révéler le geste d'un tiers.
  */
 export async function exportRights(
   db: ProspectionDb,
-  input: { openId: string; email: string; lookupReference: string; now?: Date }
+  input: {
+    openId: string;
+    email: string;
+    lookupReference: string | null;
+    now?: Date;
+  }
 ) {
   const email = emailOrRefuse(input.email);
-  const lookup = await rightsLookupResult(db, {
-    lookupReference: input.lookupReference,
-  });
-  if (lookup.state !== "traité")
-    throw new TRPCError({
-      code: "PRECONDITION_FAILED",
-      message: RIGHTS_LOOKUP_PENDING_MESSAGE,
-    });
-  if (lookup.unreadable)
-    throw new TRPCError({
-      code: "PRECONDITION_FAILED",
-      message: RIGHTS_LOOKUP_UNREADABLE_MESSAGE,
-    });
+  const now = input.now ?? new Date();
+  const lookup =
+    input.lookupReference === null
+      ? null
+      : await rightsLookupResult(db, {
+          lookupReference: input.lookupReference,
+          now,
+        });
+  const refuse = (message: string): never => {
+    throw new TRPCError({ code: "PRECONDITION_FAILED", message });
+  };
+  if (lookup?.state === "traité" && lookup.unreadable)
+    refuse(RIGHTS_LOOKUP_UNREADABLE_MESSAGE);
+  const consulted = lookup?.state === "traité";
+  if (!consulted) {
+    const robot = lookup?.robot ?? (await readRobotState(db, now));
+    // Un robot qui a déjà fonctionné a une liste d'exclusion : elle doit avoir répondu.
+    if (robot.presence !== "never_seen")
+      refuse(
+        lookup === null
+          ? RIGHTS_LOOKUP_REQUIRED_MESSAGE
+          : robot.presence === "silent"
+            ? rightsLookupSilentMessage(robot.since)
+            : RIGHTS_LOOKUP_PENDING_MESSAGE
+      );
+  }
   const contacts = holdingsForExport(
     await readHoldings(db, email, { forExport: true })
   );
-  const now = input.now ?? new Date();
+  const pendingFiles = await pendingImportFilesHolding(db, email);
   await adminAuditInsert(db, {
     openId: input.openId,
     action: "rights_exported",
     entityType: "rights_lookup",
     entityRef: input.lookupReference,
-    metadata: { contacts: contacts.length, lookup: lookup.state },
+    metadata: {
+      contacts: contacts.length,
+      lookup: consulted ? "traité" : "robot_never_seen",
+      pending_files: pendingFiles.length,
+    },
   });
   return {
     filename: `donnees-prospection-${now.toISOString().slice(0, 10)}.json`,
@@ -450,7 +546,7 @@ export async function exportRights(
         genereLe: now.toISOString(),
         adresse: email,
         contacts,
-        listeExclusion: lookup.suppressions
+        listeExclusion: (consulted ? lookup.suppressions : [])
           .filter(row => row.scope !== "domain")
           .map(row => ({
             reference: row.reference,
@@ -458,6 +554,15 @@ export async function exportRights(
             origine: label(SUPPRESSION_ORIGIN_LABELS, row.origin),
             inscriteLe: when(row.created_at),
           })),
+        listeExclusionConsultee: consulted,
+        ...(consulted
+          ? {}
+          : { noteListeExclusion: RIGHTS_EXPORT_NEVER_SEEN_NOTE }),
+        fichiersDeposesNonTraites: {
+          nombre: pendingFiles.length,
+          references: pendingFiles,
+          note: RIGHTS_EXPORT_PENDING_FILES_NOTE,
+        },
       },
       null,
       2

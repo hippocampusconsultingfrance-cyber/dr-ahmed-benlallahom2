@@ -25,7 +25,12 @@ import {
 } from "../prospectionAdmin/control";
 import { readProspectionAttention } from "../prospectionAdmin/attention";
 import { closeCountry } from "../prospectionAdmin/countries";
-import { uploadImport } from "../prospectionAdmin/imports";
+import {
+  cancelImport,
+  IMPORT_NOT_CANCELLABLE_MESSAGE,
+  importsOverview,
+  uploadImport,
+} from "../prospectionAdmin/imports";
 import type { ProspectionDb } from "../prospectionAdmin/journal";
 import { addOpposition } from "../prospectionAdmin/oppositions";
 import {
@@ -33,7 +38,10 @@ import {
   exportRights,
   findRights,
   GDPR_REQUEST_MISMATCH_MESSAGE,
+  RIGHTS_LOOKUP_PENDING_MESSAGE,
+  RIGHTS_LOOKUP_REQUIRED_MESSAGE,
   rightsLookupResult,
+  rightsLookupSilentMessage,
 } from "../prospectionAdmin/rights";
 import {
   addSource,
@@ -49,6 +57,9 @@ import {
 } from "../prospectionAdmin/siteOppositions";
 import { readProspectionFindings } from "../prospectionAdmin/summary";
 import {
+  importRobotAbsentMessage,
+  RIGHTS_EXPORT_NEVER_SEEN_NOTE,
+  RIGHTS_EXPORT_PENDING_FILES_NOTE,
   ROBOT_NEVER_SEEN_FINDING,
   STATUS_UNREADABLE_FINDING,
 } from "../../shared/prospection/labels";
@@ -574,6 +585,7 @@ describePg(
           state: "traité",
           suppressions: [],
           unreadable: false,
+          robot: null,
         });
         const answer = await rightsLookupResult(owner, {
           lookupReference: opposed.lookupReference!,
@@ -936,6 +948,8 @@ describePg(
           publicLabel: "Liste officielle",
           licenseTerms: "Licence ouverte",
         }));
+        // Le robot en service (un tick l'a vu battre) : les fichiers de données sont acceptés.
+        await robot.pass("tick");
         // Une adresse et un domaine déjà exclus.
         await fx.asReplica(
           `INSERT INTO prospection.prosp_suppressions (reference, scope, fingerprint, domain, reason, origin)
@@ -1270,6 +1284,320 @@ describePg(
             source_url: "https://annuaire-officiel.fr/fiche/1",
           },
         ]);
+      });
+
+      it("« Annuler le dépôt » efface le texte d'un fichier encore déposé, une seule fois, avec une seule ligne de journal", async () => {
+        const { t, fx, owner, site } = env;
+        const csvText =
+          "source;nom;type;pays\nListe officielle de test;Clinique à annuler;clinique;FR\n";
+        const { reference } = await upload("establishments", csvText);
+        expect((await file(reference)).csv_text).toBe(csvText);
+        // Sous le rôle prosp_site, aucun droit de modifier un fichier : seul le rôle propriétaire (la production) annule.
+        expect(
+          await refusal(cancelImport(site, { openId: OWNER, reference }))
+        ).toMatchObject({
+          code: "database",
+          message: expect.stringContaining("permission denied"),
+        });
+        // Deux annulations simultanées : une passe, l'autre trouve le dépôt déjà annulé.
+        const outcomes = await Promise.allSettled([
+          cancelImport(owner, { openId: OWNER, reference }),
+          cancelImport(owner, { openId: OWNER, reference }),
+        ]);
+        expect(
+          outcomes.map(outcome =>
+            outcome.status === "fulfilled"
+              ? outcome.value
+              : (outcome.reason as Error).message
+          )
+        ).toEqual(
+          expect.arrayContaining([
+            { cancelled: true },
+            IMPORT_NOT_CANCELLABLE_MESSAGE,
+          ])
+        );
+        expect(await file(reference)).toEqual({
+          status: "refused",
+          csv_text: null,
+          row_count: 0,
+          accepted_count: 0,
+          refusal_summary: { import_cancelled: 1 },
+        });
+        expect(
+          await fx.one(
+            t.superuser,
+            "SELECT refused_count, processed_at IS NOT NULL AS processed FROM prospection.prosp_import_files WHERE reference = $1",
+            [reference]
+          )
+        ).toEqual({ refused_count: 0, processed: true });
+        const refusedLines = (await journal(fx, t, "import_refused")).filter(
+          line => line.entity_ref === reference
+        );
+        expect(refusedLines).toEqual([
+          {
+            actor_kind: "admin",
+            entity_ref: reference,
+            metadata: { kind: "establishments", code: "import_cancelled" },
+          },
+        ]);
+        expect(
+          await refusal(cancelImport(owner, { openId: OWNER, reference }))
+        ).toEqual({
+          code: "CONFLICT",
+          message: IMPORT_NOT_CANCELLABLE_MESSAGE,
+        });
+        // Un fichier que le robot a pris (« en traitement ») n'est pas touché, et rien n'entre au journal.
+        const { reference: taken } = await upload(
+          "establishments",
+          `${csvText}Liste officielle de test;Clinique prise;clinique;FR\n`
+        );
+        await t.superuser.query(
+          "UPDATE prospection.prosp_import_files SET status = 'processing' WHERE reference = $1",
+          [taken]
+        );
+        expect(
+          await refusal(
+            cancelImport(owner, { openId: OWNER, reference: taken })
+          )
+        ).toEqual({
+          code: "CONFLICT",
+          message: IMPORT_NOT_CANCELLABLE_MESSAGE,
+        });
+        expect((await file(taken)).status).toBe("processing");
+        expect(
+          (await journal(fx, t, "import_refused")).map(line => line.entity_ref)
+        ).not.toContain(taken);
+        await t.superuser.query(
+          "UPDATE prospection.prosp_import_files SET status = 'refused', csv_text = NULL WHERE reference = $1",
+          [taken]
+        );
+        // La liste rend l'état du robot (en service) avec les fichiers ; le dépôt annulé y figure.
+        const overview = await importsOverview(owner);
+        expect(overview.robot).toEqual({ presence: "alive", since: null });
+        expect(overview.files).toEqual(
+          expect.arrayContaining([
+            expect.objectContaining({
+              reference,
+              status: "refused",
+              refusalSummary: { import_cancelled: 1 },
+            }),
+          ])
+        );
+        expect(
+          await fx.one<{ verified: number | null }>(
+            t.superuser,
+            "SELECT prospection.verify_audit_chain() AS verified"
+          )
+        ).toEqual({ verified: null });
+      });
+    });
+
+    describe("robot pas en service : droits des personnes et imports", () => {
+      it("jamais vu : aucun fichier de données accepté, aucune recherche scellée, export aussitôt ; silencieux puis en service : la recherche attend sa réponse", async () => {
+        const { t, fx, owner } = await freshDatabase();
+        const robot = robotOn(t);
+        const sourceId = await fx.source();
+        await t.site.query(
+          "UPDATE prospection.prosp_sources SET terms_ok = true, terms_reviewed_by = 'admin:test', terms_reviewed_at = now() WHERE id = $1",
+          [sourceId]
+        );
+        const { reference: sourceReference } = await fx.one<{
+          reference: string;
+        }>(
+          t.superuser,
+          "SELECT reference FROM prospection.prosp_sources WHERE id = $1",
+          [sourceId]
+        );
+        const files = async () =>
+          (
+            await fx.one<{ count: string }>(
+              t.superuser,
+              "SELECT count(*) AS count FROM prospection.prosp_import_files"
+            )
+          ).count;
+        const lookups = async () =>
+          (
+            await fx.one<{ count: string }>(
+              t.superuser,
+              "SELECT count(*) AS count FROM prospection.prosp_rights_lookups"
+            )
+          ).count;
+
+        // Les fichiers de données sont refusés : ils resteraient en clair ; la sauvegarde des exclusions passe.
+        for (const [kind, csvText] of [
+          [
+            "contacts",
+            "source;établissement;email;date de collecte\nListe officielle de test;c.fr;direction@c.fr;2026-12-20\n",
+          ],
+          ["oppositions", "adresse\npersonne@clinique-absente.fr\n"],
+        ] as const)
+          expect(
+            await refusal(
+              uploadImport(owner, {
+                openId: OWNER,
+                kind,
+                sourceReference,
+                csvText,
+              })
+            )
+          ).toEqual({
+            code: "PRECONDITION_FAILED",
+            message: importRobotAbsentMessage("never_seen", null),
+          });
+        expect(await files()).toBe("0");
+        await uploadImport(owner, {
+          openId: OWNER,
+          kind: "exclusion_backup",
+          csvText: `portée;empreinte;motif;origine\nemail;${"b".repeat(64)};opposition;admin_manual\n`,
+        });
+        expect(await files()).toBe("1");
+
+        // Un fichier déposé avant ce refus (la production en a peut-être) : la recherche le signale, sans son texte.
+        const { reference: pending } = await fx.one<{ reference: string }>(
+          t.site,
+          `INSERT INTO prospection.prosp_import_files (reference, kind, source_id, file_sha256, csv_text, uploaded_by)
+           VALUES (prospection.new_reference('IMP-'), 'oppositions', $1, $2, $3, 'admin:test') RETURNING reference`,
+          [sourceId, "c".repeat(64), "adresse\nPersonne@Clinique-Absente.fr\n"]
+        );
+        const found = await findRights(owner, {
+          openId: OWNER,
+          email: "personne@clinique-absente.fr",
+          handoffPublicKey: handoff.publicKeyX,
+        });
+        expect(found).toMatchObject({
+          contacts: [],
+          pendingFiles: [pending],
+          lookupReference: null,
+          exclusionLookup: "robot_never_seen",
+          robot: { presence: "never_seen", since: null },
+        });
+        expect(await lookups()).toBe("0");
+        expect(await journal(fx, t, "rights_lookup")).toEqual([
+          {
+            actor_kind: "admin",
+            entity_ref: null,
+            metadata: {
+              contacts: 0,
+              sealed: false,
+              robot: "never_seen",
+              pending_files: 1,
+            },
+          },
+        ]);
+        const exported = await exportRights(owner, {
+          openId: OWNER,
+          email: "personne@clinique-absente.fr",
+          lookupReference: null,
+        });
+        expect(JSON.parse(exported.content)).toMatchObject({
+          adresse: "personne@clinique-absente.fr",
+          contacts: [],
+          listeExclusion: [],
+          listeExclusionConsultee: false,
+          noteListeExclusion: RIGHTS_EXPORT_NEVER_SEEN_NOTE,
+          fichiersDeposesNonTraites: {
+            nombre: 1,
+            references: [pending],
+            note: RIGHTS_EXPORT_PENDING_FILES_NOTE,
+          },
+        });
+        expect(exported.content).not.toContain("Personne@Clinique");
+        expect(await journal(fx, t, "rights_exported")).toEqual([
+          {
+            actor_kind: "admin",
+            entity_ref: null,
+            metadata: {
+              contacts: 0,
+              lookup: "robot_never_seen",
+              pending_files: 1,
+            },
+          },
+        ]);
+        // Le dépôt annulé n'est plus signalé.
+        await cancelImport(owner, { openId: OWNER, reference: pending });
+        expect(
+          (
+            await findRights(owner, {
+              openId: OWNER,
+              email: "personne@clinique-absente.fr",
+              handoffPublicKey: handoff.publicKeyX,
+            })
+          ).pendingFiles
+        ).toEqual([]);
+
+        // Silencieux depuis 20 minutes : la recherche est scellée (la liste existe) et l'export l'attend.
+        await t.superuser.query(
+          "UPDATE prospection.prosp_status SET heartbeat_at = now() - interval '20 minutes' WHERE id = 1"
+        );
+        const { heartbeat_at: lastBeat } = await fx.one<{ heartbeat_at: Date }>(
+          t.superuser,
+          "SELECT heartbeat_at FROM prospection.prosp_status WHERE id = 1"
+        );
+        const silent = await findRights(owner, {
+          openId: OWNER,
+          email: "personne@clinique-absente.fr",
+          handoffPublicKey: handoff.publicKeyX,
+        });
+        expect(silent).toMatchObject({
+          exclusionLookup: "requested",
+          lookupReference: expect.stringMatching(/^RGT-/),
+          robot: { presence: "silent", since: lastBeat.toISOString() },
+        });
+        expect(await lookups()).toBe("1");
+        await expect(
+          rightsLookupResult(owner, {
+            lookupReference: silent.lookupReference!,
+          })
+        ).resolves.toEqual({
+          state: "en_cours",
+          suppressions: [],
+          unreadable: false,
+          robot: { presence: "silent", since: lastBeat.toISOString() },
+        });
+        const exportSilent = () =>
+          exportRights(owner, {
+            openId: OWNER,
+            email: "personne@clinique-absente.fr",
+            lookupReference: silent.lookupReference,
+          });
+        expect(await refusal(exportSilent())).toEqual({
+          code: "PRECONDITION_FAILED",
+          message: rightsLookupSilentMessage(lastBeat.toISOString()),
+        });
+        expect(
+          await refusal(
+            exportRights(owner, {
+              openId: OWNER,
+              email: "personne@clinique-absente.fr",
+              lookupReference: null,
+            })
+          )
+        ).toEqual({
+          code: "PRECONDITION_FAILED",
+          message: RIGHTS_LOOKUP_REQUIRED_MESSAGE,
+        });
+        // De nouveau en service : la réponse vient au tick, et l'export dit la liste consultée.
+        await t.superuser.query(
+          "UPDATE prospection.prosp_status SET heartbeat_at = now() WHERE id = 1"
+        );
+        expect(await refusal(exportSilent())).toEqual({
+          code: "PRECONDITION_FAILED",
+          message: RIGHTS_LOOKUP_PENDING_MESSAGE,
+        });
+        await robot.pass("tick");
+        expect(JSON.parse((await exportSilent()).content)).toMatchObject({
+          listeExclusion: [],
+          listeExclusionConsultee: true,
+          fichiersDeposesNonTraites: { nombre: 0, references: [] },
+        });
+        expect(
+          JSON.parse((await exportSilent()).content).noteListeExclusion
+        ).toBeUndefined();
+        const lines = await fx.rows<{ metadata: unknown }>(
+          t.superuser,
+          "SELECT metadata FROM prospection.prosp_audit_logs ORDER BY chain_seq"
+        );
+        expect(JSON.stringify(lines)).not.toContain("@");
       });
     });
 

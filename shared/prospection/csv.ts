@@ -22,6 +22,12 @@ import {
  * d'en-tête, marque d'ordre des octets ignorée, 600 000 octets au plus.
  * Les erreurs sont des codes, jamais une valeur du fichier.
  *
+ * Le fichier doit être en UTF-8 : un texte qui porte le caractère de
+ * remplacement (U+FFFD) a été lu depuis un autre encodage (le « CSV
+ * (séparateur : point-virgule) » d'Excel sous Windows est en Windows-1252),
+ * et ses lettres accentuées sont perdues ; il est refusé en entier
+ * (csv_not_utf8), au dépôt comme au traitement.
+ *
  * Une cellule qui, débarrassée de ses espaces, commencerait une formule
  * dans un tableur (= + - @, leurs formes pleine chasse ou petites, ou un
  * caractère invisible devant) est refusée (CSV_CELL_REFUSED) : aucune
@@ -33,6 +39,7 @@ import {
 
 export type CsvRefusal =
   | "csv_too_large"
+  | "csv_not_utf8"
   | "csv_empty"
   | "csv_unterminated_quote"
   | "csv_quote_misplaced"
@@ -71,6 +78,8 @@ export function parseCsv(
     (options.maxBytes ?? IMPORT_CSV_MAX_BYTES)
   )
     return { ok: false, code: "csv_too_large" };
+  // Le caractère de remplacement : un octet que la lecture en UTF-8 n'a pas pu décoder.
+  if (text.includes("\uFFFD")) return { ok: false, code: "csv_not_utf8" };
   const body = text.startsWith("\uFEFF") ? text.slice(1) : text;
   const separator = separatorOf(body);
   const records: string[][] = [];
