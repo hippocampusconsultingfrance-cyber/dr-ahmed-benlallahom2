@@ -184,9 +184,9 @@ export function registerScheduledJobRoutes(app: Express) {
       // L'état précalculé de la prospection, lu en 2 s au plus (jamais de code du robot ici).
       const { readProspectionFindings } =
         await import("../prospectionAdmin/summary");
-      const extra = await readProspectionFindings(new Date());
+      const prospection = await readProspectionFindings(new Date());
       const { runSecurityPostureReview } = await import("../scheduledJobs");
-      const review = await runSecurityPostureReview(new Date(), extra);
+      const review = await runSecurityPostureReview(new Date(), prospection);
       if (!review.available)
         return { httpStatus: 503, error: "security_database_unavailable" };
       const { runPersonalDataRetention } =

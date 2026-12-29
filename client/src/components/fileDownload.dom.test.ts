@@ -64,10 +64,14 @@ describe("remise d'un fichier au navigateur", () => {
     expect(revokeObjectURL).toHaveBeenCalledWith("blob:fichier");
   });
 
-  it("lève une erreur quand le navigateur ne prend pas le fichier, et libère quand même l'adresse plus tard", () => {
+  it("lève une erreur quand le navigateur ne prend pas le fichier, retire le lien de la page, et libère quand même l'adresse plus tard", () => {
     vi.useFakeTimers();
     const { revokeObjectURL } = spyDownload();
-    vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {
+    const attachedAtClick: boolean[] = [];
+    vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (
+      this: HTMLAnchorElement
+    ) {
+      attachedAtClick.push(this.isConnected);
       throw new Error("téléchargement bloqué");
     });
 
@@ -78,6 +82,10 @@ describe("remise d'un fichier au navigateur", () => {
         type: "text/csv",
       })
     ).toThrow("téléchargement bloqué");
+    // Le lien était bien dans la page au moment du clic, et n'y est plus.
+    expect(attachedAtClick).toEqual([true]);
+    expect(document.querySelector("a")).toBeNull();
+    expect(document.body.childElementCount).toBe(0);
     vi.advanceTimersByTime(40_000);
     expect(revokeObjectURL).toHaveBeenCalledWith("blob:fichier");
   });

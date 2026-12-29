@@ -2,8 +2,9 @@ import { randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { neon } from "@neondatabase/serverless";
-import { sql } from "drizzle-orm";
+import { sql, type SQL } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/neon-http";
+import { PgDialect } from "drizzle-orm/pg-core";
 import { TRPCError } from "@trpc/server";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import {
@@ -68,7 +69,11 @@ import {
 import { createRobotDb, type RobotDb } from "./db/client";
 import { readGuard } from "./db/guard";
 import { fingerprint } from "./exclusion";
-import { runDataImports } from "./imports";
+import {
+  enqueueDataImports,
+  refuseFilesOfQuarantinedImports,
+  runDataImports,
+} from "./imports";
 import { createRobotRuntime, runWork, type GateState } from "./runtime";
 import { createFakeSequencer } from "./sequencer/fake";
 import { useLocalNeon, type LocalNeon } from "./testing/localNeon";
@@ -801,10 +806,11 @@ describePg(
         const { t } = await freshDatabase();
         const owner = drizzle({ client: neon(t.urls.owner) });
         siteDb.current = owner;
-        // L'état précalculé jamais écrit (robot jamais passé) : robot jamais vu.
-        expect(await readProspectionFindings(new Date())).toEqual([
-          ROBOT_NEVER_SEEN_FINDING,
-        ]);
+        // L'état précalculé jamais écrit (robot jamais passé), à l'arrêt de l'installation : aucun constat.
+        expect(await readProspectionFindings(new Date())).toEqual({
+          findings: [],
+          anchor: null,
+        });
         siteDb.current = new Proxy(owner, {
           get(target, property, receiver) {
             if (property === "batch")
@@ -821,7 +827,7 @@ describePg(
         const started = Date.now();
         expect(
           await readProspectionFindings(new Date(), { timeoutMs: 10_000 })
-        ).toEqual([STATUS_UNREADABLE_FINDING]);
+        ).toEqual({ findings: [STATUS_UNREADABLE_FINDING], anchor: null });
         expect(Date.now() - started).toBeLessThan(4_500);
         siteDb.current = null;
       });
@@ -850,13 +856,32 @@ describePg(
           });
           const head = await liveHead();
           expect(head).toMatch(/^[0-9a-f]{16}$/);
-          expect(await readProspectionFindings(new Date())).toEqual([
-            ROBOT_NEVER_SEEN_FINDING,
-            chainHeadFinding(head),
-          ]);
+          // À l'arrêt de l'installation, « jamais vu » n'est pas un constat : l'ancre est là, seule.
+          expect(await readProspectionFindings(new Date())).toEqual({
+            findings: [],
+            anchor: chainHeadFinding(head),
+          });
           expect(
             (await readProspectionStatus(db, { isOwner: true })).robot.chainHead
           ).toEqual({ head, source: "live" });
+
+          // Arrêt levé, robot toujours jamais vu : le propriétaire attend le robot, le constat part ;
+          // l'arrêt de nouveau posé, il se tait (l'arrêt se lit dans le même lot, sous les deux rôles).
+          await liftProspectionStop(owner, {
+            openId: OWNER,
+            reason: "Levée pour lire le bilan",
+          });
+          expect(await readProspectionFindings(new Date())).toEqual({
+            findings: [ROBOT_NEVER_SEEN_FINDING],
+            anchor: chainHeadFinding(await liveHead()),
+          });
+          await stopProspection(owner, {
+            openId: OWNER,
+            reason: "Arrêt après la lecture du bilan",
+          });
+          expect((await readProspectionFindings(new Date())).findings).toEqual(
+            []
+          );
 
           // La passe quotidienne relève sa tête : c'est elle qui part, même quand le journal avance ensuite.
           const robot = robotOn(t);
@@ -874,9 +899,11 @@ describePg(
             handoffPublicKey: handoff.publicKeyX,
           });
           expect(await liveHead()).not.toBe(relayed);
-          const findings = await readProspectionFindings(new Date());
-          expect(findings).toContain(chainHeadFinding(relayed));
-          expect(findings).not.toContain(chainHeadFinding(await liveHead()));
+          const { findings, anchor } = await readProspectionFindings(
+            new Date()
+          );
+          expect(anchor).toBe(chainHeadFinding(relayed));
+          expect(anchor).not.toBe(chainHeadFinding(await liveHead()));
           expect(findings).not.toContain(ROBOT_NEVER_SEEN_FINDING);
           expect(
             (await readProspectionStatus(db, { isOwner: true })).robot.chainHead
@@ -894,14 +921,16 @@ describePg(
         await robot.pass("daily");
         siteDb.current = drizzle({ client: neon(t.urls.site) });
         const quiet = await readProspectionFindings(new Date());
-        expect(quiet.join("\n")).not.toMatch(
+        expect(quiet.findings.join("\n")).not.toMatch(
           /robot (silencieux|jamais vu)|passe quotidienne/
         );
         // Installé à l'arrêt : le constat de l'état précalculé le dit.
         expect(
-          quiet.some(finding => /^Prospection : arrêt général/.test(finding))
+          quiet.findings.some(finding =>
+            /^Prospection : arrêt général/.test(finding)
+          )
         ).toBe(true);
-        expect(quiet.at(-1)).toMatch(
+        expect(quiet.anchor).toMatch(
           /^Prospection : tête de la chaîne du journal [0-9a-f]{16}\.$/
         );
         // Deux oppositions transmises que le robot n'a pas encore reprises : 2 h et 8 jours.
@@ -918,14 +947,16 @@ describePg(
            SET created_at = CASE WHEN id = (SELECT min(id) FROM prospection.prosp_suppression_inbox)
                                  THEN now() - interval '8 days' ELSE now() - interval '2 hours' END`
         );
-        const findings = await readProspectionFindings(new Date());
+        const { findings } = await readProspectionFindings(new Date());
         expect(findings.at(-1)).toBe(
           "URGENT Prospection : 2 oppositions transmises par le site en attente depuis 8 jours."
         );
         await fx.asReplica(
           "UPDATE prospection.prosp_suppression_inbox SET created_at = now() - interval '2 hours'"
         );
-        expect((await readProspectionFindings(new Date())).at(-1)).toBe(
+        expect(
+          (await readProspectionFindings(new Date())).findings.at(-1)
+        ).toBe(
           "Prospection : 2 oppositions transmises par le site en attente depuis 2 heures."
         );
         siteDb.current = null;
@@ -1444,6 +1475,116 @@ describePg(
             }),
           ])
         );
+        expect(
+          await fx.one<{ verified: number | null }>(
+            t.superuser,
+            "SELECT prospection.verify_audit_chain() AS verified"
+          )
+        ).toEqual({ verified: null });
+      });
+
+      it("tâche en quarantaine : le robot refuse le fichier ; annulé par le propriétaire entre sa lecture et son refus, ni refus, ni journal, ni alerte du robot", async () => {
+        const { t, fx, owner, robotDb } = env;
+        const csvText = (name: string) =>
+          `source;nom;type;pays\nListe officielle de test;${name};clinique;FR\n`;
+        const quarantine = async (reference: string) => {
+          await enqueueDataImports(robotDb);
+          await t.superuser.query(
+            "UPDATE prospection.prosp_jobs SET status = 'quarantined', finished_at = now(), attempts = 3, last_error = 'database' WHERE dedupe_key = $1",
+            [`import:${reference}`]
+          );
+        };
+        const robotLines = async (reference: string) =>
+          (await journal(fx, t, "import_refused")).filter(
+            line => line.entity_ref === reference
+          );
+        const alerts = (reference: string) =>
+          fx.rows<{ details: Record<string, unknown> }>(
+            t.superuser,
+            "SELECT details FROM prospection.prosp_alerts WHERE kind = 'import_refused' AND entity_ref = $1",
+            [reference]
+          );
+
+        // Conditions de la source vérifiées (comme l'a fait le premier cas) : ce cas tient seul.
+        await reviewSourceTerms(owner, {
+          openId: OWNER,
+          reference: source,
+          termsOk: true,
+        });
+
+        // Le propriétaire annule le dépôt juste après la lecture du robot, avant son refus.
+        const { reference: cancelled } = await upload(
+          "establishments",
+          csvText("Clinique annulée pendant le refus")
+        );
+        await quarantine(cancelled);
+        const dialect = new PgDialect();
+        const raced = new Proxy(robotDb, {
+          get(target, property, receiver) {
+            if (property !== "execute")
+              return Reflect.get(target, property, receiver);
+            return (query: SQL) => {
+              const read = target.execute(query);
+              // La lecture du fichier par refuseQuarantinedFile (sa référence, avant le refus).
+              if (
+                !/^\s*SELECT id, kind\b[^]*FROM prospection\.prosp_import_files\s+WHERE reference =/.test(
+                  dialect.sqlToQuery(query).sql
+                )
+              )
+                return read;
+              return (async () => {
+                const rows = await read;
+                await cancelImport(owner, {
+                  openId: OWNER,
+                  reference: cancelled,
+                });
+                return rows;
+              })();
+            };
+          },
+        }) as RobotDb;
+        const refusedWhileCancelled =
+          await refuseFilesOfQuarantinedImports(raced);
+        expect(await file(cancelled)).toMatchObject({
+          status: "refused",
+          csv_text: null,
+          refusal_summary: { import_cancelled: 1 },
+        });
+        expect(await robotLines(cancelled)).toEqual([
+          {
+            actor_kind: "admin",
+            entity_ref: cancelled,
+            metadata: { kind: "establishments", code: "import_cancelled" },
+          },
+        ]);
+        expect(await alerts(cancelled)).toEqual([]);
+        expect(refusedWhileCancelled).toBe(0);
+
+        // Sans annulation : refusé par le robot, son texte effacé, une ligne de journal et une alerte.
+        const { reference: refused } = await upload(
+          "establishments",
+          csvText("Clinique en quarantaine")
+        );
+        await quarantine(refused);
+        expect(await refuseFilesOfQuarantinedImports(robotDb)).toBe(1);
+        expect(await file(refused)).toMatchObject({
+          status: "refused",
+          csv_text: null,
+          refusal_summary: { import_quarantined: 1 },
+        });
+        expect(await robotLines(refused)).toEqual([
+          {
+            actor_kind: "robot",
+            entity_ref: refused,
+            metadata: { kind: "establishments", code: "import_quarantined" },
+          },
+        ]);
+        expect(await alerts(refused)).toEqual([
+          { details: { code: "import_quarantined", error: "database" } },
+        ]);
+        // Déjà refusé : un second passage ne refuse rien, n'écrit rien.
+        expect(await refuseFilesOfQuarantinedImports(robotDb)).toBe(0);
+        expect(await robotLines(refused)).toHaveLength(1);
         expect(
           await fx.one<{ verified: number | null }>(
             t.superuser,

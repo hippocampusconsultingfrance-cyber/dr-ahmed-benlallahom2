@@ -221,12 +221,16 @@ function purgeRows(
  * patient rule) and one whose address the robot would refuse. The cursor
  * moves past the requests kept; `kept` counts those met in this run (a
  * number only). Without the prospection schema (42P01: migrations 0006 and
- * 0007 not applied), every closed request goes, as before.
+ * 0007 not applied), every closed request goes, as before. Any other failure
+ * of that check (a refused or interrupted read) cannot tell which request is
+ * still to hand off: the rule stops for the night without deleting the
+ * batch (fail-safe: everything is kept), is reported incomplete
+ * (`skipped`), and the other rules run; the next night tries again.
  */
 async function purgeGdprRequests(
   run: RetentionRun,
   cutoff: Date
-): Promise<RuleResult & { kept: number }> {
+): Promise<RuleResult & { kept: number; skipped: boolean }> {
   const expired = and(
     inArray(gdprRequests.status, ["completed", "rejected"]),
     // Closure date: the answer date, else the last change of the request.
@@ -241,6 +245,8 @@ async function purgeGdprRequests(
   let afterId = 0;
   let kept = 0;
   let prospectionSchema = true;
+  // SQLSTATE (or error name) of a failed check: never the message, which may quote a value.
+  let failure: string | null = null;
   const result = await inBatches(run, async limit => {
     const rows = await run.db
       .select({ id: gdprRequests.id, email: gdprRequests.email })
@@ -256,7 +262,13 @@ async function purgeGdprRequests(
         // Read before anything is deleted: a missing schema is known first.
         held = await gdprRequestsStillToHandOff(run.db, rows);
       } catch (error) {
-        if (postgresErrorCode(error) !== "42P01") throw error;
+        const code = postgresErrorCode(error);
+        if (code !== "42P01") {
+          failure =
+            code ?? (error instanceof Error ? error.name : "unknown error");
+          // Nothing of this batch is deleted, and no other batch is read.
+          return { selected: 0, count: 0 };
+        }
         prospectionSchema = false;
       }
     kept += held.size;
@@ -270,7 +282,14 @@ async function purgeGdprRequests(
       ),
     };
   });
-  return { ...result, kept };
+  if (failure !== null) {
+    console.warn(
+      "[PersonalDataRetention] GDPR request purge skipped tonight: the prospection check failed, every closed request is kept",
+      failure
+    );
+    return { count: result.count, complete: false, kept, skipped: true };
+  }
+  return { ...result, kept, skipped: false };
 }
 
 /**
@@ -449,11 +468,20 @@ export type PersonalDataRetentionReport = {
    * that is neither a patient's nor refused by the robot (purgeGdprRequests).
    */
   gdprRequestsKeptUnforwarded: number;
+  /**
+   * The GDPR request purge stopped for the night because the prospection
+   * check failed (other than a missing schema): the closed requests are kept,
+   * the run is incomplete, the next one tries again.
+   */
+  gdprRequestsSkipped: boolean;
   contactMessages: number;
   medicalQuestions: number;
   appointmentsAnonymised: number;
   requestDetailsEmptied: number;
-  /** False when the time budget ran out: the rest is handled by the next run. */
+  /**
+   * False when the time budget ran out, or a rule stopped for the night
+   * (gdprRequestsSkipped): the rest is handled by the next run.
+   */
   complete: boolean;
 };
 
@@ -570,6 +598,7 @@ export async function runPersonalDataRetention(
     patientEmailEvents: results.patientEmailEvents.count,
     gdprRequests: results.gdprRequests.count,
     gdprRequestsKeptUnforwarded: results.gdprRequests.kept,
+    gdprRequestsSkipped: results.gdprRequests.skipped,
     contactMessages: results.contactMessages.count,
     medicalQuestions: results.medicalQuestions.count,
     appointmentsAnonymised: results.appointmentsAnonymised.count,

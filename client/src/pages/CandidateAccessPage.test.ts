@@ -97,9 +97,29 @@ describe("candidate access translations", () => {
   });
 
   it("maps known server validation codes to localised notices and masks unknown errors", () => {
+    // D3-01: the message is the schema's French one; the refused fields come in data.fields.
+    expect(
+      candidateNotice(
+        "L’acceptation des conditions est requise.",
+        candidateAccessCopy.en,
+        "BAD_REQUEST",
+        undefined,
+        ["termsAccepted", "documentConsent"]
+      )
+    ).toBe(candidateAccessCopy.en.bothConsentMissing);
+    // A field name in the message alone is no reason: only data.fields is.
     expect(
       candidateNotice("termsAccepted documentConsent", candidateAccessCopy.en)
-    ).toBe(candidateAccessCopy.en.bothConsentMissing);
+    ).toBe(candidateAccessCopy.en.genericError);
+    expect(
+      candidateNotice(
+        "Saisie refusée : un champ n’a pas la forme ou la valeur attendue. Vérifiez le formulaire, puis réessayez.",
+        candidateAccessCopy.de,
+        "BAD_REQUEST",
+        undefined,
+        ["turnstileToken"]
+      )
+    ).toBe(candidateAccessCopy.de.turnstileError);
     expect(candidateNotice("candidate_turnstile", candidateAccessCopy.de)).toBe(
       candidateAccessCopy.de.turnstileError
     );

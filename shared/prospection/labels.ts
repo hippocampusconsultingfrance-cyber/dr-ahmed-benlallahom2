@@ -379,7 +379,7 @@ export function pendingOppositionsFinding(
       : plural(Math.floor(oldestHours), "heure", "heures");
   const handedOff = `Prospection : ${plural(count, "opposition transmise", "oppositions transmises")} par le site`;
   if (options.robotNeverSeen)
-    return `${handedOff}, en attente depuis ${age} du premier démarrage du robot (non déployé) ; rien ne part d'ici là.`;
+    return `${handedOff}, en attente du premier démarrage du robot (non déployé) depuis ${age} ; rien ne part d'ici là.`;
   const text = `${handedOff} en attente depuis ${age}.`;
   return oldestHours >= 7 * 24 ? `URGENT ${text}` : text;
 }
@@ -512,7 +512,7 @@ export function importsRobotAbsentNotice(
 
 /** « Droits des personnes », robot jamais vu : ce que l'écran dit de la liste d'exclusion. */
 export const RIGHTS_ROBOT_NEVER_SEEN_TEXT =
-  "Liste d'exclusion non consultée : le robot de prospection n'a encore jamais fonctionné sur cette base, elle ne contient donc aucune inscription. Les oppositions transmises par le site attendent, scellées, son premier passage : le site ne peut pas les rapprocher de cette adresse. L'export peut être fait dès maintenant, et le dit.";
+  "Liste d'exclusion non consultée : le robot de prospection n'a encore jamais fonctionné sur cette base, elle ne contient donc aucune inscription. Les oppositions transmises par le site attendent, scellées, son premier passage : le site ne peut pas les rapprocher de cette adresse. L'export peut être fait dès maintenant ; il précise que la liste d'exclusion n'a pas été consultée.";
 
 /** « Droits des personnes », robot jamais vu : ce que l'export remis à la personne dit de la liste d'exclusion. */
 export const RIGHTS_EXPORT_NEVER_SEEN_NOTE =

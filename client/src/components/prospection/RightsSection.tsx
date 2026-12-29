@@ -224,7 +224,7 @@ export default function RightsSection({ isOwner }: { isOwner: boolean }) {
   const lookup = useLookup(found?.lookupReference ?? null);
   const lookupAnswered =
     lookup.data?.state === "traité" && !lookup.data.unreadable;
-  // Robot jamais vu : sa liste d'exclusion est vide, l'export se fait sans attendre et le dit.
+  // Robot jamais vu : sa liste d'exclusion est vide, l'export se fait sans attendre et précise qu'elle n'a pas été consultée.
   const robotNeverSeen =
     found?.exclusionLookup === "robot_never_seen" ||
     (lookup.data?.state === "en_cours" &&

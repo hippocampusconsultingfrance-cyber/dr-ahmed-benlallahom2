@@ -23,10 +23,11 @@ import {
 // Les constats de la prospection jusqu'au propriétaire : la vraie route du
 // cron security-posture lit l'état de la prospection (summary.ts, une
 // lecture bornée), le passe à la revue de sécurité, qui les met à la fin du
-// « Bilan quotidien de sécurité » envoyé par notifyOwner ; la conservation
-// des données tourne ensuite, même quand cette lecture échoue. La base du
-// site est la base en mémoire des autres tests, et la lecture de la
-// prospection, un lot dont la réponse est posée par chaque test.
+// « Bilan quotidien de sécurité » envoyé par notifyOwner, suivis de la tête
+// du journal, qui ne fait jamais partir l'email seule ; la conservation des
+// données tourne ensuite, même quand cette lecture échoue. La base du site
+// est la base en mémoire des autres tests, et la lecture de la prospection,
+// un lot dont la réponse est posée par chaque test.
 
 const CRON_SECRET = "synthetic-cron-secret-for-prospection-findings";
 const DAY_MS = 86_400_000;
@@ -36,6 +37,7 @@ type StatusRow = {
   daily_at: Date | null;
   findings: unknown[];
   chain_head: string | null;
+  general_stop: boolean | null;
 };
 
 const state = vi.hoisted(() => {
@@ -100,13 +102,26 @@ function siteDatabase(memory: InMemoryDrizzle) {
   });
 }
 
-/** prosp_status tel que 0007 le pose et que la production le garde : robot jamais vu. */
+/** prosp_status et prosp_settings tels que 0007 les pose et que la production les garde : robot jamais vu, arrêt général posé. */
 const NEVER_SEEN: StatusRow = {
   heartbeat_at: null,
   daily_at: null,
   findings: [],
   chain_head: null,
+  general_stop: true,
 };
+
+/** Un événement de sécurité à gravité élevée : un constat du site, qui fait partir le bilan. */
+function seedSiteFinding() {
+  memory.seed(securityEvents, {
+    actorKind: "system",
+    category: "admin_login_failed",
+    outcome: "failed",
+    severity: "high",
+    metadata: "{}",
+    createdAt: new Date(Date.now() - 3_600_000),
+  });
+}
 
 let memory: InMemoryDrizzle;
 let baseUrl = "";
@@ -153,31 +168,71 @@ function emailedFindings(): string[] {
 }
 
 describe("bilan quotidien de sécurité : les constats de la prospection, de la route du cron à l'email", () => {
-  it("robot jamais vu (production aujourd'hui) : le bilan le dit, sans URGENT, et la conservation tourne", async () => {
+  it("robot jamais vu sous l'arrêt général (production aujourd'hui), rien d'autre : pas d'email, et la conservation tourne", async () => {
     const result = await runSecurityPosture();
 
     expect(result).toMatchObject({
       status: 200,
       body: { ok: true, scheduler: "vercel-cron" },
     });
-    expect(emailedFindings()).toEqual([ROBOT_NEVER_SEEN_FINDING]);
-    // Une seule lecture, bornée par statement_timeout, de l'état et de la boîte de dépôt.
+    expect(vi.mocked(notifyOwner)).not.toHaveBeenCalled();
+    // Une seule lecture, bornée par statement_timeout, de l'état, de l'arrêt général et de la boîte de dépôt.
     expect(state.statements).toHaveLength(1);
     expect(state.statements[0]).toContain("statement_timeout");
     expect(state.statements[0]).toContain("prosp_status");
+    expect(state.statements[0]).toContain("prosp_settings");
+    expect(state.statements[0]).toContain("general_stop");
     expect(state.statements[0]).toContain("prosp_suppression_inbox");
     expect(state.retention).toHaveBeenCalledTimes(1);
   });
 
-  it("robot jamais vu, une opposition transmise depuis 8 jours : une information à la fin du bilan, jamais URGENT, avec l'ancre du journal", async () => {
-    memory.seed(securityEvents, {
-      actorKind: "system",
-      category: "admin_login_failed",
-      outcome: "failed",
-      severity: "high",
-      metadata: "{}",
-      createdAt: new Date(Date.now() - 3_600_000),
-    });
+  it("robot jamais vu sous l'arrêt général, une ligne au journal : l'ancre seule ne fait pas partir l'email", async () => {
+    state.prospection.status = {
+      ...NEVER_SEEN,
+      chain_head: "0123456789abcdef",
+    };
+
+    await runSecurityPosture();
+
+    expect(vi.mocked(notifyOwner)).not.toHaveBeenCalled();
+    expect(state.retention).toHaveBeenCalledTimes(1);
+  });
+
+  it("robot jamais vu sous l'arrêt général, un constat du site : l'ancre du journal le suit, sans « robot jamais vu »", async () => {
+    seedSiteFinding();
+    state.prospection.status = {
+      ...NEVER_SEEN,
+      chain_head: "0123456789abcdef",
+    };
+
+    await runSecurityPosture();
+
+    const findings = emailedFindings();
+    expect(findings).toHaveLength(2);
+    expect(findings[0]).toContain(
+      "1 événement(s) de sécurité à gravité élevée"
+    );
+    expect(findings[1]).toBe(chainHeadFinding("0123456789abcdef"));
+    expect(findings).not.toContain(ROBOT_NEVER_SEEN_FINDING);
+  });
+
+  it("robot jamais vu, arrêt général levé : le propriétaire attend le robot, le bilan le dit, sans URGENT", async () => {
+    state.prospection.status = {
+      ...NEVER_SEEN,
+      general_stop: false,
+      chain_head: "0123456789abcdef",
+    };
+
+    await runSecurityPosture();
+
+    expect(emailedFindings()).toEqual([
+      ROBOT_NEVER_SEEN_FINDING,
+      chainHeadFinding("0123456789abcdef"),
+    ]);
+    expect(state.retention).toHaveBeenCalledTimes(1);
+  });
+
+  it("robot jamais vu sous l'arrêt général, une opposition transmise depuis 8 jours : une information, jamais URGENT, avec l'ancre du journal", async () => {
     state.prospection.status = {
       ...NEVER_SEEN,
       // La tête actuelle du journal, lue faute de relevé par la passe quotidienne.
@@ -191,20 +246,40 @@ describe("bilan quotidien de sécurité : les constats de la prospection, de la 
     await runSecurityPosture();
 
     const findings = emailedFindings();
-    // Les constats du site d'abord, ceux de la prospection à la fin.
+    expect(findings).toEqual([
+      pendingOppositionsFinding(1, 8 * 24, { robotNeverSeen: true }),
+      chainHeadFinding("0123456789abcdef"),
+    ]);
+    expect(findings[0]).toBe(
+      "Prospection : 1 opposition transmise par le site, en attente du premier démarrage du robot (non déployé) depuis 8 jours ; rien ne part d'ici là."
+    );
+    expect(findings.some(finding => finding.includes("URGENT"))).toBe(false);
+    expect(state.retention).toHaveBeenCalledTimes(1);
+  });
+
+  it("constats du site et de la prospection : ceux du site d'abord, puis ceux de la prospection, l'ancre à la fin", async () => {
+    seedSiteFinding();
+    state.prospection.status = {
+      ...NEVER_SEEN,
+      general_stop: false,
+      chain_head: "0123456789abcdef",
+    };
+    state.prospection.inbox = {
+      pending: 1,
+      oldest: new Date(Date.now() - 8 * DAY_MS - 60_000),
+    };
+
+    await runSecurityPosture();
+
+    const findings = emailedFindings();
     expect(findings[0]).toContain(
       "1 événement(s) de sécurité à gravité élevée"
     );
     expect(findings.slice(1)).toEqual([
       ROBOT_NEVER_SEEN_FINDING,
-      chainHeadFinding("0123456789abcdef"),
       pendingOppositionsFinding(1, 8 * 24, { robotNeverSeen: true }),
+      chainHeadFinding("0123456789abcdef"),
     ]);
-    expect(findings.at(-1)).toContain(
-      "en attente depuis 8 jours du premier démarrage du robot (non déployé)"
-    );
-    expect(findings.some(finding => finding.includes("URGENT"))).toBe(false);
-    expect(state.retention).toHaveBeenCalledTimes(1);
   });
 
   it("robot en service : la même attente de 8 jours part en URGENT", async () => {
@@ -213,6 +288,7 @@ describe("bilan quotidien de sécurité : les constats de la prospection, de la 
       daily_at: new Date(Date.now() - 3_600_000),
       findings: [],
       chain_head: "fedcba9876543210",
+      general_stop: false,
     };
     state.prospection.inbox = {
       pending: 1,
@@ -222,8 +298,8 @@ describe("bilan quotidien de sécurité : les constats de la prospection, de la 
     await runSecurityPosture();
 
     expect(emailedFindings()).toEqual([
-      chainHeadFinding("fedcba9876543210"),
       "URGENT Prospection : 1 opposition transmise par le site en attente depuis 8 jours.",
+      chainHeadFinding("fedcba9876543210"),
     ]);
   });
 

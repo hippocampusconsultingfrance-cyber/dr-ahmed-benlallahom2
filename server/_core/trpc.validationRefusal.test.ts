@@ -14,6 +14,7 @@ import {
   PublicErrorReason,
   publicProcedure,
   router,
+  validationRefusalFields,
   validationRefusalMessage,
 } from "./trpc";
 
@@ -62,7 +63,10 @@ async function post(input: unknown) {
 async function errorOf(response: Response) {
   const [body] = (await response.json()) as Array<{
     error?: {
-      json: { message: string; data: { code: string; reason?: string } };
+      json: {
+        message: string;
+        data: { code: string; reason?: string; fields?: string[] };
+      };
     };
   }>;
   return body.error?.json ?? null;
@@ -147,6 +151,34 @@ describe("saisie refusée par la validation (D3-01)", () => {
     expect(validationRefusalMessage({ issues: [null, { message: "" }] })).toBe(
       INVALID_INPUT_MESSAGE
     );
+  });
+
+  it("nomme les champs refusés dans data.fields (des clés du schéma, jamais une valeur), pour une page qui traduit", async () => {
+    const refused = await post({ pages: 20, days: [], country: "FRA" });
+
+    expect(refused?.data.fields).toEqual(["pages", "days", "country"]);
+    expect(JSON.stringify(refused)).not.toContain("FRA");
+    // Une entrée qui n'est pas un objet : aucun champ à nommer.
+    expect((await post("pas un objet"))?.data.fields).toBeUndefined();
+    expect(
+      validationRefusalFields({
+        issues: [
+          { path: ["days", 0] },
+          { path: [3, "x"] },
+          { path: ["valeur saisie@exemple.fr"] },
+          { path: [] },
+          null,
+          { path: ["days"] },
+        ],
+      })
+    ).toEqual(["days"]);
+    expect(validationRefusalFields(new Error("pas une validation"))).toEqual(
+      []
+    );
+    // Le motif stable d'un champ de texte n'en porte pas : il dit déjà tout.
+    expect(
+      (await post({ pages: 2, days: [1], note: "trop long" }))?.data.fields
+    ).toBeUndefined();
   });
 
   it("la sonde publique du routeur système refuse un horodatage négatif en français", async () => {

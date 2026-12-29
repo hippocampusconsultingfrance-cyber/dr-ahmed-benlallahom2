@@ -329,6 +329,8 @@ describe("RGPD-09 — demandes RGPD : 1 an après clôture", () => {
     expect(await run()).toMatchObject({
       gdprRequests: 2,
       gdprRequestsKeptUnforwarded: 0,
+      gdprRequestsSkipped: false,
+      complete: true,
     });
     expect(ids(gdprRequests)).toEqual([recent!.id, open!.id]);
   });
@@ -546,11 +548,65 @@ describe("RGPD-09 — demandes RGPD : une opposition pas encore transmise au rob
     expect(trackingIds()).toEqual(["GFORMER"]);
   });
 
-  it("une autre erreur de la base que le schéma absent arrête la règle sans rien supprimer", async () => {
-    memory.seed(gdprRequests, [request("GACCESS", "access")]);
+  it("une autre erreur de la base que le schéma absent arrête la règle pour la nuit sans rien supprimer ; les autres règles passent, le résumé la dit incomplète", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    memory.seed(gdprRequests, [
+      request("GACCESS", "access"),
+      request("GOBJ", "objection"),
+    ]);
+    const [, recentEvent] = memory.seed(securityEvents, [
+      {
+        security_event_actor_kind: "anonymous",
+        category: "candidate_login",
+        security_event_outcome: "failed",
+        created_at: daysAgo(91),
+      },
+      {
+        security_event_actor_kind: "anonymous",
+        category: "candidate_login",
+        security_event_outcome: "failed",
+        created_at: daysAgo(1),
+      },
+    ]);
+    // Lecture de la prospection coupée (statement_timeout) : on ne sait plus quelle demande reste à transmettre.
+    memory.failNext(/prosp_suppression_inbox/, 1, "57014");
+
+    expect(await run()).toMatchObject({
+      gdprRequests: 0,
+      gdprRequestsKeptUnforwarded: 0,
+      gdprRequestsSkipped: true,
+      securityEvents: 1,
+      complete: false,
+    });
+    // Tout est gardé, même la demande d'accès qui serait partie.
+    expect(trackingIds()).toEqual(["GACCESS", "GOBJ"]);
+    expect(ids(securityEvents)).toEqual([recentEvent!.id]);
+    // Le journal dit la règle sautée, avec le code de l'erreur seul : ni référence, ni adresse, ni requête.
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringContaining("GDPR request purge skipped"),
+      "57014"
+    );
+    const logged = JSON.stringify([
+      warn.mock.calls,
+      vi.mocked(console.info).mock.calls,
+    ]);
+    expect(logged).not.toMatch(/GACCESS|GOBJ|clinique\.test|select/i);
+
+    // Sans code SQLSTATE, le nom de l'erreur seul ; la nuit suivante, la lecture répond et la règle reprend.
     memory.failNext(/prosp_suppression_inbox/);
-    await expect(run()).rejects.toThrow(/Failed query/);
-    expect(trackingIds()).toEqual(["GACCESS"]);
+    expect(await run()).toMatchObject({
+      gdprRequestsSkipped: true,
+      complete: false,
+    });
+    expect(warn.mock.calls.at(-1)?.[1]).toMatch(/^\w*Error$/);
+    expect(trackingIds()).toEqual(["GACCESS", "GOBJ"]);
+    expect(await run()).toMatchObject({
+      gdprRequests: 1,
+      gdprRequestsKeptUnforwarded: 1,
+      gdprRequestsSkipped: false,
+      complete: true,
+    });
+    expect(trackingIds()).toEqual(["GOBJ"]);
   });
 });
 

@@ -1,4 +1,4 @@
-import { sql } from "drizzle-orm";
+import { sql, type SQL } from "drizzle-orm";
 import {
   AUDIT_ACTIONS,
   AUDIT_ENTITY_TYPES,
@@ -34,6 +34,8 @@ export type AuditEntry = {
   entityRef?: string | null;
   ruleVersion?: string | null;
   metadata?: AuditMetadata;
+  /** Une condition SQL : la ligne n'est écrite que si elle tient au moment du lot. */
+  when?: SQL;
 };
 
 const ACTOR_REF = /^[a-z0-9_:.-]{1,160}$/;
@@ -70,16 +72,26 @@ export function auditEntryProblem(entry: AuditEntry): string | null {
 /**
  * L'insertion, non envoyée : à attendre seule ou à placer en dernier dans un
  * `db.batch`. Une ligne invalide lève `audit_refused:<raison>` sans rien envoyer.
+ * Avec `when`, la ligne n'est écrite que si la condition tient dans le lot.
  */
 export function auditInsert(db: RobotDb, entry: AuditEntry) {
   const problem = auditEntryProblem(entry);
   if (problem) throw new Error(`audit_refused:${problem}`);
+  const metadata = JSON.stringify(entry.metadata ?? {});
+  if (entry.when)
+    return db.execute(sql`
+      INSERT INTO prospection.prosp_audit_logs
+        (actor_kind, actor_ref, action, entity_type, entity_ref, rule_version, metadata)
+      SELECT ${entry.actorKind}, ${entry.actorRef}, ${entry.action},
+        ${entry.entityType ?? null}, ${entry.entityRef ?? null}, ${entry.ruleVersion ?? null},
+        ${metadata}::jsonb
+      WHERE ${entry.when}`);
   return db.execute(sql`
     INSERT INTO prospection.prosp_audit_logs
       (actor_kind, actor_ref, action, entity_type, entity_ref, rule_version, metadata)
     VALUES (${entry.actorKind}, ${entry.actorRef}, ${entry.action},
       ${entry.entityType ?? null}, ${entry.entityRef ?? null}, ${entry.ruleVersion ?? null},
-      ${JSON.stringify(entry.metadata ?? {})}::jsonb)`);
+      ${metadata}::jsonb)`);
 }
 
 /** Une ligne seule ; un interblocage sur la tête de la chaîne (40P01) est retenté une fois. */

@@ -88,6 +88,37 @@ export function validationRefusalMessage(cause: unknown): string | null {
   return INVALID_INPUT_MESSAGE;
 }
 
+/** A schema key, as a field name: never a value typed in the form. */
+const FIELD_NAME = /^[A-Za-z][A-Za-z0-9_]{0,63}$/;
+/** At most this many field names in `data.fields`. */
+const MAX_REFUSED_FIELDS = 20;
+
+/**
+ * The fields an input refused by validation names: the first segment of each
+ * issue's path, when it is a schema key (termsAccepted, invitationToken…),
+ * never a value. Sent as `data.fields`, a stable reason for a page in another
+ * language to show its own notice, now that the message is no longer the
+ * validation's JSON (D3-01). Empty when the cause is no such refusal.
+ */
+export function validationRefusalFields(cause: unknown): string[] {
+  const issues =
+    cause && typeof cause === "object"
+      ? (cause as { issues?: unknown }).issues
+      : undefined;
+  if (!Array.isArray(issues)) return [];
+  const fields = new Set<string>();
+  for (const issue of issues as unknown[]) {
+    const path =
+      issue && typeof issue === "object"
+        ? (issue as { path?: unknown }).path
+        : undefined;
+    const field = Array.isArray(path) ? (path as unknown[])[0] : undefined;
+    if (typeof field === "string" && FIELD_NAME.test(field)) fields.add(field);
+    if (fields.size === MAX_REFUSED_FIELDS) break;
+  }
+  return [...fields];
+}
+
 /**
  * Stable, language-neutral reason of a deliberate refusal (EN-06), passed as
  * the `cause` of a TRPCError and sent to the client as `data.reason`: the page
@@ -106,7 +137,7 @@ export class PublicErrorReason extends Error {
 }
 
 type ErrorShapeWithReason<TShape extends { data: object }> = TShape & {
-  data: TShape["data"] & { reason?: string; date?: string };
+  data: TShape["data"] & { reason?: string; date?: string; fields?: string[] };
 };
 
 /** Short reference of an unexpected error, given to the caller and logged with the error. */
@@ -122,7 +153,8 @@ export function internalErrorReference(): string {
  * deliberate TRPCErrors carry no cause and keep their message, or a
  * PublicErrorReason cause whose reason is added to the data. An input refused
  * by validation (BAD_REQUEST with the issues as cause) gets the message of its
- * stable text-input reason, otherwise validationRefusalMessage.
+ * stable text-input reason, otherwise validationRefusalMessage, with the
+ * fields it names (validationRefusalFields).
  */
 export function formatTrpcErrorShape<
   TShape extends { message: string; data: { code: string; stack?: string } },
@@ -151,10 +183,18 @@ export function formatTrpcErrorShape<
       message: TEXT_INPUT_REFUSAL_MESSAGES[inputRefusal],
       data: { ...shape.data, reason: inputRefusal },
     };
-  // D3-01: any other validation refusal, by the schema's own message or a generic one, never its JSON.
+  // D3-01: any other validation refusal, by the schema's own message or a generic one, never its JSON;
+  // the fields it names go with it, for a page to translate the refusal.
   const validationMessage =
     error.code === "BAD_REQUEST" ? validationRefusalMessage(error.cause) : null;
-  if (validationMessage) return { ...shape, message: validationMessage };
+  if (validationMessage) {
+    const fields = validationRefusalFields(error.cause);
+    return {
+      ...shape,
+      message: validationMessage,
+      ...(fields.length > 0 ? { data: { ...shape.data, fields } } : {}),
+    };
+  }
   if (error.code !== "INTERNAL_SERVER_ERROR" || error.cause === undefined)
     return shape as ErrorShapeWithReason<TShape>;
   const ref = reference();

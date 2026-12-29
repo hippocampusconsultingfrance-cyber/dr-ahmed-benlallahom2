@@ -1577,32 +1577,41 @@ export const DATA_IMPORT_QUARANTINED_CODE = "import_quarantined";
  * reprendre l'import, le propriétaire dépose le fichier modifié (le site
  * refuse un fichier identique, refusé compris : une ligne vide ajoutée,
  * que la lecture ignore, suffit), et les lignes déjà connues y seront
- * comptées comme doublons.
+ * comptées comme doublons. Le refus ne vaut que si le fichier est encore
+ * dans l'état lu : annulé entre-temps par le propriétaire (« Annuler le
+ * dépôt », refusé par le site), il n'est ni refusé une seconde fois, ni
+ * inscrit au journal ou dans une alerte comme refusé par le robot. Rend
+ * vrai si ce lot l'a refusé.
  */
 async function refuseQuarantinedFile(
   db: RobotDb,
   reference: string,
   errorCode: string
-): Promise<void> {
-  const [file] = rowsOf<{ id: number; kind: string }>(
+): Promise<boolean> {
+  const [file] = rowsOf<{ id: number; kind: string; status: string }>(
     await db.execute(sql`
-      SELECT id, kind FROM prospection.prosp_import_files
+      SELECT id, kind, status FROM prospection.prosp_import_files
       WHERE reference = ${reference} AND kind IN ('establishments', 'contacts')
         AND status IN ('uploaded', 'processing')`)
   );
-  if (!file) return;
-  await db.batch([
+  if (!file) return false;
+  const id = Number(file.id);
+  // Le fichier vient d'être refusé par cette transaction-ci (et non par le site, avant elle).
+  const refusedHere = sql`EXISTS (SELECT 1 FROM prospection.prosp_import_files f
+    WHERE f.id = ${id} AND f.status = 'refused' AND f.xmin = pg_current_xact_id()::xid)`;
+  const [updated] = await db.batch([
     db.execute(sql`
       UPDATE prospection.prosp_import_files
       SET status = 'refused', csv_text = NULL,
           refusal_summary = ${JSON.stringify({ [DATA_IMPORT_QUARANTINED_CODE]: 1 })}::jsonb,
           processed_at = now()
-      WHERE id = ${Number(file.id)} AND status IN ('uploaded', 'processing')`),
+      WHERE id = ${id} AND status = ${file.status}`),
     raiseAlertQuery(db, {
       kind: "import_refused",
       dedupeKey: `import_refused:${reference}`,
       entityRef: reference,
       details: { code: DATA_IMPORT_QUARANTINED_CODE, error: errorCode },
+      when: refusedHere,
     }),
     auditInsert(db, {
       actorKind: "robot",
@@ -1611,15 +1620,17 @@ async function refuseQuarantinedFile(
       entityType: "import",
       entityRef: reference,
       metadata: { kind: file.kind, code: DATA_IMPORT_QUARANTINED_CODE },
+      when: refusedHere,
     }),
   ]);
+  return mutationRowCount(updated) === 1;
 }
 
 /**
  * Les fichiers dont la tâche a été mise en quarantaine hors de la passe de
  * travail (tâche restée « running », reprise par recoverStaleJobs) :
  * refusés et leur texte effacé par la passe quotidienne, que l'arrêt ne
- * retient pas. Rend leur nombre.
+ * retient pas. Rend le nombre de ceux qu'elle a refusés.
  */
 export async function refuseFilesOfQuarantinedImports(
   db: RobotDb
@@ -1633,9 +1644,17 @@ export async function refuseFilesOfQuarantinedImports(
        AND j.status = 'quarantined'
       WHERE f.status IN ('uploaded', 'processing') AND f.kind IN ('establishments', 'contacts')`)
   );
+  let refused = 0;
   for (const file of files)
-    await refuseQuarantinedFile(db, file.reference, file.last_error ?? "error");
-  return files.length;
+    if (
+      await refuseQuarantinedFile(
+        db,
+        file.reference,
+        file.last_error ?? "error"
+      )
+    )
+      refused += 1;
+  return refused;
 }
 
 /**
