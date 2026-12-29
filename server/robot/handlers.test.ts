@@ -8,8 +8,15 @@ import {
 import { generateHandoffKeyPair } from "../exclusionHandoff";
 import { stepTimeoutMs } from "../processingDeadline";
 import type { RobotPass } from "./config";
-import { createRobotDb } from "./db/client";
-import { GATE_REFRESH_MS, PASS_BUDGET_MS } from "./runtime";
+import { createRobotDb, type RobotDb } from "./db/client";
+import {
+  CRITICAL_STEPS,
+  GATE_REFRESH_MS,
+  PASS_BUDGET_MS,
+  runDaily,
+  runTick,
+  type PassResult,
+} from "./runtime";
 import { useNoNetwork } from "./testing/noNetwork";
 import { createMemoryUrgentChannel } from "./urgentChannel";
 import * as handlersModule from "./vercel/handlers";
@@ -207,6 +214,214 @@ describe("routes du robot (server/robot/vercel/handlers.ts)", () => {
       pass: "daily",
     });
     expect(calls).toEqual([{ method: "GET", url: `${PROBES.daily}/fail` }]);
+  });
+
+  describe("pas critiques (CRITICAL_STEPS) : une passe finie dont l’un a échoué appelle /fail", () => {
+    /** Une base qui refuse chaque instruction, comme PostgreSQL après un REVOKE ; la requête de drizzle échoue quand on l’attend. */
+    function refusingDb(): RobotDb {
+      const refused = () => {
+        const query = Promise.reject(
+          Object.assign(new Error("permission denied for schema prospection"), {
+            code: "42501",
+          })
+        );
+        query.catch(() => undefined);
+        return query;
+      };
+      return { execute: refused, batch: refused } as unknown as RobotDb;
+    }
+
+    const done = (
+      pass: RobotPass,
+      steps: Record<string, string>
+    ): PassResult => ({
+      pass,
+      outcome: "done",
+      steps,
+      gatedWork: true,
+    });
+
+    it("nomme les pas qui protègent les personnes, et aucun dans la passe de travail", () => {
+      expect(CRITICAL_STEPS).toEqual({
+        tick: [
+          "heartbeat",
+          "inbox",
+          "rights",
+          "staleImports",
+          "imports",
+          "forward",
+          "urgentAlerts",
+        ],
+        work: [],
+        daily: [
+          "day28",
+          "purgeContacts",
+          "purgePages",
+          "cleanup",
+          "dailyMark",
+          "status",
+        ],
+      });
+    });
+
+    it.each<{
+      pass: "tick" | "daily";
+      steps: Record<string, string>;
+      failed: string[];
+    }>([
+      {
+        pass: "tick",
+        steps: { heartbeat: "ok", inbox: "failed", poll: "not_due" },
+        failed: ["inbox"],
+      },
+      {
+        pass: "tick",
+        steps: {
+          heartbeat: "status_row_missing",
+          forward: "failed",
+          urgentAlerts: "failed",
+        },
+        failed: ["heartbeat", "forward", "urgentAlerts"],
+      },
+      {
+        pass: "daily",
+        steps: {
+          day28: "failed",
+          purgeContacts: "erased:0,failed:0,complete:true",
+          status: "failed",
+        },
+        failed: ["day28", "status"],
+      },
+      {
+        pass: "daily",
+        steps: { dailyMark: "status_row_missing" },
+        failed: ["dailyMark"],
+      },
+    ])(
+      "$pass : $failed en échec, répond 500 avec ces pas et appelle la sonde suivie de /fail",
+      async ({ pass, steps, failed }) => {
+        const route = passRoutes.find(([name]) => name === pass)![1];
+        const error = vi
+          .spyOn(console, "error")
+          .mockImplementation(() => undefined);
+        const result = done(pass, steps);
+        const { handlers, calls } = setup(productionEnv(), {
+          passes: { [pass]: async () => result },
+        });
+        const response = await handlers[route](
+          request(`/api/${pass}`, bearer(CRON_SECRET))
+        );
+        expect(response.status).toBe(500);
+        expect(response.headers.get("cache-control")).toBe("no-store");
+        expect(await body(response)).toEqual({
+          error: "robot_critical_steps_failed",
+          failedCriticalSteps: failed,
+          ...result,
+          fullCodes: [],
+        });
+        expect(calls).toEqual([{ method: "GET", url: `${PROBES[pass]}/fail` }]);
+        expect(error).toHaveBeenCalledWith(
+          `[Robot] ${pass} pass: critical steps failed (${failed.join(", ")})`
+        );
+      }
+    );
+
+    it.each([
+      [
+        "tick",
+        "tickGET",
+        {
+          heartbeat: "ok",
+          inbox: "recorded:0,unreadable:0,failed:2",
+          forward: "forwarded:0,failed:3",
+          poll: "failed",
+          requestedReconciliation: "failed",
+          recoverQueued: "failed",
+          silence: "failed",
+          push: "failed",
+          pause: "failed",
+          inboxStale: "failed",
+        },
+      ],
+      [
+        "work",
+        "workGET",
+        {
+          staleJobs: "failed",
+          dataImports: "failed",
+          readSite: "failed",
+          extract: "failed",
+        },
+      ],
+      [
+        "daily",
+        "dailyGET",
+        {
+          day28: "erased:0,skipped_pushed:0,failed:4,control:4",
+          expireAiReservations: "failed",
+          nearDeadline: "failed",
+          reconcile: "failed",
+          silenceReported: "failed",
+          compliance: "failed",
+          outdateFacts: "failed",
+          dailyMark: "ok",
+        },
+      ],
+    ] as const)(
+      "%s : des pas non critiques en échec, ou des lignes refusées dans un pas, gardent 200 et la sonde sans /fail",
+      async (pass, route, steps) => {
+        const result = done(pass, steps);
+        const { handlers, calls } = setup(productionEnv(), {
+          passes: { [pass]: async () => result },
+        });
+        const response = await handlers[route](
+          request(`/api/${pass}`, bearer(CRON_SECRET))
+        );
+        expect(response.status).toBe(200);
+        expect(await body(response)).toEqual({ ...result, fullCodes: [] });
+        expect(calls).toEqual([{ method: "GET", url: PROBES[pass] }]);
+      }
+    );
+
+    it("les vraies passes du tick et du jour, sur une base qui refuse tout, échouent sur chacun de leurs pas critiques", async () => {
+      vi.spyOn(console, "error").mockImplementation(() => undefined);
+      vi.spyOn(console, "warn").mockImplementation(() => undefined);
+      const now = () => Date.parse("2027-02-03T10:00:00Z");
+      const { handlers, calls } = setup(productionEnv(), {
+        passes: {
+          tick: state =>
+            runTick(
+              { ...state, db: refusingDb() },
+              {
+                channel: () => createMemoryUrgentChannel(),
+                sequencer: null,
+                now,
+              }
+            ),
+          daily: state => runDaily({ ...state, db: refusingDb() }, now),
+        },
+      });
+      for (const [pass, route] of [
+        ["tick", "tickGET"],
+        ["daily", "dailyGET"],
+      ] as const) {
+        const response = await handlers[route](
+          request(`/api/${pass}`, bearer(CRON_SECRET))
+        );
+        expect(response.status, pass).toBe(500);
+        const answer = await body(response);
+        // Chaque nom de la liste est un vrai pas de la passe : le renommer sans elle ferait échouer ce test.
+        expect(answer.failedCriticalSteps, pass).toEqual(CRITICAL_STEPS[pass]);
+        for (const name of CRITICAL_STEPS[pass])
+          expect((answer.steps as Record<string, string>)[name], name).toBe(
+            "failed"
+          );
+      }
+      expect(calls).toEqual([
+        { method: "GET", url: `${PROBES.tick}/fail` },
+        { method: "GET", url: `${PROBES.daily}/fail` },
+      ]);
+    });
   });
 
   it("passe réellement les trois passes : sautées tant que la base n’existe pas", async () => {
