@@ -6,6 +6,7 @@ import { EXCLUSION_HANDOFF_PUBLIC_KEY } from "../exclusionHandoff";
 import {
   handedOffCondition,
   handOffSourceRef,
+  handOffValue,
   isHandedOff,
   isPatientAddress,
   PATIENT_ADDRESS_NOTICE,
@@ -221,17 +222,66 @@ export async function handOffContactMessage(
  * La condition SQL d'une demande RGPD à transmettre au robot : des quatre
  * types, non refusée, pas encore transmise, adresse patient ou non. La
  * même pour la liste ci-dessous et pour la conservation des demandes RGPD
- * (personalDataRetention.ts), qui garde une telle demande close tant
- * qu'elle n'est pas transmise : la supprimer la retirerait de la liste
- * sans qu'elle soit jamais parvenue au robot.
+ * (gdprRequestsStillToHandOff).
  */
-export const pendingSiteRequestCondition = (): SQL =>
+const pendingSiteRequestCondition = (): SQL =>
   // and() de conditions toutes données n'est jamais undefined.
   and(
     inArray(gdprRequests.requestType, HANDOFF_REQUEST_TYPES),
     ne(gdprRequests.status, REJECTED_REQUEST_STATUS),
     not(handedOffCondition(gdprRequests.trackingId))
   )!;
+
+/**
+ * Parmi ces demandes RGPD closes depuis plus d'un an, celles que la
+ * conservation (personalDataRetention.ts) garde parce que leur traitement
+ * n'est pas fini : encore à transmettre (pendingSiteRequestCondition),
+ * d'une adresse que le robot accepterait (handOffValue) et que le site ne
+ * connaît pas comme patient. La supprimer la retirerait de la liste sans
+ * que l'opposition soit jamais parvenue au robot ; transmise, elle part à
+ * la nuit suivante. Les autres partent au bout de leur année, comme
+ * l'annonce la politique de confidentialité : refusée ou déjà transmise ;
+ * d'une adresse connue comme patient, que rien ne transmet d'office (règle
+ * patient) ; d'une adresse que le robot refuserait, que rien ne peut lui
+ * transmettre et qu'aucune prospection ne peut viser. Une lecture de la
+ * liste, puis celles de patientAddresses ; sans le schéma prospection,
+ * l'erreur 42P01 remonte à l'appelant.
+ */
+export async function gdprRequestsStillToHandOff(
+  db: ProspectionDb,
+  requests: ReadonlyArray<{ id: number; email: string }>
+): Promise<Set<number>> {
+  if (!requests.length) return new Set();
+  const pending = new Set(
+    (
+      await db
+        .select({ id: gdprRequests.id })
+        .from(gdprRequests)
+        .where(
+          and(
+            inArray(
+              gdprRequests.id,
+              requests.map(request => request.id)
+            ),
+            pendingSiteRequestCondition()
+          )
+        )
+    ).map(row => row.id)
+  );
+  const forwardable = requests.filter(
+    request =>
+      pending.has(request.id) && handOffValue("email", request.email) !== null
+  );
+  const patients = await patientAddresses(
+    db,
+    forwardable.map(request => request.email)
+  );
+  return new Set(
+    forwardable
+      .filter(request => !patients.has(request.email))
+      .map(request => request.id)
+  );
+}
 
 /**
  * Les demandes RGPD des quatre types, non refusées, pas encore transmises,

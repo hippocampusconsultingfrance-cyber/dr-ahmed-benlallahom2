@@ -106,6 +106,18 @@ describe("la production aujourd'hui : installé, arrêt posé, plafonds à 0, ro
     expect(screen.queryByText(/Robot silencieux/)).toBeNull();
   });
 
+  it("la ligne du robot dit ce qui l'attend (les oppositions), ce qui est refusé (les fichiers) et ce qui se fait dès maintenant (les droits)", () => {
+    const links = mount(production());
+
+    expect(links[1]?.textContent).toBe(
+      "Robot pas encore en service (jamais vu sur cette base) : rien ne part ; les oppositions transmises attendent, scellées, son premier passage ; les fichiers d'établissements, de contacts et d'oppositions sont refusés d'ici là ; les demandes de droits des personnes se traitent dès maintenant."
+    );
+    // Ni la recherche de droits ni les fichiers n'attendent le robot (l'export se fait aussitôt, les fichiers sont refusés).
+    expect(links[1]?.textContent).not.toMatch(
+      /recherches de droits|fichiers importés attendent/
+    );
+  });
+
   it("la même base, robot en service : l'arrêt et l'opposition en attente depuis plus d'une heure deviennent rouges", () => {
     const links = mount({
       ...production(),

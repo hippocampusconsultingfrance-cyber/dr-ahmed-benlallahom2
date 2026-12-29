@@ -349,10 +349,14 @@ export const ROBOT_NEVER_SEEN_FINDING =
 
 /**
  * Le même état dans l'administration (vue d'ensemble, onglet Prospection) :
- * une information, jamais une urgence, puisque rien ne peut partir.
+ * une information, jamais une urgence, puisque rien ne peut partir. Ce qui
+ * attend vraiment le robot (les oppositions transmises, scellées), ce que
+ * le site refuse d'ici là (les fichiers de données : importsRobotAbsentNotice),
+ * et ce qui n'attend pas (les droits des personnes, répondus sans la liste
+ * d'exclusion : RIGHTS_ROBOT_NEVER_SEEN_TEXT).
  */
 export const ROBOT_NOT_IN_SERVICE_NOTICE =
-  "Robot pas encore en service (jamais vu sur cette base) : rien ne part ; les oppositions transmises, les recherches de droits et les fichiers importés attendent sa mise en service.";
+  "Robot pas encore en service (jamais vu sur cette base) : rien ne part ; les oppositions transmises attendent, scellées, son premier passage ; les fichiers d'établissements, de contacts et d'oppositions sont refusés d'ici là ; les demandes de droits des personnes se traitent dès maintenant.";
 
 /** Le robot bat, mais sa passe quotidienne n'a encore jamais été écrite. */
 export const DAILY_NEVER_RUN_FINDING =

@@ -148,15 +148,18 @@ expressément.
   données du patient effacées (RGPD) » et quittent « À traiter » ;
   « Renvoyer » ne relance plus que vos propres alertes. Un remboursement
   fait ensuite dans Stripe n’écrit pas au patient, et votre alerte le dit.
-- **Demandes RGPD** : gardées 1 an après leur clôture comme preuve du
-  traitement (registre des traitements), puis supprimées automatiquement.
-  Exception : une demande d’opposition, d’effacement, de limitation ou de
-  retrait du consentement, non refusée, dont l’opposition n’a pas encore été
-  transmise au robot de prospection, est gardée tant qu’elle reste à
-  transmettre, même close et même après un an ; c’est vrai aussi d’une
-  demande d’une adresse connue comme patient, listée à part (§ 6). Une
-  fois transmise, elle part au terme de son année ; une demande refusée
-  (§ 2, étape 5) aussi. Ne refuser que ce qui est réellement refusé.
+- **Demandes RGPD** : gardées 1 an après leur traitement complet comme
+  preuve du traitement (registre des traitements, politique de
+  confidentialité), puis supprimées automatiquement. Le traitement d’une
+  demande d’opposition, d’effacement, de limitation ou de retrait du
+  consentement venant d’une adresse professionnelle n’est complet qu’une
+  fois l’opposition transmise au robot de prospection (§ 6) : tant qu’elle
+  n’est ni transmise ni refusée, elle est gardée, même close et même après
+  un an ; une fois transmise, elle part au terme de son année, comptée
+  depuis sa clôture. Ne refuser que ce qui est réellement refusé (§ 2,
+  étape 5). Une demande d’une adresse connue comme patient (rien n’est
+  transmis d’office, § 6) ou d’une adresse dans un format que le robot
+  refuse part un an après sa clôture, comme les autres.
 - **Empreinte d’une personne qui s’est opposée** : la liste d’exclusion de la
   prospection garde une empreinte de son adresse (jamais l’adresse), sans
   limite de durée, pour ne plus jamais la prospecter.
@@ -188,22 +191,23 @@ Chaque nuit, la tâche `security-posture` applique les durées de la politique
 de confidentialité (`server/personalDataRetention.ts`), par lots et dans un
 budget de temps ; ce qui reste passe la nuit suivante :
 
-| Données                                                           | Durée                                                                                                                                                                                                          |
-| ----------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Journal de sécurité, codes et sessions de double authentification | 90 jours (ou dès expiration pour les codes et sessions)                                                                                                                                                        |
-| Sessions de l’espace candidat                                     | dès expiration                                                                                                                                                                                                 |
-| Envois après paiement terminés                                    | 30 jours après l’envoi                                                                                                                                                                                         |
-| Suivi des emails envoyés hors recrutement                         | 90 jours après l’événement (choix du responsable du 13 décembre 2026)                                                                                                                                          |
-| Demandes RGPD closes                                              | 1 an après la réponse, sauf une opposition, un effacement, une limitation ou un retrait du consentement non refusé et pas encore transmis au robot de prospection : gardé tant qu’il reste à transmettre (§ 6) |
-| Messages de contact                                               | 3 ans après le dernier message de la personne                                                                                                                                                                  |
-| Questions santé et leur journal                                   | 3 ans après le dernier échange ; une question publiée avec accord ne garde que sa version publique anonymisée                                                                                                  |
-| Rendez-vous                                                       | réduits au minimum comptable 3 ans après la consultation                                                                                                                                                       |
-| Motif de la consultation (`request_details`)                      | vidé 90 jours après la consultation (durée à confirmer par le responsable)                                                                                                                                     |
+| Données                                                           | Durée                                                                                                                                                                                                                                       |
+| ----------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Journal de sécurité, codes et sessions de double authentification | 90 jours (ou dès expiration pour les codes et sessions)                                                                                                                                                                                     |
+| Sessions de l’espace candidat                                     | dès expiration                                                                                                                                                                                                                              |
+| Envois après paiement terminés                                    | 30 jours après l’envoi                                                                                                                                                                                                                      |
+| Suivi des emails envoyés hors recrutement                         | 90 jours après l’événement (choix du responsable du 13 décembre 2026)                                                                                                                                                                       |
+| Demandes RGPD closes                                              | 1 an après la réponse, sauf une opposition, un effacement, une limitation ou un retrait du consentement d’une adresse professionnelle, non refusé et pas encore transmis au robot de prospection : gardé jusqu’à sa transmission (§ 4, § 6) |
+| Messages de contact                                               | 3 ans après le dernier message de la personne                                                                                                                                                                                               |
+| Questions santé et leur journal                                   | 3 ans après le dernier échange ; une question publiée avec accord ne garde que sa version publique anonymisée                                                                                                                               |
+| Rendez-vous                                                       | réduits au minimum comptable 3 ans après la consultation                                                                                                                                                                                    |
+| Motif de la consultation (`request_details`)                      | vidé 90 jours après la consultation (durée à confirmer par le responsable)                                                                                                                                                                  |
 
 Le résumé de la nuit (journal Vercel, ligne `[PersonalDataRetention] run
-summary`) donne le nombre de demandes RGPD gardées pour cette raison
-(`gdprRequestsKeptUnforwarded`), sans référence ni adresse. Sur une base sans
-le schéma de la prospection, toute demande close part au bout d’un an.
+summary`) donne le nombre de demandes RGPD gardées au-delà de leur année
+parce qu’elles restent à transmettre (`gdprRequestsKeptUnforwarded`), sans
+référence ni adresse. Sur une base sans le schéma de la prospection, toute
+demande close part au bout d’un an.
 
 Le recrutement a sa propre tâche (`recruitment-retention`) : 2 ans après la
 dernière activité du candidat.
@@ -249,10 +253,11 @@ le message »). La demande d’une adresse connue comme patient est listée à
 part, sans bouton : seul le propriétaire la transmet, s’il s’agit aussi
 d’une adresse professionnelle et que la personne s’oppose aussi à la
 prospection, en le confirmant et en écrivant un motif. Sinon, elle reste
-dans cette liste ; ne pas la refuser pour autant si elle a été traitée.
-Tant qu’une demande de ces types n’est ni transmise ni refusée, elle est
-gardée au-delà de son année (§ 4 et § 5) ; pour celle d’une adresse connue
-comme patient, la durée de conservation reste à fixer par le responsable.
+dans cette liste jusqu’à sa suppression, un an après sa clôture (§ 4) ; ne
+pas la refuser pour autant si elle a été traitée. Une demande à transmettre
+(adresse professionnelle) qui n’est ni transmise ni refusée est gardée
+au-delà de son année (§ 4 et § 5) : la transmettre suffit à la laisser
+partir, robot déployé ou non.
 
 **Accès : « Droits des personnes ».** Onglet Prospection, section
 « Droits des personnes » : rechercher l’adresse, puis **Exporter la réponse
@@ -278,7 +283,14 @@ car leurs lignes ne sont pas encore dans ce que la prospection détient. Un
 fichier encore « Déposé » s’annule depuis la section « Sources et imports »
 (**Annuler le dépôt**) : son texte est effacé aussitôt et rien n’est
 importé. Tant que le robot n’est pas en service, le site refuse ces
-fichiers : il ne devrait donc pas y en avoir.
+fichiers ; mais il les a acceptés du 2026-12-28 (mise en production du
+schéma) jusqu’à la version qui les refuse (son formulaire d’import le
+dit). Une fois, après le déploiement de cette version : ouvrir « Sources
+et imports » et annuler (**Annuler le dépôt**) tout fichier
+d’établissements, de contacts ou d’oppositions encore « Déposé ». Déposé
+avant cette version, il ne sera pas traité avant le robot et garde ses
+adresses en clair ; une opposition qu’il portait se ressaisit avec
+« Ajouter une opposition », qui part scellée.
 
 **Effacement : « Effacer ».** Dans « Droits des personnes », **Effacer**
 (case de confirmation, référence `G…` de la demande, facultative mais de la

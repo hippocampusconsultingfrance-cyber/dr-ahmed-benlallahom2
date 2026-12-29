@@ -1,9 +1,10 @@
 /**
  * Où en est le robot, d'après ses deux marques dans prosp_status :
  *  - `never_seen` : aucun battement ni passe quotidienne. C'est l'état que
- *    laisse 0007 jusqu'au premier déploiement du robot : rien ne part, et ce
- *    qui lui est confié (oppositions transmises, recherches de droits,
- *    fichiers) attend son premier passage ;
+ *    laisse 0007 jusqu'au premier déploiement du robot : rien ne part, les
+ *    oppositions transmises attendent, scellées, son premier passage, les
+ *    fichiers de données sont refusés et les recherches de droits répondent
+ *    sans la liste d'exclusion (vide) ;
  *  - `silent` : son battement (chaque minute) ou sa passe quotidienne
  *    manquent depuis trop longtemps, ou il n'a laissé qu'une passe
  *    quotidienne sans battement ;

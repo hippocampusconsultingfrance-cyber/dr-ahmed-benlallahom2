@@ -40,8 +40,10 @@ const snapshotKey = (table: (typeof allTables)[number]) =>
   `${table.schema ?? "public"}.${table.name}`;
 
 /**
- * Les migrations déjà appliquées en production, figées : 0000 à 0005 pour le
- * site, 0006 et 0007 (schéma prospection) le 2026-12-28.
+ * Les migrations publiées, figées : 0006 et 0007 (schéma prospection)
+ * appliquées en production le 2026-12-28 ; 0000 à 0005, celles du site,
+ * dont l'application en production reste à confirmer par les contrôles de
+ * MIGRATION_SOURCE_OF_TRUTH.md (« Utilisation de la baseline »).
  */
 const PRODUCTION_MIGRATIONS = [
   {
@@ -319,9 +321,9 @@ describe("source de vérité des migrations Drizzle (M32)", () => {
     );
   });
 
-  it("fige les migrations appliquées en production (0000 à 0007) : même contenu, même date de journal", () => {
-    // Appliquées en production (0006 puis 0007 le 2026-12-28) : un changement
-    // passe par une nouvelle migration, jamais par la retouche de l'une d'elles.
+  it("fige les migrations publiées (0000 à 0007) : même contenu, même date de journal", () => {
+    // Publiées, et pour 0006 puis 0007 appliquées en production le 2026-12-28 :
+    // un changement passe par une nouvelle migration, jamais par la retouche de l'une d'elles.
     // L'empreinte est celle que drizzle-kit migrate inscrit dans
     // drizzle.__drizzle_migrations (SHA-256 du fichier), la date celle du journal.
     const journal = JSON.parse(read("drizzle/pg/meta/_journal.json")) as {
@@ -339,15 +341,42 @@ describe("source de vérité des migrations Drizzle (M32)", () => {
     expect(applied).toEqual(PRODUCTION_MIGRATIONS);
   });
 
-  it("donne, pour marquer la production comme migrée, une ligne par migration déjà appliquée (0000 à 0007)", () => {
+  it("donne, pour marquer la production comme migrée, une ligne par migration (0000 à 0007), avec son empreinte et sa date écrites en toutes lettres", () => {
     const guide = read("drizzle/MIGRATION_SOURCE_OF_TRUTH.md");
     const section = guide.slice(guide.indexOf("## Utilisation de la baseline"));
     const rows = [
-      ...section.matchAll(/\('<sha256 de ([0-9a-z_]+)\.sql>', (\d+)\)/g),
-    ].map(match => ({ tag: match[1], when: Number(match[2]) }));
-    expect(rows).toEqual(
-      PRODUCTION_MIGRATIONS.map(({ tag, when }) => ({ tag, when }))
+      ...section.matchAll(
+        /\('([0-9a-f]{64})', (\d+)\)[,;] -- ([0-9a-z_]+)\.sql/g
+      ),
+    ].map(match => ({
+      tag: match[3],
+      when: Number(match[2]),
+      sha256: match[1],
+    }));
+    expect(rows).toEqual(PRODUCTION_MIGRATIONS);
+    // Aucune empreinte à recopier à la main.
+    expect(section).not.toMatch(/<sha256/);
+  });
+
+  it("n'inscrit rien si drizzle.__drizzle_migrations a déjà une ligne, ni si un objet de 0001 à 0007 manque : la vérification et l'insertion forment une seule instruction", () => {
+    const guide = read("drizzle/MIGRATION_SOURCE_OF_TRUTH.md");
+    const section = guide.slice(guide.indexOf("## Utilisation de la baseline"));
+    const block = section.slice(
+      section.indexOf("DO $$"),
+      section.indexOf("END $$;")
     );
+    const insert = block.indexOf("INSERT INTO drizzle.__drizzle_migrations");
+    expect(insert).toBeGreaterThan(0);
+    expect(
+      block.indexOf("IF EXISTS (SELECT 1 FROM drizzle.__drizzle_migrations)")
+    ).toBeGreaterThan(0);
+    expect(
+      block.indexOf("IF EXISTS (SELECT 1 FROM drizzle.__drizzle_migrations)")
+    ).toBeLessThan(insert);
+    expect(block.match(/RAISE EXCEPTION/g)).toHaveLength(2);
+    // Plus de « SELECT count(*) » à lire après coup, ni de BEGIN … COMMIT qui insère quoi qu'il rende.
+    expect(section).not.toMatch(/^\s*(BEGIN|COMMIT);/m);
+    // Comportement sur un vrai PostgreSQL : server/robot/db/baselineMarking.pg.test.ts.
   });
 
   it("la baseline crée les 36 tables du schéma", () => {

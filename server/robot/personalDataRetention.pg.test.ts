@@ -32,8 +32,11 @@ vi.mock("../db", () => ({ getDb: async () => siteDb.current }));
  * PostgreSQL, migrations 0006 et 0007 passées : une demande d'opposition
  * close depuis plus d'un an, que rien n'a transmise au robot, reste, et la
  * liste « Oppositions reçues par le site » la montre encore ; une fois
- * transmise, elle part. Sans le schéma prospection (42P01), toutes les
- * demandes closes échues partent, comme avant le module.
+ * transmise, elle part. Celle d'une adresse connue comme patient, que rien
+ * ne transmet d'office, ou d'une adresse que le robot refuserait part au
+ * bout de son année, comme l'annonce la politique de confidentialité. Sans
+ * le schéma prospection (42P01), toutes les demandes closes échues
+ * partent, comme avant le module.
  */
 
 const plan = testPostgresPlan();
@@ -79,7 +82,11 @@ describePg(
       return { t, owner };
     }
 
-    /** Des demandes closes depuis plus d'un an, une récente et une ouverte ; l'adresse de G4 est aussi celle d'un patient. */
+    /**
+     * Des demandes closes depuis plus d'un an, une récente et une ouverte ;
+     * l'adresse de G4 est aussi celle d'un patient, celle de G8 est refusée
+     * par le robot (deux points de suite).
+     */
     async function seedRequests(owner: ProspectionDb) {
       const closed = (
         trackingId: string,
@@ -107,6 +114,10 @@ describePg(
           updatedAt: NOW,
         },
         { ...closed("G7OPEN", "objection"), status: "in_progress" },
+        {
+          ...closed("G8BADADDRESS", "objection"),
+          email: "g8..rh@clinique-site.fr",
+        },
       ]);
       await owner.insert(medicalQuestions).values({
         trackingId: "QRETENTION1",
@@ -125,7 +136,7 @@ describePg(
       return rows.map(row => row.tracking_id);
     }
 
-    it("garde, sous le rôle propriétaire, l'opposition close que rien n'a transmise, adresse patient comprise, et supprime celle transmise, la refusée et la demande d'accès", async () => {
+    it("garde, sous le rôle propriétaire, l'opposition close que rien n'a transmise, et supprime celle transmise, la refusée, la demande d'accès, celle d'une adresse patient et celle d'une adresse que le robot refuserait", async () => {
       const { t, owner } = await freshDatabase();
       await seedRequests(owner);
       await expect(
@@ -140,26 +151,19 @@ describePg(
       await expect(
         runPersonalDataRetention({ now: NOW })
       ).resolves.toMatchObject({
-        gdprRequests: 3,
-        gdprRequestsKeptUnforwarded: 2,
+        gdprRequests: 5,
+        gdprRequestsKeptUnforwarded: 1,
         complete: true,
       });
-      expect(await trackingIds(t)).toEqual([
-        "G1KEPT",
-        "G4PATIENT",
-        "G6RECENT",
-        "G7OPEN",
-      ]);
-      // Toujours listées à transmettre (G4, adresse patient, à part) : le propriétaire peut encore les transmettre.
+      expect(await trackingIds(t)).toEqual(["G1KEPT", "G6RECENT", "G7OPEN"]);
+      // Toujours listées à transmettre : le propriétaire peut encore les transmettre.
       const pending = await pendingSiteOppositions(owner);
       expect(pending.items.map(item => item.trackingId).sort()).toEqual([
         "G1KEPT",
         "G6RECENT",
         "G7OPEN",
       ]);
-      expect(pending.patient.items.map(item => item.trackingId)).toEqual([
-        "G4PATIENT",
-      ]);
+      expect(pending.patient.items).toEqual([]);
 
       // Transmise, G1 part au passage suivant.
       await handOffGdprRequest(owner, {
@@ -171,9 +175,9 @@ describePg(
         runPersonalDataRetention({ now: NOW })
       ).resolves.toMatchObject({
         gdprRequests: 1,
-        gdprRequestsKeptUnforwarded: 1,
+        gdprRequestsKeptUnforwarded: 0,
       });
-      expect(await trackingIds(t)).toEqual(["G4PATIENT", "G6RECENT", "G7OPEN"]);
+      expect(await trackingIds(t)).toEqual(["G6RECENT", "G7OPEN"]);
     });
 
     it("sans le schéma prospection (42P01), supprime toutes les demandes closes depuis plus d'un an, comme avant", async () => {
@@ -185,7 +189,7 @@ describePg(
       await expect(
         runPersonalDataRetention({ now: NOW })
       ).resolves.toMatchObject({
-        gdprRequests: 5,
+        gdprRequests: 6,
         gdprRequestsKeptUnforwarded: 0,
         complete: true,
       });

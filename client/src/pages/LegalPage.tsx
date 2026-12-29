@@ -537,7 +537,8 @@ function LegalPageFr() {
                       <strong>Traitement 3 - Demande GDPR :</strong> Collecte
                       des données pour traiter les demandes d'accès,
                       rectification ou suppression. Base légale : obligation
-                      légale. Durée : 1 an.
+                      légale. Durée : 1 an après le traitement complet de la
+                      demande.
                     </li>
                     <li>
                       <strong>Traitement 4 - Logs d'accès :</strong> Collecte
@@ -1230,7 +1231,8 @@ function LegalPageEn() {
                       <strong>Processing 3 - GDPR request:</strong> Collection
                       of the data needed to handle access, rectification or
                       erasure requests. Legal basis: legal obligation.
-                      Retention: 1 year.
+                      Retention: 1 year after the request has been fully
+                      handled.
                     </li>
                     <li>
                       <strong>Processing 4 - Access logs:</strong> Automatic

@@ -66,7 +66,7 @@ WHERE diploma_country IS NOT NULL AND btrim(diploma_country) <> '' AND diploma_c
 GROUP BY diploma_country ORDER BY candidatures DESC, diploma_country;
 ```
 
-0005 s'applique en exécutant le fichier (`psql -f drizzle/pg/0005_country_codes.sql` ou l'éditeur SQL de Neon) ; exécutée deux fois, elle ne change rien la seconde. Elle est appliquée en production.
+0005 s'applique en exécutant le fichier (`psql -f drizzle/pg/0005_country_codes.sql` ou l'éditeur SQL de Neon) ; exécutée deux fois, elle ne change rien la seconde. Son application en production n'est pas consignée dans ce dépôt : à confirmer par la requête ci-dessus avant de marquer les migrations comme appliquées (« Utilisation de la baseline »).
 
 ## Schéma prospection (0006 et 0007)
 
@@ -79,7 +79,7 @@ Le robot de prospection a ses tables dans un schéma PostgreSQL à part, `prospe
 
 **En production depuis le 2026-12-28.** 0006 puis 0007 ont été appliquées à la base de production le 2026-12-28, chacune en une seule transaction, après une branche de sauvegarde et une répétition complète sur une branche Neon de la production ; les requêtes de vérification ci-dessous, refaites en production, ont donné le même résultat que sur la branche de répétition (son empreinte : tables et vue du schéma, rôles de groupe, ligne des réglages, fonctions et droits, chaîne du journal). Le robot, lui, n'est pas déployé : son rôle de connexion n'existe pas, la base garde l'arrêt posé par 0007, des plafonds à 0 et une ligne d'état sans battement ni passe quotidienne.
 
-**0006 et 0007 sont désormais figées**, comme 0000 à 0005 : on ne les modifie plus, même d'un caractère. Leur contenu est celui que la production a reçu, et `server/migrationSourceOfTruth.test.ts` garde l'empreinte SHA-256 et la date de journal (`when`) de chaque migration déjà appliquée en production (0000 à 0007) : il échoue si l'une change. Les amendements de 0006 et 0007 (colonnes, actions de journal, index) ont tous été faits avant leur mise en production ; tout changement du schéma prospection passe maintenant par une **nouvelle migration** (0008…), générée selon la procédure ci-dessous, qui répète pour ses objets les `REVOKE … FROM PUBLIC` et les `GRANT` de 0007 et met à jour `server/robot/testing/rightsMatrix.ts` (voir plus bas).
+**0006 et 0007 sont désormais figées**, comme 0000 à 0005 : on ne les modifie plus, même d'un caractère. Leur contenu est celui que la production a reçu, et `server/migrationSourceOfTruth.test.ts` garde l'empreinte SHA-256 et la date de journal (`when`) de chaque migration publiée (0000 à 0007 : 0006 et 0007 appliquées en production le 2026-12-28, 0001 à 0005 à confirmer par les contrôles d'« Utilisation de la baseline ») : il échoue si l'une change. Les amendements de 0006 et 0007 (colonnes, actions de journal, index) ont tous été faits avant leur mise en production ; tout changement du schéma prospection passe maintenant par une **nouvelle migration** (0008…), générée selon la procédure ci-dessous, qui répète pour ses objets les `REVOKE … FROM PUBLIC` et les `GRANT` de 0007 et met à jour `server/robot/testing/rightsMatrix.ts` (voir plus bas).
 
 **Ordre de mise en production (propriétaire seulement)** :
 
@@ -128,7 +128,7 @@ Les tests `server/robot/db/*.pg.test.ts` appliquent toutes les migrations depuis
 
 1. Modifier le schéma TypeScript dans `drizzle/schema.ts` (ou `drizzle/prospectionSchema.ts` pour le schéma du robot).
 2. Générer la migration incrémentale : `pnpm db:generate` (alias de `drizzle-kit generate`, aucune base requise ; `--name=<objet>` pour nommer le fichier). Elle est écrite dans `drizzle/pg/`, avec l'instantané `meta/NNNN_snapshot.json` du nouveau schéma et son entrée dans `meta/_journal.json`.
-3. Lire intégralement le SQL produit et vérifier son ordre, ses index et sa réversibilité métier. Préférer des instructions idempotentes (`ADD COLUMN IF NOT EXISTS`, `CREATE INDEX IF NOT EXISTS`) lorsque le code crée aussi la colonne à l'exécution : on réécrit alors le `.sql` généré (c'est ainsi qu'ont été écrites 0002 et 0003), jamais l'instantané ni le journal. Cette réécriture se fait avant toute application en production : une migration déjà appliquée en production (aujourd'hui 0000 à 0007) n'est plus jamais modifiée, une correction est une nouvelle migration.
+3. Lire intégralement le SQL produit et vérifier son ordre, ses index et sa réversibilité métier. Préférer des instructions idempotentes (`ADD COLUMN IF NOT EXISTS`, `CREATE INDEX IF NOT EXISTS`) lorsque le code crée aussi la colonne à l'exécution : on réécrit alors le `.sql` généré (c'est ainsi qu'ont été écrites 0002 et 0003), jamais l'instantané ni le journal. Cette réécriture se fait avant toute application en production : une migration publiée (aujourd'hui 0000 à 0007, dont 0006 et 0007 appliquées en production) n'est plus jamais modifiée, une correction est une nouvelle migration.
 4. Appliquer le SQL explicitement avec l'outil de migration de la plateforme, puis comparer les tables et colonnes réellement déployées.
 5. Ajouter ou mettre à jour les tests couvrant le contrat modifié. Le test `server/migrationSourceOfTruth.test.ts` échoue tant que `drizzle/pg` ne couvre pas toutes les tables et colonnes de `drizzle/schema.ts`.
 6. Vérifier que le schéma et les migrations concordent : `node scripts/check-migrations-in-sync.mjs` (voir ci-dessous).
@@ -148,28 +148,62 @@ Pour ajouter une migration sans casser ce contrôle :
 ## Utilisation de la baseline
 
 - **Nouvel environnement ou reprise après sinistre** : sur une base PostgreSQL **vide**, `DATABASE_URL=<base vide> pnpm drizzle-kit migrate` recrée tout le schéma.
-- **Production existante** : la baseline ne doit **pas** y être rejouée (les tables existent déjà ; `CREATE TABLE` échouerait sans rien modifier). Le schéma de la baseline (0000) y existait déjà ; 0001 à 0005 y ont été appliquées en exécutant leur fichier (ou, pour les colonnes de 0002 et 0003, par le site lui-même), puis 0006 et 0007 le 2026-12-28, de même : les migrations 0000 à 0007 sont toutes en production, sans que `drizzle-kit migrate` y ait tourné. Pour appliquer les migrations suivantes avec `drizzle-kit migrate`, il faut d'abord, après sauvegarde et comparaison du schéma réel (export `information_schema.columns`, schémas `public` et `prospection`), marquer comme appliquées **toutes** les migrations déjà présentes en production, de 0000 à 0007, pas la seule baseline : `drizzle-kit migrate` ne lit que la dernière ligne de `drizzle.__drizzle_migrations` (la plus grande `created_at`) et rejoue, dans une seule transaction, chaque migration dont la date de journal est plus récente. Avec la seule baseline marquée, il rejouerait 0001 à 0007 : 0001 à 0005 passeraient (une seconde exécution n'y change rien), mais 0006 échouerait sur ses `CREATE TABLE` et la transaction entière serait annulée ; une ligne oubliée pour 0006 ou 0007 aurait le même effet.
+- **Production existante** : la baseline ne doit **pas** y être rejouée (les tables existent déjà ; `CREATE TABLE` échouerait sans rien modifier). Ce qui est consigné : le schéma de la baseline (0000) y existait déjà, et 0006 puis 0007 y ont été appliquées le 2026-12-28, en exécutant leur fichier ; `drizzle-kit migrate` n'y a jamais tourné. **0001 à 0005 : à confirmer** par les contrôles ci-dessous, leur application en production n'étant pas consignée dans ce dépôt (les colonnes de 0002 et 0003 ont aussi pu être ajoutées par le site lui-même).
 
-  Chaque ligne porte l'empreinte SHA-256 du fichier `.sql` (sortie de `sha256sum drizzle/pg/<fichier>.sql`, sur le commit déployé) et sa date de journal (`when` dans `drizzle/pg/meta/_journal.json`). À exécuter une seule fois, dans l'éditeur SQL de Neon, sur la base de production, en une transaction, en remplaçant chaque `<sha256 …>` par l'empreinte calculée :
+  Pour appliquer les migrations suivantes avec `drizzle-kit migrate`, il faut d'abord marquer comme appliquées **toutes** les migrations présentes en production, de 0000 à 0007, pas la seule baseline : `drizzle-kit migrate` ne lit que la dernière ligne de `drizzle.__drizzle_migrations` (la plus grande `created_at`) et rejoue, dans une seule transaction, chaque migration dont la date de journal est plus récente. Avec la seule baseline marquée, il rejouerait 0001 à 0007 : 0006 échouerait sur ses `CREATE TABLE` et la transaction entière serait annulée ; une ligne oubliée pour 0006 ou 0007 aurait le même effet. À l'inverse, une migration marquée sans être en production ne serait jamais appliquée par lui : on ne marque donc que ce que les contrôles confirment.
+
+  Avant de marquer, après une sauvegarde (branche Neon de la production) :
+  1. **0004** (index, clé étrangère et CHECK, sans colonne) : les deux requêtes « Après 0004 » de la section « 0004 : contrôles en lecture seule » doivent rendre deux noms non nuls, puis trois lignes à `true`. Sinon, appliquer 0004 comme le dit cette section (ses cinq contrôles, le fichier, puis ces deux requêtes).
+  2. **0005** (données seulement) : la requête de la section « 0005 : contrôle en lecture seule » ne doit plus lister que des noms que 0005 ne connaît pas (aucun « Tunisie », « Germany »…). Sinon, appliquer 0005 (son fichier ; une seconde exécution ne change rien).
+  3. **Tout le schéma** : comparer la production à une base de référence, c'est-à-dire une base PostgreSQL vide (sur ce poste, ou une base Neon vide créée pour l'occasion, jamais la production) où `DATABASE_URL=<base de référence> pnpm drizzle-kit migrate` vient d'appliquer 0000 à 0007. Lancer sur les deux les trois requêtes ci-dessous (colonnes, index, contraintes des schémas `public` et `prospection`) et comparer les résultats ligne à ligne : tout ce que la référence contient doit se retrouver à l'identique en production. Une différence se comprend et se corrige avant de marquer.
 
   ```sql
-  BEGIN;
-  CREATE SCHEMA IF NOT EXISTS drizzle;
-  CREATE TABLE IF NOT EXISTS drizzle.__drizzle_migrations (id SERIAL PRIMARY KEY, hash text NOT NULL, created_at bigint);
-  -- Doit renvoyer 0 : sinon drizzle-kit migrate a déjà tourné ici ; ROLLBACK, et relire ces lignes avant d'aller plus loin.
-  SELECT count(*) FROM drizzle.__drizzle_migrations;
-  INSERT INTO drizzle.__drizzle_migrations (hash, created_at) VALUES
-    ('<sha256 de 0000_baseline.sql>', 1792174348887),
-    ('<sha256 de 0001_appointment_invoices.sql>', 1792177809116),
-    ('<sha256 de 0002_language_columns.sql>', 1792937705446),
-    ('<sha256 de 0003_mission_shortlist_columns.sql>', 1792989524778),
-    ('<sha256 de 0004_integrity_constraints.sql>', 1793035571045),
-    ('<sha256 de 0005_country_codes.sql>', 1794141835459),
-    ('<sha256 de 0006_prospection_schema.sql>', 1798154174914),
-    ('<sha256 de 0007_prospection_roles_rules.sql>', 1798154176089);
-  COMMIT;
+  SELECT table_schema, table_name, column_name, data_type, is_nullable, column_default
+  FROM information_schema.columns WHERE table_schema IN ('public', 'prospection') ORDER BY 1, 2, 3;
+  SELECT schemaname, tablename, indexname, indexdef
+  FROM pg_indexes WHERE schemaname IN ('public', 'prospection') ORDER BY 1, 2, 3;
+  SELECT n.nspname, c.conrelid::regclass::text AS table_name, c.conname, pg_get_constraintdef(c.oid) AS definition, c.convalidated
+  FROM pg_constraint c JOIN pg_namespace n ON n.oid = c.connamespace
+  WHERE n.nspname IN ('public', 'prospection') ORDER BY 1, 2, 3;
   ```
 
-  Ensuite, `drizzle-kit migrate` ne rejoue que les migrations venues après 0007. Une nouvelle migration s'essaie d'abord sur une branche Neon de la production, après une sauvegarde, comme 0006 et 0007.
+  Ensuite seulement, inscrire une ligne par migration : l'empreinte SHA-256 de son fichier `.sql` (celle que `server/migrationSourceOfTruth.test.ts` garde, et que redonne `sha256sum drizzle/pg/*.sql` sur le commit déployé) et sa date de journal (`when` dans `drizzle/pg/meta/_journal.json`). À exécuter une seule fois, dans l'éditeur SQL de Neon, sur la base de production, tel quel. Le bloc `DO` est une seule instruction, qui s'applique en entier ou pas du tout : il n'inscrit **rien** si `drizzle.__drizzle_migrations` contient déjà une ligne (`drizzle-kit migrate` a alors déjà tourné ici : relire ces lignes avant d'aller plus loin), ni si un objet de 0001 à 0004, 0006 ou 0007 manque (reprendre les contrôles ci-dessus). Il ne peut pas vérifier 0005, qui ne change que des données : c'est le contrôle 2.
+
+  ```sql
+  CREATE SCHEMA IF NOT EXISTS drizzle;
+  CREATE TABLE IF NOT EXISTS drizzle.__drizzle_migrations (id SERIAL PRIMARY KEY, hash text NOT NULL, created_at bigint);
+  DO $$
+  BEGIN
+    IF EXISTS (SELECT 1 FROM drizzle.__drizzle_migrations) THEN
+      RAISE EXCEPTION 'drizzle.__drizzle_migrations n''est pas vide : rien n''est inscrit';
+    END IF;
+    IF to_regclass('public.appointment_invoices') IS NULL -- 0001
+      OR (SELECT count(*) FROM information_schema.columns WHERE table_schema = 'public'
+          AND ((column_name = 'language' AND table_name IN ('appointments', 'cv_applications', 'candidate_accounts'))
+            OR (column_name = 'confirmed_at' AND table_name = 'cv_candidate_certifications')
+            OR (column_name = 'candidate_consent_at' AND table_name = 'client_brief_candidates'))) <> 5 -- 0002, 0003
+      OR to_regclass('public.client_brief_candidates_pair_unique') IS NULL -- 0004
+      OR to_regclass('public.cv_applications_submission_unique') IS NULL
+      OR (SELECT count(*) FROM pg_constraint WHERE convalidated AND conname IN
+          ('candidate_documents_candidate_id_fk', 'appointments_payment_status_check', 'appointments_appointment_status_check')) <> 3
+      OR to_regclass('prospection.prosp_settings') IS NULL -- 0006
+      OR to_regprocedure('prospection.verify_audit_chain()') IS NULL -- 0007
+      OR (SELECT count(*) FROM pg_roles WHERE rolname IN ('prosp_worker', 'prosp_site')) <> 2
+    THEN
+      RAISE EXCEPTION 'un objet de 0001 à 0007 manque : rien n''est inscrit';
+    END IF;
+    INSERT INTO drizzle.__drizzle_migrations (hash, created_at) VALUES
+      ('4bea432d702fa570656168b850c3c4d0edcc75021b824599082f09e4bec6975b', 1792174348887), -- 0000_baseline.sql
+      ('c7c06b4f2430cacb24acfe10602fcd79050dc5db68ee0f046b2b30177b4da0fa', 1792177809116), -- 0001_appointment_invoices.sql
+      ('b6c5bb19ac92c7512b7a468111162d05e035ccd1849a8ae2b24e2a4bd3a5f423', 1792937705446), -- 0002_language_columns.sql
+      ('af04859b4d2565fe1e05c54ec2e46bd868e7fb5daecf01abe7c3430428d7a09b', 1792989524778), -- 0003_mission_shortlist_columns.sql
+      ('5df06614727f1a5cef48227e98ad2866389c0264dc2eebd19063ce24ee1a2b4e', 1793035571045), -- 0004_integrity_constraints.sql
+      ('e38d320a4380b884bb6abf0f925b9165b677adf95b5bc0d295ea59a4ce432ecf', 1794141835459), -- 0005_country_codes.sql
+      ('8838b124e3f845384cbb939c597b6fb492de8ae077b766ff2d1e52bbbc2b4b5b', 1798154174914), -- 0006_prospection_schema.sql
+      ('15cfdb8989f09132b3f2f9cc8196b31e12e64fc905f806b680edd9f7a446a321', 1798154176089); -- 0007_prospection_roles_rules.sql
+  END $$;
+  ```
+
+  Ensuite, `SELECT count(*) FROM drizzle.__drizzle_migrations` rend 8, et `drizzle-kit migrate` ne rejoue que les migrations venues après 0007. Une nouvelle migration s'essaie d'abord sur une branche Neon de la production, après une sauvegarde, comme 0006 et 0007.
 
 Cette règle prévient les divergences silencieuses entre le schéma TypeScript, les fichiers versionnés et la base de production.

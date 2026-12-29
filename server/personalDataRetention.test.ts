@@ -491,9 +491,64 @@ describe("RGPD-09 — demandes RGPD : une opposition pas encore transmise au rob
     expect(trackingIds()).toEqual([]);
   });
 
+  it("supprime au bout d’un an celle d’une adresse connue comme patient, que rien ne transmet d’office, même écrite autrement", async () => {
+    seedAppointment("APT-PATIENT", yearsAgo(2), {
+      customer_email: "Jeanne@Test.local",
+    });
+    seedQuestion("MQ-PATIENT", daysAgo(10), { email: "paul@test.local" });
+    memory.seed(gdprRequests, [
+      // Known as a patient through a booking (case and a final dot aside) or a health question.
+      request("GPATDEL", "deletion", { email: "jeanne@test.local." }),
+      request("GPATOBJ", "objection", { email: "paul@test.local" }),
+      // Within its period, a patient's request stays, listed apart in the Prospection tab.
+      request("GPATRECENT", "restriction", {
+        email: "jeanne@test.local",
+        response_date: daysAgo(30),
+        updatedAt: daysAgo(30),
+      }),
+      // A professional address: still to hand off, kept.
+      request("GPRO", "deletion"),
+    ]);
+
+    expect(await run()).toMatchObject({
+      gdprRequests: 2,
+      gdprRequestsKeptUnforwarded: 1,
+      complete: true,
+    });
+    expect(trackingIds()).toEqual(["GPATRECENT", "GPRO"]);
+  });
+
+  it("supprime au bout d’un an celle d’une adresse que le robot refuserait : rien ne peut la lui transmettre", async () => {
+    memory.seed(gdprRequests, [
+      request("GBADDOTS", "objection", { email: "rh..paie@clinique.test" }),
+      request("GBADAT", "deletion", { email: "rh@paie@clinique.test" }),
+      request("GGOOD", "objection"),
+    ]);
+
+    expect(await run()).toMatchObject({
+      gdprRequests: 2,
+      gdprRequestsKeptUnforwarded: 1,
+    });
+    expect(trackingIds()).toEqual(["GGOOD"]);
+  });
+
+  it("garde une adresse patient effacée depuis : elle n’est plus reconnue comme patient, sa demande reste à transmettre", async () => {
+    memory.seed(gdprRequests, [
+      request("GFORMER", "objection", { email: "jeanne@test.local" }),
+    ]);
+    // Anonymised booking: its email is emptied, the address is no longer a patient's.
+    seedAppointment("APT-ERASED", yearsAgo(4), { customer_email: "" });
+
+    expect(await run()).toMatchObject({
+      gdprRequests: 0,
+      gdprRequestsKeptUnforwarded: 1,
+    });
+    expect(trackingIds()).toEqual(["GFORMER"]);
+  });
+
   it("une autre erreur de la base que le schéma absent arrête la règle sans rien supprimer", async () => {
     memory.seed(gdprRequests, [request("GACCESS", "access")]);
-    memory.failNext(/count\(\*\)/);
+    memory.failNext(/prosp_suppression_inbox/);
     await expect(run()).rejects.toThrow(/Failed query/);
     expect(trackingIds()).toEqual(["GACCESS"]);
   });

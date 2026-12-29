@@ -88,6 +88,16 @@ describe("RGPD-01 — version de référence des traductions de la politique de 
       expect(html).toContain(text);
   });
 
+  it("compte la durée des demandes RGPD depuis leur traitement complet, en français comme en anglais (une opposition reste à transmettre au robot de prospection)", () => {
+    // personalDataRetention.ts garde une opposition d’une adresse professionnelle tant qu’elle n’est pas transmise.
+    expect(privacyPolicy("fr")).toContain(
+      "Base légale : obligation légale. Durée : 1 an après le traitement complet de la demande."
+    );
+    expect(privacyPolicy("en")).toContain(
+      "Legal basis: legal obligation. Retention: 1 year after the request has been fully handled."
+    );
+  });
+
   it("donne à l’anglais les mêmes sections et autant d’éléments de liste que le français", () => {
     const french = privacyPolicy("fr");
     const english = withoutNotice(privacyPolicy("en"));

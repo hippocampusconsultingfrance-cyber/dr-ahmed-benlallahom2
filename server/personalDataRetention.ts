@@ -9,7 +9,6 @@ import {
   isNull,
   lt,
   ne,
-  not,
   or,
   sql,
   type SQL,
@@ -31,7 +30,7 @@ import {
 import { getDb } from "./db";
 import { mutationRowCount } from "./dbMutation";
 import { postgresErrorCode } from "./languageColumns";
-import { pendingSiteRequestCondition } from "./prospectionAdmin/siteOppositions";
+import { gdprRequestsStillToHandOff } from "./prospectionAdmin/siteOppositions";
 
 /**
  * Retention of the patient, contact and technical data (RGPD-09): the periods
@@ -57,7 +56,8 @@ export const PATIENT_EMAIL_EVENT_RETENTION_DAYS = 90;
 export const FULFILLMENT_JOB_RETENTION_DAYS = 30;
 /**
  * GDPR requests, counted from their closure (completed or refused). A closed
- * opposition still to hand off to the prospection robot is kept until it is
+ * opposition still to hand off to the prospection robot, from an address
+ * that is neither a patient's nor refused by the robot, is kept until it is
  * handed off (purgeGdprRequests).
  */
 export const GDPR_REQUEST_RETENTION_YEARS = 1;
@@ -209,18 +209,19 @@ function purgeRows(
 }
 
 /**
- * Closed requests older than the period, except an opposition the
- * Prospection tab still lists as to hand off to the robot (« Oppositions
- * reçues par le site »: objection, erasure, restriction or consent
- * withdrawal, not refused, its reference handed off neither in the inbox,
- * nor in the exclusion list, nor in the journal). Deleting it would take it
- * off that list without a trace, and the person's opposition would never
- * reach the robot's exclusion list. It is kept until it is handed off, then
- * goes at the next run; a request refused in the GDPR tab is not to hand off
- * and goes at the end of its period. The list's own condition decides, in the
- * statement that selects each batch. `kept` counts those kept past their
- * period (a number only). Without the prospection schema (42P01: migrations
- * 0006 and 0007 not applied), every closed request goes, as before.
+ * Closed requests older than the period, except one whose processing is not
+ * over: an opposition still to hand off to the prospection robot, from an
+ * address the robot would accept and that the site does not know as a
+ * patient's (gdprRequestsStillToHandOff, the rule of « Oppositions reçues
+ * par le site »). Deleting it would take it off that list without a trace,
+ * and the person's opposition would never reach the robot's exclusion list;
+ * it goes at the first run after it is handed off. Every other closed
+ * request goes at the end of its period, as the privacy policy announces: a
+ * refused or handed-off one, a patient's (never handed off on its own:
+ * patient rule) and one whose address the robot would refuse. The cursor
+ * moves past the requests kept; `kept` counts those met in this run (a
+ * number only). Without the prospection schema (42P01: migrations 0006 and
+ * 0007 not applied), every closed request goes, as before.
  */
 async function purgeGdprRequests(
   run: RetentionRun,
@@ -237,30 +238,39 @@ async function purgeGdprRequests(
       and(isNull(gdprRequests.responseDate), lt(gdprRequests.updatedAt, cutoff))
     )
   );
-  let kept: number;
-  try {
-    // Read first: a missing schema is known before anything is deleted.
-    const [row] = await run.db
-      .select({ count: sql<number>`count(*)` })
+  let afterId = 0;
+  let kept = 0;
+  let prospectionSchema = true;
+  const result = await inBatches(run, async limit => {
+    const rows = await run.db
+      .select({ id: gdprRequests.id, email: gdprRequests.email })
       .from(gdprRequests)
-      .where(and(expired, pendingSiteRequestCondition()));
-    kept = Number(row?.count ?? 0);
-  } catch (error) {
-    if (postgresErrorCode(error) !== "42P01") throw error;
+      .where(and(expired, gt(gdprRequests.id, afterId)))
+      .orderBy(asc(gdprRequests.id))
+      .limit(limit);
+    if (!rows.length) return { selected: 0, count: 0 };
+    afterId = rows[rows.length - 1]!.id;
+    let held = new Set<number>();
+    if (prospectionSchema)
+      try {
+        // Read before anything is deleted: a missing schema is known first.
+        held = await gdprRequestsStillToHandOff(run.db, rows);
+      } catch (error) {
+        if (postgresErrorCode(error) !== "42P01") throw error;
+        prospectionSchema = false;
+      }
+    kept += held.size;
     return {
-      ...(await purgeRows(run, gdprRequests, gdprRequests.id, expired)),
-      kept: 0,
+      selected: rows.length,
+      count: await deleteIds(
+        run.db,
+        gdprRequests,
+        gdprRequests.id,
+        rows.filter(row => !held.has(row.id)).map(row => row.id)
+      ),
     };
-  }
-  return {
-    ...(await purgeRows(
-      run,
-      gdprRequests,
-      gdprRequests.id,
-      and(expired, not(pendingSiteRequestCondition()))
-    )),
-    kept,
-  };
+  });
+  return { ...result, kept };
 }
 
 /**
@@ -435,7 +445,8 @@ export type PersonalDataRetentionReport = {
   gdprRequests: number;
   /**
    * Closed GDPR requests past their period, kept because they are
-   * oppositions not yet handed off to the prospection robot (purgeGdprRequests).
+   * oppositions still to hand off to the prospection robot, from an address
+   * that is neither a patient's nor refused by the robot (purgeGdprRequests).
    */
   gdprRequestsKeptUnforwarded: number;
   contactMessages: number;
