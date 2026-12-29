@@ -13,7 +13,7 @@ import {
 import { useLocation } from "wouter";
 import { Button } from "@/components/ui/button";
 import { useLanguage } from "@/contexts/LanguageContext";
-import { preloadWithoutReload } from "@/lib/chunkLoadRecovery";
+import { loadWithoutReload } from "@/lib/chunkLoadRecovery";
 import { whenFirstPageShown } from "@/lib/firstPageShown";
 import { isPrivateAreaPath } from "@/lib/privateAreaRoutes";
 import {
@@ -200,15 +200,18 @@ let preferencesDialogModule: Promise<
  * Fenêtre des préférences, chargée à la demande pour garder la pile Radix Dialog hors du fichier
  * d'entrée public (PERFORMANCE_BUDGET.md, 29 décembre 2026). Un seul téléchargement, partagé par le
  * préchargement et React.lazy ; un échec (réseau coupé, fichier d'un déploiement précédent) est
- * oublié, pour que la demande suivante réessaie.
+ * oublié, pour que la demande suivante réessaie. Il ne recharge jamais la page, qu'il vienne d'un
+ * préchargement ou de l'ouverture, au clavier comme à la souris (loadWithoutReload,
+ * lib/chunkLoadRecovery.ts, qui recharge toujours la page pour tout autre fichier introuvable) :
+ * à l'ouverture, CookiePreferencesUnavailable remplace la fenêtre.
  */
 export function loadCookiePreferencesDialog() {
-  preferencesDialogModule ??= import("./CookiePreferencesDialog").catch(
-    (error: unknown) => {
-      preferencesDialogModule = null;
-      throw error;
-    }
-  );
+  preferencesDialogModule ??= loadWithoutReload(
+    () => import("./CookiePreferencesDialog")
+  ).catch((error: unknown) => {
+    preferencesDialogModule = null;
+    throw error;
+  });
   return preferencesDialogModule;
 }
 
@@ -216,13 +219,11 @@ export function loadCookiePreferencesDialog() {
  * Précharge la fenêtre quand le bandeau est affiché (une fois la page à l'écran, voir
  * prefetchUnderBanner), ou au survol et au focus de « Gérer les cookies », pour que le premier clic
  * ne l'attende pas. Un échec ici reste silencieux : la fenêtre redemande le fichier à son ouverture,
- * le bandeau reste utilisable, et la page n'est pas rechargée pour un simple survol
- * (preloadWithoutReload, lib/chunkLoadRecovery.ts, qui recharge toujours la page pour tout autre
- * fichier introuvable).
+ * le bandeau reste utilisable, et la page n'est pas rechargée pour un simple survol.
  */
 export function prefetchCookiePreferences() {
   if (preferencesDialogModule) return;
-  preloadWithoutReload(loadCookiePreferencesDialog).catch(() => undefined);
+  loadCookiePreferencesDialog().catch(() => undefined);
 }
 
 /** Délai sans requestIdleCallback (Safari), et attente au plus avec lui, une fois la page affichée. */
@@ -253,9 +254,10 @@ function prefetchUnderBanner() {
   };
 }
 
+/** Ouverte par React.lazy, qui partage le téléchargement d'un préchargement en cours ou abouti, ou le relance après un échec. */
 const CookiePreferencesDialog = lazy(loadCookiePreferencesDialog);
 
-/** Fenêtre introuvable (chargement en échec) : CookieConsent affiche à sa place CookiePreferencesUnavailable. */
+/** Fenêtre introuvable (chargement en échec) : CookieConsent affiche à sa place CookiePreferencesUnavailable, sans recharger la page. */
 class CookiePreferencesBoundary extends Component<
   { fallback: ReactNode; children: ReactNode },
   { failed: boolean }

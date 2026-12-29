@@ -14,33 +14,38 @@
  * reloaded automatically, so a broken deployment can never cause a reload
  * loop: the error page with its "Réessayer" button is shown instead.
  *
- * A preload that nobody waits for yet (preloadWithoutReload) reloads nothing
- * when it fails: the file is asked for again when the visitor needs it. Only
- * its own failure is spared: any other file that fails meanwhile (the page
- * being opened, in any browser, Safari included) is recovered as above.
+ * A file whose failure its caller handles in place (loadWithoutReload: the
+ * cookie preferences window, whether preloaded or opened) reloads nothing when
+ * it fails: a failed preload is retried when the window is opened, and a failed
+ * opening shows the window's fallback panel, which still lets the visitor
+ * choose and tells them to reload the page. Only its own failure is spared: any
+ * other file that fails meanwhile (the page being opened, in any browser,
+ * Safari included) is recovered as above.
  */
 export const CHUNK_RELOAD_GUARD_KEY = "abl:chunk-reload-at";
 export const CHUNK_RELOAD_GUARD_MS = 60_000;
 
 /**
- * Errors that background preloads failed with. Vite dispatches
+ * Errors that loads run through loadWithoutReload failed with. Vite dispatches
  * "vite:preloadError" with the error as `payload`, then rejects the import
  * with that same error: the listener below waits for the pending promise
- * callbacks before deciding, so that a preload's own failure is known by then.
+ * callbacks before deciding, so that such a load's own failure is known by then.
  */
-const backgroundPreloadFailures = new WeakSet<object>();
+const failuresWithoutReload = new WeakSet<object>();
 
 /**
- * Runs `load` as a background preload (the cookie preferences window, fetched
- * once the page has loaded while the banner shows, or when « Gérer les
- * cookies » is hovered or focused): its own failure does not reload the page,
- * which a mere hover would otherwise do, losing what the visitor was typing.
+ * Runs `load`, whose failure its caller handles in place (the cookie
+ * preferences window: preloaded once the page has loaded while the banner
+ * shows or when « Gérer les cookies » is hovered or focused, and opened by
+ * React.lazy, which may share a preload still under way). Its own failure
+ * never reloads the page, which would lose what the visitor was typing,
+ * whatever the timing and whether the visitor used the mouse or the keyboard.
  * Another file that fails meanwhile is still recovered.
  */
-export function preloadWithoutReload<T>(load: () => Promise<T>): Promise<T> {
+export function loadWithoutReload<T>(load: () => Promise<T>): Promise<T> {
   return load().catch((error: unknown) => {
     if (typeof error === "object" && error !== null)
-      backgroundPreloadFailures.add(error);
+      failuresWithoutReload.add(error);
     throw error;
   });
 }
@@ -77,12 +82,12 @@ export function installChunkLoadRecovery(
   target.addEventListener("vite:preloadError", event => {
     const payload = (event as Event & { payload?: unknown }).payload;
     // After the promise callbacks still pending: the rejection that follows this event has then
-    // reached preloadWithoutReload, if the failure is a background preload's.
+    // reached loadWithoutReload, if the failure is that of a load run through it.
     setTimeout(() => {
       if (
         typeof payload === "object" &&
         payload !== null &&
-        backgroundPreloadFailures.has(payload)
+        failuresWithoutReload.has(payload)
       )
         return;
       recover(payload);

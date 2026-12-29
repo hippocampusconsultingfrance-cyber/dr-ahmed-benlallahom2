@@ -4,7 +4,7 @@ import {
   CHUNK_RELOAD_GUARD_MS,
   failedChunkUrl,
   installChunkLoadRecovery,
-  preloadWithoutReload,
+  loadWithoutReload,
 } from "./chunkLoadRecovery";
 
 const ORIGIN = "https://www.drahmedbenlallahom.com";
@@ -100,10 +100,10 @@ describe("reprise après un fragment JavaScript introuvable (redéploiement, ret
     expect(target.location.reload).toHaveBeenCalledTimes(2);
   });
 
-  /** Préchargement en arrière-plan en cours ; `fail` le fait échouer comme Vite, avec l'erreur de l'évènement. */
+  /** Préchargement en arrière-plan en cours (loadWithoutReload) ; `fail` le fait échouer comme Vite, avec l'erreur de l'évènement. */
   function pendingPreload() {
     let fail!: (error: Error) => void;
-    const preload = preloadWithoutReload(
+    const preload = loadWithoutReload(
       () =>
         new Promise<never>((_resolve, reject) => {
           fail = reject;

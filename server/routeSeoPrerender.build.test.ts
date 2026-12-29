@@ -9,6 +9,10 @@ import { chromium, type Browser, type Page } from "playwright-core";
 import superjson from "superjson";
 import { build } from "vite";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import {
+  COOKIE_CONSENT_STORAGE_KEY,
+  createCookieConsent,
+} from "../client/src/components/cookieConsentState";
 import { venturesFr } from "../client/src/data/ventures-fr";
 import {
   prerenderFileForRoute,
@@ -295,7 +299,8 @@ describe.skipIf(!executablePath)(
      * des fichiers introuvables (lib/chunkLoadRecovery.ts) avec le vrai préchargement de Vite et les
      * vrais messages d'erreur de Chromium. `hold` retient la réponse de la fenêtre jusqu'à la fin du
      * test ; `missing` répond 404 aux fichiers qui y correspondent, comme après un redéploiement ;
-     * `slow` retarde d'une seconde la réponse de ceux qui y correspondent, comme sur un réseau lent.
+     * `slow` retarde d'une seconde la réponse de ceux qui y correspondent, comme sur un réseau lent ;
+     * `consented` enregistre un choix déjà fait (refus de la mesure d'audience), sans bandeau.
      */
     async function openPublicPage(
       route: string,
@@ -303,9 +308,26 @@ describe.skipIf(!executablePath)(
         hold = false,
         missing = [] as RegExp[],
         slow = [] as RegExp[],
-      }: { hold?: boolean; missing?: RegExp[]; slow?: RegExp[] } = {}
+        consented = false,
+      }: {
+        hold?: boolean;
+        missing?: RegExp[];
+        slow?: RegExp[];
+        consented?: boolean;
+      } = {}
     ) {
       const context = await browser.newContext();
+      if (consented)
+        await context.addInitScript(
+          ([key, value]) => {
+            if (localStorage.getItem(key) === null)
+              localStorage.setItem(key, value);
+          },
+          [
+            COOKIE_CONSENT_STORAGE_KEY,
+            JSON.stringify(createCookieConsent(false)),
+          ]
+        );
       const page = await context.newPage();
       await page.route("**/api/trpc/**", request => {
         const procedures = new URL(request.request().url()).pathname
@@ -429,6 +451,65 @@ describe.skipIf(!executablePath)(
               .getByRole("dialog", { name: "Gestion des cookies" })
               .isVisible()
           ).toBe(true);
+        } finally {
+          await context.close();
+        }
+      }, 120_000);
+
+      it("ouvre au clavier, sans recharger la page, le panneau qui remplace la fenêtre quand « Gérer les cookies » a été préchargé en vain au focus", async () => {
+        const preferences = /\/static\/CookiePreferencesDialog-[^/]+\.js$/;
+        const { context, page, preferencesRequested, documents } =
+          await openPublicPage("/faq", {
+            missing: [preferences],
+            consented: true,
+          });
+        try {
+          await page.waitForLoadState("networkidle");
+          expect(
+            await page
+              .getByRole("dialog", { name: "Gestion des cookies" })
+              .count()
+          ).toBe(0);
+          // Atteint au clavier : le préchargement au focus échoue, sans recharger la page.
+          await page.getByRole("button", { name: "Gérer les cookies" }).focus();
+          await preferencesRequested;
+          await page.waitForLoadState("networkidle");
+          await page.waitForTimeout(1_000);
+          expect(documents()).toBe(1);
+
+          // Entrée : l'ouverture redemande la fenêtre, toujours introuvable, et le panneau la remplace.
+          await page.keyboard.press("Enter");
+          await page.waitForTimeout(1_000);
+          expect(documents()).toBe(1);
+          expect(await reloadGuard(page)).toBeNull();
+          await page
+            .getByRole("alertdialog", { name: "Préférences cookies" })
+            .waitFor({ timeout: 10_000 });
+        } finally {
+          await context.close();
+        }
+      }, 120_000);
+
+      it("ouvre à la souris, sans recharger la page, le panneau qui remplace la fenêtre quand « Personnaliser » suit l'échec du préchargement sous le bandeau", async () => {
+        const preferences = /\/static\/CookiePreferencesDialog-[^/]+\.js$/;
+        const { context, page, preferencesRequested, documents } =
+          await openPublicPage("/faq", { missing: [preferences] });
+        try {
+          await preferencesRequested;
+          await page.waitForLoadState("networkidle");
+          await page.waitForTimeout(1_000);
+          expect(documents()).toBe(1);
+
+          await page
+            .getByRole("dialog", { name: "Gestion des cookies" })
+            .getByRole("button", { name: "Personnaliser" })
+            .click();
+          await page.waitForTimeout(1_000);
+          expect(documents()).toBe(1);
+          expect(await reloadGuard(page)).toBeNull();
+          await page
+            .getByRole("alertdialog", { name: "Préférences cookies" })
+            .waitFor({ timeout: 10_000 });
         } finally {
           await context.close();
         }
