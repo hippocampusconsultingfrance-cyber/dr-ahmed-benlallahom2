@@ -9,6 +9,12 @@ import {
   statusFindingLabel,
   type StatusFinding,
 } from "../../shared/prospection/labels";
+import {
+  DAILY_SILENT_MS,
+  HEARTBEAT_SILENT_MS,
+  robotMarkTime,
+  robotPresence,
+} from "../../shared/prospection/robotPresence";
 import { getDb } from "../db";
 import { pendingHandOffsQuery } from "./handoff";
 import { prospectionDatabaseError } from "./journal";
@@ -21,29 +27,22 @@ import { prospectionDatabaseError } from "./journal";
  * encore (prosp_suppression_inbox) : celles-ci se voient même quand le
  * robot est arrêté ou en panne. Aucun code du robot ne tourne ici, et une
  * lecture lente ou refusée ne retient jamais la suite du bilan (la
- * conservation des données). Schéma absent : aucun constat.
+ * conservation des données). Schéma absent : aucun constat. L'état du
+ * robot (jamais vu, silencieux, en service) est celui de
+ * shared/prospection/robotPresence.ts, comme dans l'administration. La
+ * tête du journal est celle relevée par la passe quotidienne, ou, tant
+ * qu'elle n'a rien relevé (robot jamais passé), la tête actuelle : la
+ * dernière empreinte du journal, comme la relève la passe quotidienne.
  */
 
 export const PROSPECTION_SUMMARY_TIMEOUT_MS = 2_000;
-/** Le battement du robot (chaque minute) manque depuis plus longtemps : robot silencieux. */
-export const HEARTBEAT_SILENT_MS = 15 * 60_000;
-/** La passe quotidienne manque depuis plus longtemps : robot silencieux. */
-export const DAILY_SILENT_MS = 26 * 3_600_000;
-/** Une opposition transmise attend depuis plus longtemps : constat (URGENT à partir de 7 jours). */
+/** Une opposition transmise attend depuis plus longtemps : constat (URGENT à partir de 7 jours, robot déjà vu). */
 export const INBOX_PENDING_MS = 3_600_000;
 
 const rowsOf = <Row>(result: unknown): Row[] =>
   Array.isArray(result)
     ? (result as Row[])
     : (((result as { rows?: Row[] } | null)?.rows ?? []) as Row[]);
-
-const time = (value: unknown): number | null => {
-  if (value === null || value === undefined) return null;
-  const parsed = (
-    value instanceof Date ? value : new Date(String(value))
-  ).getTime();
-  return Number.isNaN(parsed) ? null : parsed;
-};
 
 type StatusRow = {
   heartbeat_at: unknown;
@@ -60,22 +59,28 @@ export function prospectionFindings(
 ): string[] {
   const findings: string[] = [];
   const at = now.getTime();
+  // Ligne d'état absente (0007 la pose pourtant) : le robot est tenu pour déjà vu, l'attente reste URGENT à 7 jours.
+  const presence = status
+    ? robotPresence(
+        { heartbeatAt: status.heartbeat_at, dailyAt: status.daily_at },
+        now
+      )
+    : null;
   if (status) {
-    const heartbeat = time(status.heartbeat_at);
-    const daily = time(status.daily_at);
-    const stale = [
-      heartbeat !== null && at - heartbeat > HEARTBEAT_SILENT_MS
-        ? heartbeat
-        : null,
-      daily !== null && at - daily > DAILY_SILENT_MS ? daily : null,
-    ].filter((value): value is number => value !== null);
-    if (heartbeat === null && daily === null)
-      findings.push(ROBOT_NEVER_SEEN_FINDING);
-    else if (stale.length > 0)
+    const heartbeat = robotMarkTime(status.heartbeat_at);
+    const daily = robotMarkTime(status.daily_at);
+    if (presence === "never_seen") findings.push(ROBOT_NEVER_SEEN_FINDING);
+    else if (presence === "silent") {
+      // Silencieux depuis la plus ancienne marque en retard ; sans battement, depuis la passe quotidienne.
+      const stale = [
+        heartbeat !== null && at - heartbeat > HEARTBEAT_SILENT_MS
+          ? heartbeat
+          : null,
+        daily !== null && at - daily > DAILY_SILENT_MS ? daily : null,
+        heartbeat === null ? daily : null,
+      ].filter((value): value is number => value !== null);
       findings.push(robotSilentFinding((at - Math.min(...stale)) / 3_600_000));
-    else if (heartbeat === null)
-      findings.push(robotSilentFinding((at - daily!) / 3_600_000));
-    else if (daily === null) findings.push(DAILY_NEVER_RUN_FINDING);
+    } else if (daily === null) findings.push(DAILY_NEVER_RUN_FINDING);
     const raw =
       typeof status.findings === "string"
         ? (JSON.parse(status.findings) as unknown)
@@ -90,10 +95,13 @@ export function prospectionFindings(
     if (status.chain_head) findings.push(chainHeadFinding(status.chain_head));
   }
   const pending = Number(inbox?.pending ?? 0);
-  const oldest = time(inbox?.oldest);
+  const oldest = robotMarkTime(inbox?.oldest);
+  // Robot jamais vu : rien ne peut partir, l'attente est une information, jamais URGENT.
   if (pending > 0 && oldest !== null && at - oldest > INBOX_PENDING_MS)
     findings.push(
-      pendingOppositionsFinding(pending, (at - oldest) / 3_600_000)
+      pendingOppositionsFinding(pending, (at - oldest) / 3_600_000, {
+        robotNeverSeen: presence === "never_seen",
+      })
     );
   // Aucune adresse dans le bilan, quoi qu'un constat contienne.
   return findings.filter(finding => !finding.includes("@"));
@@ -109,9 +117,14 @@ export async function readProspectionFindings(
   try {
     const read = db.batch([
       db.execute(sql`SELECT set_config('statement_timeout', '1500', true)`),
+      // La dernière empreinte du journal se lit sous le rôle propriétaire comme sous prosp_site
+      // (prosp_audit_chain_head, lui, n'est ouvert à aucun des deux groupes).
       db.execute(sql`
-        SELECT heartbeat_at, daily_at, findings, chain_head
-        FROM prospection.prosp_status WHERE id = 1`),
+        SELECT s.heartbeat_at, s.daily_at, s.findings,
+          coalesce(s.chain_head,
+            (SELECT left(l.row_hash, 16) FROM prospection.prosp_audit_logs l
+             ORDER BY l.chain_seq DESC LIMIT 1)) AS chain_head
+        FROM prospection.prosp_status s WHERE s.id = 1`),
       pendingHandOffsQuery(db),
     ]);
     const timeout = new Promise<never>((_, reject) => {

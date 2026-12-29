@@ -2,20 +2,31 @@ import { useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { trpc } from "@/lib/trpc";
-import { downloadText, SECTION_CLASS } from "./prospectionCopy";
+import {
+  downloadText,
+  SECTION_CLASS,
+  type ProspectionStatus,
+} from "./prospectionCopy";
+
+/** Le nombre d'exclusions d'une sauvegarde, en toutes lettres quand il n'y en a aucune. */
+const exclusionCount = (rows: number) =>
+  rows === 0 ? "aucune exclusion" : `${rows} exclusion${rows > 1 ? "s" : ""}`;
 
 /**
  * Le journal chaîné et la sauvegarde de la liste d'exclusion : l'export du
  * journal finit par la tête réelle de la chaîne au moment de l'export, et
  * se fait par parties de 5 000 lignes au plus ; la tête relevée par le
  * robot à sa passe quotidienne doit se retrouver comme empreinte d'une
- * ligne du journal. La sauvegarde des exclusions ne contient que des
- * empreintes.
+ * ligne du journal. Tant que le robot n'a rien relevé (jamais passé), la
+ * tête affichée est la tête actuelle, lue par le site. La sauvegarde des
+ * exclusions ne contient que des empreintes, et seulement les exclusions
+ * inscrites : une opposition transmise que le robot n'a pas encore reprise
+ * n'y est pas.
  */
 export default function JournalSection({
   chainHead,
 }: {
-  chainHead: string | null;
+  chainHead: ProspectionStatus["robot"]["chainHead"];
 }) {
   const [nextFromSeq, setNextFromSeq] = useState<number | null>(null);
   const journal = trpc.admin.prospection.journal.export.useMutation({
@@ -39,7 +50,7 @@ export default function JournalSection({
     onSuccess: file => {
       downloadText(file.filename, file.content, "text/csv;charset=utf-8");
       toast.success(
-        "Sauvegarde des exclusions exportée : rangez-la hors du site, avec les autres sauvegardes."
+        `Sauvegarde des exclusions exportée (${exclusionCount(file.rows)}) : rangez-la hors du site, avec les autres sauvegardes. Les oppositions que le robot n'a pas encore inscrites n'y figurent pas.`
       );
     },
     onError: error => toast.error(error.message),
@@ -50,8 +61,12 @@ export default function JournalSection({
         Journal et sauvegarde
       </h3>
       <p className="text-sm text-muted-foreground">
-        Tête de chaîne relevée par le robot :{" "}
-        <span className="font-mono">{chainHead ?? "—"}</span>
+        {chainHead === null
+          ? "Tête de chaîne : "
+          : chainHead.source === "live"
+            ? "Tête de chaîne actuelle (le robot ne l'a pas encore relevée) : "
+            : "Tête de chaîne relevée par le robot : "}
+        <span className="font-mono">{chainHead?.head ?? "—"}</span>
       </p>
       <div className="flex flex-wrap gap-2">
         <Button

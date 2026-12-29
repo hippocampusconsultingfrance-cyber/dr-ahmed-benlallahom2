@@ -3,9 +3,14 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { trpc } from "@/lib/trpc";
 import {
+  ROBOT_NOT_IN_SERVICE_NOTICE,
   statusFindingLabel,
   type StatusFinding,
 } from "@shared/prospection/labels";
+import {
+  robotPresence,
+  type RobotPresence,
+} from "@shared/prospection/robotPresence";
 import {
   dateLabel,
   euros,
@@ -25,8 +30,23 @@ const centsOf = (value: string): number | null => {
   return /^\d+(\.\d{1,2})?$/.test(text) ? Math.round(Number(text) * 100) : null;
 };
 
+/** Le titre de la liste de contrôle à suivre avant la première levée, dans le runbook. */
+const FIRST_LIFT_CHECKLIST =
+  "« Liste de contrôle du séquenceur (avant la première levée) »";
+
+/** L'état du robot d'après ses marques, comme le bilan quotidien et la vue d'ensemble. */
+const presenceOf = (status: ProspectionStatus): RobotPresence =>
+  robotPresence(status.robot);
+
+const PRESENCE_LABELS: Record<RobotPresence, string> = {
+  alive: "En service",
+  silent: "Silencieux",
+  never_seen: "Pas encore en service (jamais vu sur cette base)",
+};
+
 function StopControls({ status }: { status: ProspectionStatus }) {
   const utils = trpc.useUtils();
+  const presence = presenceOf(status);
   const [stopReason, setStopReason] = useState("");
   const [liftReason, setLiftReason] = useState("");
   const [confirmed, setConfirmed] = useState(false);
@@ -36,7 +56,10 @@ function StopControls({ status }: { status: ProspectionStatus }) {
   };
   const stop = trpc.admin.prospection.control.stop.useMutation({
     onSuccess: () => {
-      toast.success("Arrêt général déclenché. Le séquenceur est mis en pause.");
+      // Le site ne fait que poser l'arrêt : la pause du séquenceur est l'affaire du robot.
+      toast.success(
+        "Arrêt général déclenché. Le robot met le séquenceur en pause à son prochain passage."
+      );
       setStopReason("");
       refresh();
     },
@@ -45,7 +68,9 @@ function StopControls({ status }: { status: ProspectionStatus }) {
   const lift = trpc.admin.prospection.control.lift.useMutation({
     onSuccess: () => {
       toast.success(
-        "Arrêt levé. Les campagnes mises en pause restent en pause : reprenez-les dans le séquenceur."
+        presence === "never_seen"
+          ? "Arrêt levé. Le robot n'est pas encore en service : rien ne part avant sa mise en service."
+          : "Arrêt levé. Les campagnes mises en pause restent en pause : reprenez-les dans le séquenceur."
       );
       setLiftReason("");
       setConfirmed(false);
@@ -63,22 +88,41 @@ function StopControls({ status }: { status: ProspectionStatus }) {
     lift.mutate({ reason: liftReason, confirmed: true });
   };
   const { stop: state } = status;
+  const lastLift = state.liftedAt
+    ? ` Dernière levée le ${dateLabel(state.liftedAt)}.`
+    : "";
   return (
     <div className="space-y-3">
       <h3 className="text-lg font-semibold text-foreground">Arrêt général</h3>
       {state.active ? (
+        presence === "never_seen" ? (
+          // L'arrêt posé à l'installation : rien ne peut tourner, ce n'est pas une urgence.
+          <p role="status" className="text-sm text-foreground">
+            Arrêt général en cours depuis le {dateLabel(state.since)}
+            {state.reason ? ` : ${state.reason}` : ""}.{" "}
+            {ROBOT_NOT_IN_SERVICE_NOTICE}
+          </p>
+        ) : (
+          <p role="status" className="text-sm font-semibold text-red-400">
+            Arrêt général en cours depuis le {dateLabel(state.since)}
+            {state.reason ? ` : ${state.reason}` : ""}. Aucun message ne part,
+            aucune collecte ne tourne ; les oppositions et les effacements
+            continuent.
+          </p>
+        )
+      ) : presence === "never_seen" ? (
+        <p role="status" className="text-sm text-foreground">
+          Arrêt levé. {ROBOT_NOT_IN_SERVICE_NOTICE}
+          {lastLift}
+        </p>
+      ) : presence === "silent" ? (
         <p role="status" className="text-sm font-semibold text-red-400">
-          Arrêt général en cours depuis le {dateLabel(state.since)}
-          {state.reason ? ` : ${state.reason}` : ""}. Aucun message ne part,
-          aucune collecte ne tourne ; les oppositions et les effacements
-          continuent.
+          Arrêt levé, mais le robot est silencieux (voir « État du robot ») :
+          rien ne dit que la prospection tourne.{lastLift}
         </p>
       ) : (
         <p className="text-sm text-muted-foreground">
-          La prospection tourne.
-          {state.liftedAt
-            ? ` Dernière levée le ${dateLabel(state.liftedAt)}.`
-            : ""}
+          La prospection tourne.{lastLift}
         </p>
       )}
       {!state.active && (
@@ -111,6 +155,14 @@ function StopControls({ status }: { status: ProspectionStatus }) {
           {!status.isOwner && (
             <p className="text-sm text-muted-foreground">
               Seul le propriétaire lève l'arrêt général.
+            </p>
+          )}
+          {presence === "never_seen" && (
+            <p className="rounded-md border border-amber-500/50 bg-amber-500/10 p-2 text-sm text-foreground">
+              Le robot n'est pas encore en service : lever l'arrêt maintenant ne
+              fait rien partir, mais il démarrera alors sans arrêt général.
+              Avant de lever, suivez la {FIRST_LIFT_CHECKLIST} de
+              docs/robot/EXPLOITATION.md.
             </p>
           )}
           <label className="flex items-center gap-2 text-sm text-foreground">
@@ -151,16 +203,31 @@ function StopControls({ status }: { status: ProspectionStatus }) {
 
 function RobotState({ status }: { status: ProspectionStatus }) {
   const findings = status.robot.findings as StatusFinding[];
+  const presence = presenceOf(status);
+  const { chainHead } = status.robot;
   return (
     <div className="space-y-2">
       <h3 className="text-lg font-semibold text-foreground">État du robot</h3>
       <dl className="grid grid-cols-1 gap-1 text-sm sm:grid-cols-2">
+        <dt className="text-muted-foreground">État</dt>
+        <dd
+          className={
+            presence === "silent" ? "font-semibold text-red-400" : undefined
+          }
+        >
+          {PRESENCE_LABELS[presence]}
+        </dd>
         <dt className="text-muted-foreground">Dernier signe de vie</dt>
         <dd>{dateLabel(status.robot.heartbeatAt)}</dd>
         <dt className="text-muted-foreground">Dernier passage quotidien</dt>
         <dd>{dateLabel(status.robot.dailyAt)}</dd>
         <dt className="text-muted-foreground">Tête du journal</dt>
-        <dd className="font-mono">{status.robot.chainHead ?? "—"}</dd>
+        <dd>
+          <span className="font-mono">{chainHead?.head ?? "—"}</span>
+          {chainHead?.source === "live"
+            ? " (tête actuelle, pas encore relevée par le robot)"
+            : ""}
+        </dd>
         <dt className="text-muted-foreground">Dépense IA du mois</dt>
         <dd>
           {euros(status.spend.monthCents)} sur{" "}
@@ -499,20 +566,19 @@ function AlertsAndJobs({ reference }: { reference: string }) {
   const utils = trpc.useUtils();
   const attention = trpc.admin.prospection.attention.useQuery();
   const jobs = trpc.admin.prospection.jobs.quarantined.useQuery();
+  // Une alerte déjà close ou une tâche déjà relancée ailleurs : la liste se relit aussi après le refus.
   const resolve = trpc.admin.prospection.alerts.resolve.useMutation({
-    onSuccess: () => {
-      toast.success("Alerte résolue.");
-      void utils.admin.prospection.attention.invalidate();
-    },
+    onSuccess: () => toast.success("Alerte résolue."),
     onError: error => toast.error(error.message),
+    onSettled: () => void utils.admin.prospection.attention.invalidate(),
   });
   const retry = trpc.admin.prospection.jobs.retry.useMutation({
-    onSuccess: () => {
-      toast.success("Tâche relancée.");
+    onSuccess: () => toast.success("Tâche relancée."),
+    onError: error => toast.error(error.message),
+    onSettled: () => {
       void utils.admin.prospection.jobs.quarantined.invalidate();
       void utils.admin.prospection.attention.invalidate();
     },
-    onError: error => toast.error(error.message),
   });
   if (attention.error || jobs.error)
     return (

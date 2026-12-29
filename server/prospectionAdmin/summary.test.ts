@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { STATUS_FINDING_CODES } from "../../shared/prospection/constants";
 import {
   DAILY_NEVER_RUN_FINDING,
+  pendingOppositionsFinding,
   ROBOT_NEVER_SEEN_FINDING,
   STATUS_UNREADABLE_FINDING,
   statusFindingLabel,
@@ -116,6 +117,21 @@ describe("constats de la prospection pour le bilan quotidien", () => {
         NOW
       )
     ).toContain("Prospection : robot silencieux depuis 3 h.");
+    // Une passe quotidienne sans battement : silencieux depuis cette passe, récente ou non.
+    expect(
+      prospectionFindings(
+        { ...fresh, heartbeat_at: null, daily_at: minutesAgo(5 * 60) },
+        undefined,
+        NOW
+      )
+    ).toEqual(["Prospection : robot silencieux depuis 5 h."]);
+    expect(
+      prospectionFindings(
+        { ...fresh, heartbeat_at: null, daily_at: minutesAgo(30 * 60) },
+        undefined,
+        NOW
+      )
+    ).toEqual(["Prospection : robot silencieux depuis 30 h."]);
   });
 
   it("distingue un robot jamais vu, et une passe quotidienne jamais faite", () => {
@@ -159,7 +175,7 @@ describe("constats de la prospection pour le bilan quotidien", () => {
     expect(week).toEqual([
       "URGENT Prospection : 1 opposition transmise par le site en attente depuis 7 jours.",
     ]);
-    // Même sans état du robot (ligne absente), l'attente du site se voit.
+    // Même sans état du robot (ligne absente), l'attente du site se voit, et reste URGENT à 7 jours.
     expect(
       prospectionFindings(
         undefined,
@@ -167,6 +183,82 @@ describe("constats de la prospection pour le bilan quotidien", () => {
         NOW
       )
     ).toHaveLength(1);
+    expect(
+      prospectionFindings(
+        undefined,
+        { pending: 1, oldest: minutesAgo(8 * 24 * 60) },
+        NOW
+      )
+    ).toEqual([
+      "URGENT Prospection : 1 opposition transmise par le site en attente depuis 8 jours.",
+    ]);
+    // Robot vu puis silencieux : l'attente reste URGENT, après le constat du silence.
+    expect(
+      prospectionFindings(
+        { ...fresh, heartbeat_at: minutesAgo(3 * 60) },
+        { pending: 1, oldest: minutesAgo(8 * 24 * 60) },
+        NOW
+      )
+    ).toEqual([
+      "Prospection : robot silencieux depuis 3 h.",
+      "URGENT Prospection : 1 opposition transmise par le site en attente depuis 8 jours.",
+    ]);
+  });
+
+  it("robot jamais vu (l'état laissé par 0007) : les oppositions transmises attendent son premier démarrage, pour information, jamais URGENT", () => {
+    const neverSeen = { ...fresh, heartbeat_at: null, daily_at: null };
+    const week = prospectionFindings(
+      neverSeen,
+      { pending: 1, oldest: minutesAgo(8 * 24 * 60) },
+      NOW
+    );
+    expect(week).toEqual([
+      ROBOT_NEVER_SEEN_FINDING,
+      "Prospection : 1 opposition transmise par le site, en attente depuis 8 jours du premier démarrage du robot (non déployé) ; rien ne part d'ici là.",
+    ]);
+    expect(week.some(finding => finding.startsWith("URGENT"))).toBe(false);
+    expect(
+      prospectionFindings(
+        neverSeen,
+        { pending: 3, oldest: minutesAgo(90) },
+        NOW
+      )
+    ).toEqual([
+      ROBOT_NEVER_SEEN_FINDING,
+      "Prospection : 3 oppositions transmises par le site, en attente depuis 1 heure du premier démarrage du robot (non déployé) ; rien ne part d'ici là.",
+    ]);
+    // Moins d'une heure : rien de plus que « robot jamais vu ».
+    expect(
+      prospectionFindings(
+        neverSeen,
+        { pending: 1, oldest: minutesAgo(30) },
+        NOW
+      )
+    ).toEqual([ROBOT_NEVER_SEEN_FINDING]);
+    // Une année d'attente n'en fait pas une urgence tant que le robot n'a jamais tourné.
+    expect(
+      pendingOppositionsFinding(2, 365 * 24, { robotNeverSeen: true })
+    ).toBe(
+      "Prospection : 2 oppositions transmises par le site, en attente depuis 365 jours du premier démarrage du robot (non déployé) ; rien ne part d'ici là."
+    );
+  });
+
+  it("robot jamais vu : la tête actuelle du journal (lue faute de relevé) part comme ancre", () => {
+    expect(
+      prospectionFindings(
+        {
+          ...fresh,
+          heartbeat_at: null,
+          daily_at: null,
+          chain_head: "fedcba9876543210",
+        },
+        { pending: 0, oldest: null },
+        NOW
+      )
+    ).toEqual([
+      ROBOT_NEVER_SEEN_FINDING,
+      "Prospection : tête de la chaîne du journal fedcba9876543210.",
+    ]);
   });
 
   it("lit l'état et la boîte de dépôt en un lot, borné par statement_timeout", async () => {
@@ -187,6 +279,11 @@ describe("constats de la prospection pour le bilan quotidien", () => {
     ]);
     expect(statements).toHaveLength(3);
     expect(JSON.stringify(statements[0])).toContain("statement_timeout");
+    // Tête relevée par le robot, sinon la dernière empreinte du journal : une seule instruction du lot.
+    const status = JSON.stringify(statements[1]);
+    expect(status).toContain("coalesce(s.chain_head");
+    expect(status).toContain("prospection.prosp_audit_logs");
+    expect(status).not.toContain("prosp_audit_chain_head");
   });
 
   it("base absente ou schéma absent (42P01) : aucun constat", async () => {

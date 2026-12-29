@@ -47,8 +47,10 @@ import {
   handOffGdprRequest,
   pendingSiteOppositions,
 } from "../prospectionAdmin/siteOppositions";
+import { readProspectionStatus } from "../prospectionAdmin/status";
 import { readProspectionFindings } from "../prospectionAdmin/summary";
 import {
+  chainHeadFinding,
   ROBOT_NEVER_SEEN_FINDING,
   STATUS_UNREADABLE_FINDING,
 } from "../../shared/prospection/labels";
@@ -811,6 +813,65 @@ describePg(
         expect(Date.now() - started).toBeLessThan(4_500);
         siteDb.current = null;
       });
+
+      it.each(["site", "owner"] as const)(
+        "robot jamais passé : la tête actuelle du journal sert d'ancre au bilan et à l'onglet, puis celle relevée par la passe quotidienne (%s)",
+        async role => {
+          const env = await freshDatabase();
+          const { t, fx, owner } = env;
+          const db = env[role];
+          siteDb.current = db;
+          const liveHead = async () =>
+            (
+              await fx.one<{ head: string }>(
+                t.superuser,
+                "SELECT left(last_hash, 16) AS head FROM prospection.prosp_audit_chain_head WHERE id = 1"
+              )
+            ).head;
+          // Une opposition transmise par le site : sa ligne de journal est chaînée, sans le robot.
+          await addOpposition(owner, {
+            openId: OWNER,
+            isOwner: true,
+            value: "ancre@clinique-ancre.fr",
+            reason: "opposition",
+            handoffPublicKey: handoff.publicKeyX,
+          });
+          const head = await liveHead();
+          expect(head).toMatch(/^[0-9a-f]{16}$/);
+          expect(await readProspectionFindings(new Date())).toEqual([
+            ROBOT_NEVER_SEEN_FINDING,
+            chainHeadFinding(head),
+          ]);
+          expect(
+            (await readProspectionStatus(db, { isOwner: true })).robot.chainHead
+          ).toEqual({ head, source: "live" });
+
+          // La passe quotidienne relève sa tête : c'est elle qui part, même quand le journal avance ensuite.
+          const robot = robotOn(t);
+          await robot.pass("tick");
+          await robot.pass("daily");
+          const { relayed } = await fx.one<{ relayed: string }>(
+            t.superuser,
+            "SELECT chain_head AS relayed FROM prospection.prosp_status WHERE id = 1"
+          );
+          await addOpposition(owner, {
+            openId: OWNER,
+            isOwner: true,
+            value: "suite@clinique-ancre.fr",
+            reason: "opposition",
+            handoffPublicKey: handoff.publicKeyX,
+          });
+          expect(await liveHead()).not.toBe(relayed);
+          const findings = await readProspectionFindings(new Date());
+          expect(findings).toContain(chainHeadFinding(relayed));
+          expect(findings).not.toContain(chainHeadFinding(await liveHead()));
+          expect(findings).not.toContain(ROBOT_NEVER_SEEN_FINDING);
+          expect(
+            (await readProspectionStatus(db, { isOwner: true })).robot.chainHead
+          ).toEqual({ head: relayed, source: "daily_pass" });
+          siteDb.current = null;
+        }
+      );
     });
 
     describe("bilan quotidien après les passes du robot", () => {

@@ -1,5 +1,9 @@
-import { eq, sql } from "drizzle-orm";
-import { prospSettings, prospStatus } from "../../drizzle/prospectionSchema";
+import { desc, eq, sql } from "drizzle-orm";
+import {
+  prospAuditLogs,
+  prospSettings,
+  prospStatus,
+} from "../../drizzle/prospectionSchema";
 import {
   parseSendWindow,
   parseSequencerCampaigns,
@@ -11,7 +15,9 @@ import type { getDb } from "../db";
  * l'arrêt général, les plafonds et réglages, les dépenses du mois et du
  * jour (heure de Paris, au montant réservé tant qu'un appel n'est pas
  * soldé, comme reserve_ai_spend), et l'état précalculé par le robot
- * (battement, passe quotidienne, tête du journal, constats).
+ * (battement, passe quotidienne, tête du journal, constats). La tête du
+ * journal est celle relevée par la passe quotidienne ; tant qu'elle n'a
+ * rien relevé (robot jamais passé), la tête actuelle, lue ici.
  */
 
 type Database = NonNullable<Awaited<ReturnType<typeof getDb>>>;
@@ -62,6 +68,30 @@ export type ProspectionStatus = Awaited<
   ReturnType<typeof readProspectionStatus>
 >;
 
+/**
+ * Les 16 premiers caractères de la dernière empreinte du journal, comme la
+ * passe quotidienne les relève (writeDailyMark) ; `daily_pass` : relevée
+ * par le robot, `live` : lue par le site à l'instant, faute de relevé.
+ */
+export type JournalHead = {
+  head: string;
+  source: "daily_pass" | "live";
+} | null;
+
+async function readJournalHead(
+  db: Database,
+  relayed: string | null
+): Promise<JournalHead> {
+  if (relayed) return { head: relayed, source: "daily_pass" };
+  // prosp_audit_logs se lit sous le rôle propriétaire comme sous prosp_site (prosp_audit_chain_head non).
+  const [last] = await db
+    .select({ rowHash: prospAuditLogs.rowHash })
+    .from(prospAuditLogs)
+    .orderBy(desc(prospAuditLogs.chainSeq))
+    .limit(1);
+  return last ? { head: last.rowHash.slice(0, 16), source: "live" } : null;
+}
+
 /** L'état affiché en tête de l'onglet ; isOwner : le compte connecté est celui du propriétaire. */
 export async function readProspectionStatus(
   db: Database,
@@ -79,6 +109,7 @@ export async function readProspectionStatus(
     .limit(1);
   if (!settings) throw new Error("prospection_settings_missing");
   const spend = await readSpend(db);
+  const chainHead = await readJournalHead(db, status?.chainHead ?? null);
   return {
     installed: true as const,
     isOwner: options.isOwner,
@@ -113,7 +144,7 @@ export async function readProspectionStatus(
     robot: {
       heartbeatAt: status?.heartbeatAt ?? null,
       dailyAt: status?.dailyAt ?? null,
-      chainHead: status?.chainHead ?? null,
+      chainHead,
       findings: Array.isArray(status?.findings) ? status.findings : [],
     },
   };

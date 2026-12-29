@@ -347,20 +347,36 @@ export function robotSilentFinding(hours: number): string {
 export const ROBOT_NEVER_SEEN_FINDING =
   "Prospection : robot jamais vu sur cette base (aucun battement ni passe quotidienne).";
 
+/**
+ * Le même état dans l'administration (vue d'ensemble, onglet Prospection) :
+ * une information, jamais une urgence, puisque rien ne peut partir.
+ */
+export const ROBOT_NOT_IN_SERVICE_NOTICE =
+  "Robot pas encore en service (jamais vu sur cette base) : rien ne part ; les oppositions transmises, les recherches de droits et les fichiers importés attendent sa mise en service.";
+
 /** Le robot bat, mais sa passe quotidienne n'a encore jamais été écrite. */
 export const DAILY_NEVER_RUN_FINDING =
   "Prospection : passe quotidienne du robot jamais faite sur cette base.";
 
-/** Des oppositions transmises par le site attendent le robot depuis plus d'une heure ; urgent à partir de 7 jours. */
+/**
+ * Des oppositions transmises par le site attendent le robot depuis plus
+ * d'une heure ; urgent à partir de 7 jours. Robot jamais vu
+ * (`robotNeverSeen`) : elles attendent son premier démarrage, et rien ne
+ * peut partir d'ici là ; c'est une information, jamais URGENT.
+ */
 export function pendingOppositionsFinding(
   count: number,
-  oldestHours: number
+  oldestHours: number,
+  options: { robotNeverSeen?: boolean } = {}
 ): string {
   const age =
     oldestHours >= 48
       ? plural(Math.floor(oldestHours / 24), "jour", "jours")
       : plural(Math.floor(oldestHours), "heure", "heures");
-  const text = `Prospection : ${plural(count, "opposition transmise", "oppositions transmises")} par le site en attente depuis ${age}.`;
+  const handedOff = `Prospection : ${plural(count, "opposition transmise", "oppositions transmises")} par le site`;
+  if (options.robotNeverSeen)
+    return `${handedOff}, en attente depuis ${age} du premier démarrage du robot (non déployé) ; rien ne part d'ici là.`;
+  const text = `${handedOff} en attente depuis ${age}.`;
   return oldestHours >= 7 * 24 ? `URGENT ${text}` : text;
 }
 
