@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { getTableConfig, PgTable } from "drizzle-orm/pg-core";
 import * as prospectionSchema from "../drizzle/prospectionSchema";
@@ -37,6 +38,53 @@ const siteTables = tablesOf(schema);
 const allTables = [...siteTables, ...tablesOf(prospectionSchema)];
 const snapshotKey = (table: (typeof allTables)[number]) =>
   `${table.schema ?? "public"}.${table.name}`;
+
+/**
+ * Les migrations déjà appliquées en production, figées : 0000 à 0005 pour le
+ * site, 0006 et 0007 (schéma prospection) le 2026-12-28.
+ */
+const PRODUCTION_MIGRATIONS = [
+  {
+    tag: "0000_baseline",
+    when: 1792174348887,
+    sha256: "4bea432d702fa570656168b850c3c4d0edcc75021b824599082f09e4bec6975b",
+  },
+  {
+    tag: "0001_appointment_invoices",
+    when: 1792177809116,
+    sha256: "c7c06b4f2430cacb24acfe10602fcd79050dc5db68ee0f046b2b30177b4da0fa",
+  },
+  {
+    tag: "0002_language_columns",
+    when: 1792937705446,
+    sha256: "b6c5bb19ac92c7512b7a468111162d05e035ccd1849a8ae2b24e2a4bd3a5f423",
+  },
+  {
+    tag: "0003_mission_shortlist_columns",
+    when: 1792989524778,
+    sha256: "af04859b4d2565fe1e05c54ec2e46bd868e7fb5daecf01abe7c3430428d7a09b",
+  },
+  {
+    tag: "0004_integrity_constraints",
+    when: 1793035571045,
+    sha256: "5df06614727f1a5cef48227e98ad2866389c0264dc2eebd19063ce24ee1a2b4e",
+  },
+  {
+    tag: "0005_country_codes",
+    when: 1794141835459,
+    sha256: "e38d320a4380b884bb6abf0f925b9165b677adf95b5bc0d295ea59a4ce432ecf",
+  },
+  {
+    tag: "0006_prospection_schema",
+    when: 1798154174914,
+    sha256: "8838b124e3f845384cbb939c597b6fb492de8ae077b766ff2d1e52bbbc2b4b5b",
+  },
+  {
+    tag: "0007_prospection_roles_rules",
+    when: 1798154176089,
+    sha256: "15cfdb8989f09132b3f2f9cc8196b31e12e64fc905f806b680edd9f7a446a321",
+  },
+] as const;
 
 describe("source de vérité des migrations Drizzle (M32)", () => {
   it("fait écrire à drizzle-kit les migrations PostgreSQL dans drizzle/pg, depuis drizzle/schema.ts et drizzle/prospectionSchema.ts", async () => {
@@ -268,6 +316,37 @@ describe("source de vérité des migrations Drizzle (M32)", () => {
     };
     expect(withoutIds("drizzle/pg/meta/0005_snapshot.json")).toEqual(
       withoutIds("drizzle/pg/meta/0004_snapshot.json")
+    );
+  });
+
+  it("fige les migrations appliquées en production (0000 à 0007) : même contenu, même date de journal", () => {
+    // Appliquées en production (0006 puis 0007 le 2026-12-28) : un changement
+    // passe par une nouvelle migration, jamais par la retouche de l'une d'elles.
+    // L'empreinte est celle que drizzle-kit migrate inscrit dans
+    // drizzle.__drizzle_migrations (SHA-256 du fichier), la date celle du journal.
+    const journal = JSON.parse(read("drizzle/pg/meta/_journal.json")) as {
+      entries: { idx: number; tag: string; when: number }[];
+    };
+    const applied = journal.entries
+      .filter(entry => entry.idx <= 7)
+      .map(entry => ({
+        tag: entry.tag,
+        when: entry.when,
+        sha256: createHash("sha256")
+          .update(read(`drizzle/pg/${entry.tag}.sql`))
+          .digest("hex"),
+      }));
+    expect(applied).toEqual(PRODUCTION_MIGRATIONS);
+  });
+
+  it("donne, pour marquer la production comme migrée, une ligne par migration déjà appliquée (0000 à 0007)", () => {
+    const guide = read("drizzle/MIGRATION_SOURCE_OF_TRUTH.md");
+    const section = guide.slice(guide.indexOf("## Utilisation de la baseline"));
+    const rows = [
+      ...section.matchAll(/\('<sha256 de ([0-9a-z_]+)\.sql>', (\d+)\)/g),
+    ].map(match => ({ tag: match[1], when: Number(match[2]) }));
+    expect(rows).toEqual(
+      PRODUCTION_MIGRATIONS.map(({ tag, when }) => ({ tag, when }))
     );
   });
 

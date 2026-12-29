@@ -53,7 +53,7 @@ Ces raccourcis ne s'activent qu'avec `NODE_ENV=development` et hors de Vercel (n
 
 ### Tests de bout en bout
 
-Sept scénarios Playwright (`e2e/`, CODE-22) parcourent le serveur construit, comme `pnpm start` le lance, avec une base PostgreSQL vidée à chaque passage et des doubles locaux de chaque service extérieur : Stripe Checkout, Resend, Turnstile, Clerk, Vercel Blob, l'AI Gateway et Google Drive (`e2e/support/doubles.ts`). Aucun appel réel : toute connexion du serveur vers une autre machine est refusée et fait échouer le scénario, comme toute requête du navigateur vers une autre adresse que le site et ses doubles. Les scénarios : réservation et paiement jusqu'à la facture, question santé, message de contact, demande RGPD, candidature avec son CV analysé par la tâche planifiée, administration (session Clerk, double authentification par code envoyé par email, connexion de Google Drive, export d'une candidature), et espace candidat (invitation envoyée par l'administration, accès créé depuis son lien, activation par email avec le choix du mot de passe, document déposé chiffré dans le coffre puis relu par le candidat).
+Huit scénarios Playwright (`e2e/`, CODE-22, un par fichier `*.spec.ts`) parcourent le serveur construit, comme `pnpm start` le lance, avec une base PostgreSQL vidée à chaque passage (schéma `prospection` compris) et des doubles locaux de chaque service extérieur : Stripe Checkout, Resend, Turnstile, Clerk, Vercel Blob, l'AI Gateway et Google Drive (`e2e/support/doubles.ts`). Aucun appel réel : toute connexion du serveur vers une autre machine est refusée et fait échouer le scénario, comme toute requête du navigateur vers une autre adresse que le site et ses doubles. Les scénarios : réservation et paiement jusqu'à la facture, question santé, message de contact, demande RGPD, candidature avec son CV analysé par la tâche planifiée, administration (session Clerk, double authentification par code envoyé par email, connexion de Google Drive, export d'une candidature), espace candidat (invitation envoyée par l'administration, accès créé depuis son lien, activation par email avec le choix du mot de passe, document déposé chiffré dans le coffre puis relu par le candidat), et prospection côté administration (arrêt général puis levée par le propriétaire, message rédigé, relu et approuvé lié à son destinataire, journal chaîné intact ; le robot ne tourne pas dans ce scénario).
 
 ```bash
 VITE_TURNSTILE_SITE_KEY=1x00000000000000000000AA pnpm build
@@ -79,7 +79,9 @@ La base de `E2E_DATABASE_URL` (en UTF8, sur cette machine seulement) est effacé
 | `pnpm test:e2e`                             | Scénarios de bout en bout sur le serveur construit (voir « Tests de bout en bout ») ; `pnpm check:e2e` vérifie leurs types                                                                                                                                                                                                                   |
 | `pnpm check:performance`                    | Build + budgets de performance                                                                                                                                                                                                                                                                                                               |
 | `node scripts/smoke-built-server.mjs`       | Après `pnpm build` : démarre `api/index.js` et `dist/index.js` avec des variables factices, sans lire `.env` ni joindre d'autre machine, vérifie que chaque paquet chargé à la demande se résout, puis appelle `/api/health`, une requête tRPC anonyme, le prix d'une réservation, les webhooks Stripe et Resend et une tâche planifiée (CI) |
-| `node scripts/check-migrations-in-sync.mjs` | Vérifie que `drizzle/pg` décrit exactement `drizzle/schema.ts` (CI)                                                                                                                                                                                                                                                                          |
+| `node scripts/check-migrations-in-sync.mjs` | Vérifie que `drizzle/pg` décrit exactement `drizzle/schema.ts` et `drizzle/prospectionSchema.ts` (CI)                                                                                                                                                                                                                                        |
+| `pnpm build:robot`                          | Bundle du robot de prospection, un seul fichier `dist/robot/handlers.mjs` (esbuild, depuis `server/robot/vercel/handlers.ts`), servi par son propre projet Vercel (`deploy/robot/`) ; `node --check dist/robot/handlers.mjs` le vérifie                                                                                                      |
+| `pnpm robot:dev tick\|work\|daily`          | Une passe du robot sur ce poste, sans réseau (`scripts/robot-dev.ts`) : `ROBOT_ENV=development`, une `ROBOT_DATABASE_URL` sur cette machine, variables lues dans `.env.robot` (ignoré par git) puis dans l'environnement ; une variable du site présente fait refuser le démarrage, comme sur Vercel. Voir `docs/robot/EXPLOITATION.md`      |
 | `node scripts/check-google-drive-oauth.mjs` | Contrôle manuel, hors CI : Google reconnaît `GOOGLE_DRIVE_CLIENT_ID` et `GOOGLE_DRIVE_CLIENT_SECRET` (environnement ou `.env`), sans émettre de jeton                                                                                                                                                                                        |
 
 Avant de pousser : `pnpm lint` et `pnpm format:check`, que la CI lance aussi. Le commit qui a mis tout le dépôt en forme est listé dans `.git-blame-ignore-revs` : `git config blame.ignoreRevsFile .git-blame-ignore-revs` le fait ignorer par `git blame`.
@@ -92,17 +94,22 @@ server/            API Express/tRPC, webhooks, tâches planifiées, sécurité
 server/_core/      démarrage Express, auth, emails, en-têtes, hébergement statique
 server/routes/     routes Express hors tRPC (webhooks Stripe et Resend, brief employeur, candidature, coffre candidat, tâches planifiées)
 server/routers/    procédures tRPC, un fichier par domaine (admin/ pour l'administration), assemblées dans server/routers.ts
-shared/            types et constantes partagés client/serveur
-drizzle/           schéma et migrations SQL (source de vérité : drizzle/MIGRATION_SOURCE_OF_TRUTH.md)
+server/prospectionAdmin/  onglet « Prospection » de l'administration, côté serveur (routeur admin.prospection)
+server/robot/      robot de prospection : déploiement séparé, point d'entrée server/robot/vercel/handlers.ts
+shared/            types et constantes partagés client/serveur (shared/prospection/ : règles et libellés communs au site et au robot)
+drizzle/           schéma et migrations SQL (drizzle/schema.ts pour le site, drizzle/prospectionSchema.ts pour la prospection ; source de vérité : drizzle/MIGRATION_SOURCE_OF_TRUTH.md)
+deploy/robot/      projet Vercel du robot (vercel.json, fonctions api/)
 scripts/           pré-rendu SEO, régression visuelle, budgets de performance, contrôles de la CI
 docs/audits/       rapports d'audit
 docs/EXPLOITATION.md  référence d'exploitation : tâches, variables, alertes, procédures
+docs/robot/EXPLOITATION.md  exploitation du robot de prospection et de l'onglet « Prospection »
 docs/archive/      rapports et notes d'août 2026, gardés pour l'historique (ne font pas foi)
 ```
 
 ## Déploiement (Vercel)
 
 - Exploitation courante (horaires des tâches, variables, alertes, webhook Stripe, panne Resend, Google Drive, document bloqué, retour arrière) : [docs/EXPLOITATION.md](docs/EXPLOITATION.md).
+- Le robot de prospection est un déploiement séparé, dans son propre projet Vercel (`deploy/robot/`), **pas encore créé** : son schéma est en production depuis le 2026-12-28, mais lui n'est pas déployé, et le site le dit chaque jour (« robot jamais vu »). Mise en place et exploitation : [docs/robot/EXPLOITATION.md](docs/robot/EXPLOITATION.md).
 - La production est servie par Vercel ; la configuration (build, en-têtes, réécritures, crons) est dans `vercel.json`.
 - L'installation utilise `pnpm install --frozen-lockfile` : toute modification de dépendance doit être commitée avec son `pnpm-lock.yaml`.
 - Les pages publiques sont pré-rendues avec leur `<title>`, description, canonical et balises Open Graph ; les routes privées et inconnues passent par `/_spa-fallback` (noindex).
@@ -126,7 +133,7 @@ Vercel ne relance pas une tâche en échec et ne garde ses journaux qu'environ u
 
 ## Base de données
 
-Base PostgreSQL (Neon). Les migrations de référence sont dans `drizzle/pg/` (`0000_baseline.sql` recrée tout le schéma sur une base vide) ; `drizzle/legacy-mysql/` n'est qu'un historique MySQL à ne jamais exécuter. Ne jamais utiliser `drizzle-kit push` en production. Modifier `drizzle/schema.ts`, générer la migration (`pnpm db:generate`), relire le SQL puis l'appliquer explicitement : procédure complète dans `drizzle/MIGRATION_SOURCE_OF_TRUTH.md`.
+Base PostgreSQL (Neon). Les migrations de référence sont dans `drizzle/pg/` (`0000_baseline.sql` recrée tout le schéma sur une base vide ; 0006 et 0007 créent le schéma `prospection` du robot et ses rôles de groupe, d'où le droit `CREATEROLE` requis pour migrer) ; `drizzle/legacy-mysql/` n'est qu'un historique MySQL à ne jamais exécuter. Les migrations 0000 à 0007 sont appliquées en production et **figées** : une correction est une nouvelle migration. Ne jamais utiliser `drizzle-kit push` en production. Modifier `drizzle/schema.ts` (ou `drizzle/prospectionSchema.ts`), générer la migration (`pnpm db:generate`), relire le SQL puis l'appliquer explicitement : procédure complète dans `drizzle/MIGRATION_SOURCE_OF_TRUTH.md`.
 
 ## Sécurité
 

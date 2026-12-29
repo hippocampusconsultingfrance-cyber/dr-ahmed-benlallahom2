@@ -66,7 +66,7 @@ WHERE diploma_country IS NOT NULL AND btrim(diploma_country) <> '' AND diploma_c
 GROUP BY diploma_country ORDER BY candidatures DESC, diploma_country;
 ```
 
-0005 s'applique en exécutant le fichier (`psql -f drizzle/pg/0005_country_codes.sql` ou l'éditeur SQL de Neon), ou avec `drizzle-kit migrate` une fois la baseline marquée comme appliquée (section « Utilisation de la baseline ») ; exécutée deux fois, elle ne change rien la seconde.
+0005 s'applique en exécutant le fichier (`psql -f drizzle/pg/0005_country_codes.sql` ou l'éditeur SQL de Neon) ; exécutée deux fois, elle ne change rien la seconde. Elle est appliquée en production.
 
 ## Schéma prospection (0006 et 0007)
 
@@ -77,17 +77,21 @@ Le robot de prospection a ses tables dans un schéma PostgreSQL à part, `prospe
 
 **Prérequis : le rôle qui migre doit avoir `CREATEROLE`**, puisque 0007 crée les deux rôles de groupe. Sur Neon, le rôle propriétaire de la base l'a. En local, migrer avec un superutilisateur ou un rôle qui a `CREATEROLE` : sinon 0007 échoue (« permission denied to create role ») et rien de 0007 ne reste. Les rôles de groupe appartiennent au serveur, pas à la base : une autre base du même serveur les retrouve, et 0007 rejouée ne les recrée pas. Le script de réinitialisation des scénarios de bout en bout (`e2e/global-setup.ts`) supprime aussi le schéma `prospection` avant de tout migrer de nouveau.
 
+**En production depuis le 2026-12-28.** 0006 puis 0007 ont été appliquées à la base de production le 2026-12-28, chacune en une seule transaction, après une branche de sauvegarde et une répétition complète sur une branche Neon de la production ; les requêtes de vérification ci-dessous, refaites en production, ont donné le même résultat que sur la branche de répétition (son empreinte : tables et vue du schéma, rôles de groupe, ligne des réglages, fonctions et droits, chaîne du journal). Le robot, lui, n'est pas déployé : son rôle de connexion n'existe pas, la base garde l'arrêt posé par 0007, des plafonds à 0 et une ligne d'état sans battement ni passe quotidienne.
+
+**0006 et 0007 sont désormais figées**, comme 0000 à 0005 : on ne les modifie plus, même d'un caractère. Leur contenu est celui que la production a reçu, et `server/migrationSourceOfTruth.test.ts` garde l'empreinte SHA-256 et la date de journal (`when`) de chaque migration déjà appliquée en production (0000 à 0007) : il échoue si l'une change. Les amendements de 0006 et 0007 (colonnes, actions de journal, index) ont tous été faits avant leur mise en production ; tout changement du schéma prospection passe maintenant par une **nouvelle migration** (0008…), générée selon la procédure ci-dessous, qui répète pour ses objets les `REVOKE … FROM PUBLIC` et les `GRANT` de 0007 et met à jour `server/robot/testing/rightsMatrix.ts` (voir plus bas).
+
 **Ordre de mise en production (propriétaire seulement)** :
 
-1. La clé publique de la transmission scellée est inscrite dans le code (`docs/robot/EXPLOITATION.md`, « Inscrire la clé publique, avant toute migration »).
-2. Sauvegarde de la base de production (identifier d'abord la bonne ressource Neon : il en existe deux).
-3. Sur une **branche Neon** de la production : appliquer 0006 puis 0007.
-4. Sur cette branche, les requêtes de vérification ci-dessous.
-5. Appliquer 0006 puis 0007 en production, puis refaire les requêtes de vérification.
-6. Créer le rôle de connexion du robot (`docs/robot/EXPLOITATION.md`, « Rôle de connexion du robot »).
-7. Seulement ensuite, déployer le code du site ou du robot qui lit ce schéma.
+1. La clé publique de la transmission scellée est inscrite dans le code (`docs/robot/EXPLOITATION.md`, « Inscrire la clé publique, avant toute migration »). **Fait le 2026-12-28** (PR #86).
+2. Sauvegarde de la base de production (identifier d'abord la bonne ressource Neon : il en existe deux). **Fait le 2026-12-28** (branche de sauvegarde).
+3. Sur une **branche Neon** de la production : appliquer 0006 puis 0007. **Fait le 2026-12-28** (répétition).
+4. Sur cette branche, les requêtes de vérification ci-dessous. **Fait le 2026-12-28** (empreinte de la répétition relevée).
+5. Appliquer 0006 puis 0007 en production, puis refaire les requêtes de vérification. **Fait le 2026-12-28** : chacune en une transaction, résultat conforme à l'empreinte de la répétition.
+6. **Reste à faire** : créer le rôle de connexion du robot (`docs/robot/EXPLOITATION.md`, « Rôle de connexion du robot »), seulement une fois le projet Vercel du robot créé, le jour de son déploiement.
+7. **Reste à faire** : déployer le robot (`docs/robot/EXPLOITATION.md`, « Projet Vercel du robot »). Le code du site qui lit ce schéma est déjà en production : il traitait l'absence du schéma comme un module non installé, et le lit depuis le 2026-12-28.
 
-Chaque fichier s'applique en entier ou pas du tout : `psql -v ON_ERROR_STOP=1 --single-transaction -f drizzle/pg/0006_prospection_schema.sql`, puis de même pour 0007 (ou `drizzle-kit migrate`, une fois la baseline marquée comme appliquée, section « Utilisation de la baseline »).
+Chaque fichier s'applique en entier ou pas du tout : `psql -v ON_ERROR_STOP=1 --single-transaction -f drizzle/pg/0006_prospection_schema.sql`, puis de même pour 0007. C'est ainsi qu'elles ont été appliquées en production : `drizzle-kit migrate` n'y a jamais tourné. Ni 0006 ni 0007 n'est idempotente (`CREATE TABLE`, `CREATE FUNCTION` sans `IF NOT EXISTS`) : ne pas les rejouer sur la production, ce qui échouerait sans rien changer (une transaction par fichier). Pour une nouvelle base (développement, essais, reprise après sinistre sur une base vide), `drizzle-kit migrate` les applique avec les autres.
 
 Requêtes de vérification, en lecture seule :
 
@@ -116,7 +120,7 @@ WHERE c.relkind IN ('r', 'v', 'm', 'p', 'f') AND n.nspname NOT IN ('pg_catalog',
 SELECT prospection.verify_audit_chain();
 ```
 
-Une migration ultérieure qui crée une table ou une fonction dans `prospection` répète, pour ses objets, les `REVOKE … FROM PUBLIC` et les `GRANT` de 0007 : aucun droit par défaut n'est posé sur le schéma. `server/robot/testing/rightsMatrix.ts` et `server/robot/db/database.pg.test.ts` échouent tant que la matrice des droits ne la couvre pas.
+Une migration ultérieure (0008 ou après : 0006 et 0007 sont figées) qui crée une table ou une fonction dans `prospection` répète, pour ses objets, les `REVOKE … FROM PUBLIC` et les `GRANT` de 0007 : aucun droit par défaut n'est posé sur le schéma. `server/robot/testing/rightsMatrix.ts` et `server/robot/db/database.pg.test.ts` échouent tant que la matrice des droits ne la couvre pas.
 
 Les tests `server/robot/db/*.pg.test.ts` appliquent toutes les migrations depuis zéro, sous un rôle non superutilisateur qui a `CREATEROLE`, sur un PostgreSQL 16 jetable : en CI, le service PostgreSQL du job _quality_ (`ROBOT_TEST_DATABASE_URL`, sur cette machine seulement) ; en local, un serveur qu'ils démarrent eux-mêmes si les programmes de PostgreSQL 16 ou plus récent sont installés (`/usr/lib/postgresql/<version>/bin`, le `PATH` ou `ROBOT_TEST_POSTGRES_BIN`). Sans PostgreSQL, ils sont sautés en local et **échouent** en CI (`CI=true`) ou avec `REQUIRE_POSTGRES=true`.
 
@@ -124,7 +128,7 @@ Les tests `server/robot/db/*.pg.test.ts` appliquent toutes les migrations depuis
 
 1. Modifier le schéma TypeScript dans `drizzle/schema.ts` (ou `drizzle/prospectionSchema.ts` pour le schéma du robot).
 2. Générer la migration incrémentale : `pnpm db:generate` (alias de `drizzle-kit generate`, aucune base requise ; `--name=<objet>` pour nommer le fichier). Elle est écrite dans `drizzle/pg/`, avec l'instantané `meta/NNNN_snapshot.json` du nouveau schéma et son entrée dans `meta/_journal.json`.
-3. Lire intégralement le SQL produit et vérifier son ordre, ses index et sa réversibilité métier. Préférer des instructions idempotentes (`ADD COLUMN IF NOT EXISTS`, `CREATE INDEX IF NOT EXISTS`) lorsque le code crée aussi la colonne à l'exécution : on réécrit alors le `.sql` généré (c'est ainsi qu'ont été écrites 0002 et 0003), jamais l'instantané ni le journal.
+3. Lire intégralement le SQL produit et vérifier son ordre, ses index et sa réversibilité métier. Préférer des instructions idempotentes (`ADD COLUMN IF NOT EXISTS`, `CREATE INDEX IF NOT EXISTS`) lorsque le code crée aussi la colonne à l'exécution : on réécrit alors le `.sql` généré (c'est ainsi qu'ont été écrites 0002 et 0003), jamais l'instantané ni le journal. Cette réécriture se fait avant toute application en production : une migration déjà appliquée en production (aujourd'hui 0000 à 0007) n'est plus jamais modifiée, une correction est une nouvelle migration.
 4. Appliquer le SQL explicitement avec l'outil de migration de la plateforme, puis comparer les tables et colonnes réellement déployées.
 5. Ajouter ou mettre à jour les tests couvrant le contrat modifié. Le test `server/migrationSourceOfTruth.test.ts` échoue tant que `drizzle/pg` ne couvre pas toutes les tables et colonnes de `drizzle/schema.ts`.
 6. Vérifier que le schéma et les migrations concordent : `node scripts/check-migrations-in-sync.mjs` (voir ci-dessous).
@@ -144,6 +148,28 @@ Pour ajouter une migration sans casser ce contrôle :
 ## Utilisation de la baseline
 
 - **Nouvel environnement ou reprise après sinistre** : sur une base PostgreSQL **vide**, `DATABASE_URL=<base vide> pnpm drizzle-kit migrate` recrée tout le schéma.
-- **Production existante** : la baseline ne doit **pas** y être rejouée (les tables existent déjà ; `CREATE TABLE` échouerait sans rien modifier). Aucune action n'est requise pour le lancement. Si le propriétaire souhaite ensuite appliquer les migrations incrémentales avec `drizzle-kit migrate`, il faudra d'abord, après sauvegarde et comparaison du schéma réel (export `information_schema.columns`), marquer la baseline comme appliquée dans `drizzle.__drizzle_migrations`.
+- **Production existante** : la baseline ne doit **pas** y être rejouée (les tables existent déjà ; `CREATE TABLE` échouerait sans rien modifier). Le schéma de la baseline (0000) y existait déjà ; 0001 à 0005 y ont été appliquées en exécutant leur fichier (ou, pour les colonnes de 0002 et 0003, par le site lui-même), puis 0006 et 0007 le 2026-12-28, de même : les migrations 0000 à 0007 sont toutes en production, sans que `drizzle-kit migrate` y ait tourné. Pour appliquer les migrations suivantes avec `drizzle-kit migrate`, il faut d'abord, après sauvegarde et comparaison du schéma réel (export `information_schema.columns`, schémas `public` et `prospection`), marquer comme appliquées **toutes** les migrations déjà présentes en production, de 0000 à 0007, pas la seule baseline : `drizzle-kit migrate` ne lit que la dernière ligne de `drizzle.__drizzle_migrations` (la plus grande `created_at`) et rejoue, dans une seule transaction, chaque migration dont la date de journal est plus récente. Avec la seule baseline marquée, il rejouerait 0001 à 0007 : 0001 à 0005 passeraient (une seconde exécution n'y change rien), mais 0006 échouerait sur ses `CREATE TABLE` et la transaction entière serait annulée ; une ligne oubliée pour 0006 ou 0007 aurait le même effet.
+
+  Chaque ligne porte l'empreinte SHA-256 du fichier `.sql` (sortie de `sha256sum drizzle/pg/<fichier>.sql`, sur le commit déployé) et sa date de journal (`when` dans `drizzle/pg/meta/_journal.json`). À exécuter une seule fois, dans l'éditeur SQL de Neon, sur la base de production, en une transaction, en remplaçant chaque `<sha256 …>` par l'empreinte calculée :
+
+  ```sql
+  BEGIN;
+  CREATE SCHEMA IF NOT EXISTS drizzle;
+  CREATE TABLE IF NOT EXISTS drizzle.__drizzle_migrations (id SERIAL PRIMARY KEY, hash text NOT NULL, created_at bigint);
+  -- Doit renvoyer 0 : sinon drizzle-kit migrate a déjà tourné ici ; ROLLBACK, et relire ces lignes avant d'aller plus loin.
+  SELECT count(*) FROM drizzle.__drizzle_migrations;
+  INSERT INTO drizzle.__drizzle_migrations (hash, created_at) VALUES
+    ('<sha256 de 0000_baseline.sql>', 1792174348887),
+    ('<sha256 de 0001_appointment_invoices.sql>', 1792177809116),
+    ('<sha256 de 0002_language_columns.sql>', 1792937705446),
+    ('<sha256 de 0003_mission_shortlist_columns.sql>', 1792989524778),
+    ('<sha256 de 0004_integrity_constraints.sql>', 1793035571045),
+    ('<sha256 de 0005_country_codes.sql>', 1794141835459),
+    ('<sha256 de 0006_prospection_schema.sql>', 1798154174914),
+    ('<sha256 de 0007_prospection_roles_rules.sql>', 1798154176089);
+  COMMIT;
+  ```
+
+  Ensuite, `drizzle-kit migrate` ne rejoue que les migrations venues après 0007. Une nouvelle migration s'essaie d'abord sur une branche Neon de la production, après une sauvegarde, comme 0006 et 0007.
 
 Cette règle prévient les divergences silencieuses entre le schéma TypeScript, les fichiers versionnés et la base de production.

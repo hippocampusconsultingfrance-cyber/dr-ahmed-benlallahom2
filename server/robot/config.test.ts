@@ -1,5 +1,7 @@
 import { generateKeyPairSync, randomBytes } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { connectionStringProblem } from "../guardrails/connectionString";
 import {
   EXCLUSION_HANDOFF_PUBLIC_KEY,
   generateHandoffKeyPair,
@@ -228,6 +230,55 @@ describe("configuration du robot : deux portes (server/robot/config.ts)", () => 
           ROBOT_DATABASE_URL: `${production.ROBOT_DATABASE_URL}?sslmode=require&host=db.autre.example`,
         }).core.codes
       ).toEqual(["invalid_variable:ROBOT_DATABASE_URL"]);
+    });
+
+    it("accepte le mot de passe en hexadécimal du guide, refuse un mot de passe base64 brut qui contient « / » et accepte sa forme encodée (docs/robot/EXPLOITATION.md)", () => {
+      const guide = readFileSync(
+        new URL("../../docs/robot/EXPLOITATION.md", import.meta.url),
+        "utf8"
+      );
+      const start = guide.indexOf("## Rôle de connexion du robot");
+      const section = guide.slice(start, guide.indexOf("\n## ", start + 1));
+      // La commande du guide tire 32 octets écrits en hexadécimal, pas en base64
+      // comme le poivre : ce mot de passe tient tel quel dans l'adresse.
+      expect(section).toContain(
+        `node -e "console.log(require('node:crypto').randomBytes(32).toString('hex'))"`
+      );
+      expect(section).not.toMatch(/se génère comme le poivre/);
+      const address = (password: string) =>
+        `postgresql://prosp_robot:${password}@ep-exemple-123456.eu-central-1.aws.neon.tech/neondb?sslmode=require`;
+      const production = productionEnv();
+
+      const hex = randomBytes(32).toString("hex");
+      expect(hex).toMatch(/^[0-9a-f]{64}$/);
+      const report = read({ ...production, ROBOT_DATABASE_URL: address(hex) });
+      expect(report.core.ok).toBe(true);
+      expect(report.config.databaseUrl).toBe(address(hex));
+      expect(new URL(address(hex)).password).toBe(hex);
+      expect(connectionStringProblem(address(hex))).toBeNull();
+
+      // Un tirage base64 sur deux contient « / » : l'adresse devient illisible.
+      const base64 = "q7G/xT2+Lm9aZ0pQ4wE1rS8uV3yB6cN5dF0hJ2kM4oA=";
+      const refused = read({
+        ...production,
+        ROBOT_DATABASE_URL: address(base64),
+      });
+      expect(refused.core.codes).toEqual([
+        "invalid_variable:ROBOT_DATABASE_URL",
+      ]);
+      expectNoValueIn(refused, { password: base64 });
+      expect(connectionStringProblem(address(base64))).not.toBeNull();
+
+      // Encodé (« / » en %2F, « + » en %2B, « = » en %3D), il est accepté et relu tel quel.
+      const encoded = encodeURIComponent(base64);
+      expect(encoded).toContain("%2F");
+      expect(
+        read({ ...production, ROBOT_DATABASE_URL: address(encoded) }).core.ok
+      ).toBe(true);
+      expect(decodeURIComponent(new URL(address(encoded)).password)).toBe(
+        base64
+      );
+      expect(connectionStringProblem(address(encoded))).toBeNull();
     });
 
     it("refuse un poivre absent, court, mal écrit, ou égal à un autre secret (aucun repli)", () => {
