@@ -1,5 +1,5 @@
 import { TRPCError } from "@trpc/server";
-import { and, desc, eq, inArray, ne, not } from "drizzle-orm";
+import { and, desc, eq, inArray, ne, not, type SQL } from "drizzle-orm";
 import { contactMessages, gdprRequests } from "../../drizzle/schema";
 import type { HandoffReason } from "../../shared/prospection/constants";
 import { EXCLUSION_HANDOFF_PUBLIC_KEY } from "../exclusionHandoff";
@@ -217,12 +217,21 @@ export async function handOffContactMessage(
   });
 }
 
-const pendingCondition = () =>
+/**
+ * La condition SQL d'une demande RGPD à transmettre au robot : des quatre
+ * types, non refusée, pas encore transmise, adresse patient ou non. La
+ * même pour la liste ci-dessous et pour la conservation des demandes RGPD
+ * (personalDataRetention.ts), qui garde une telle demande close tant
+ * qu'elle n'est pas transmise : la supprimer la retirerait de la liste
+ * sans qu'elle soit jamais parvenue au robot.
+ */
+export const pendingSiteRequestCondition = (): SQL =>
+  // and() de conditions toutes données n'est jamais undefined.
   and(
     inArray(gdprRequests.requestType, HANDOFF_REQUEST_TYPES),
     ne(gdprRequests.status, REJECTED_REQUEST_STATUS),
     not(handedOffCondition(gdprRequests.trackingId))
-  );
+  )!;
 
 /**
  * Les demandes RGPD des quatre types, non refusées, pas encore transmises,
@@ -241,7 +250,7 @@ async function readPendingSiteRequests(db: ProspectionDb) {
       email: gdprRequests.email,
     })
     .from(gdprRequests)
-    .where(pendingCondition())
+    .where(pendingSiteRequestCondition())
     .orderBy(desc(gdprRequests.createdAt));
   const patients = await patientAddresses(
     db,

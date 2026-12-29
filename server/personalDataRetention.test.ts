@@ -14,6 +14,11 @@ import {
   securityEvents,
 } from "../drizzle/schema";
 import {
+  prospAuditLogs,
+  prospSuppressionInbox,
+  prospSuppressions,
+} from "../drizzle/prospectionSchema";
+import {
   createMemoryPg,
   pgTimestamp,
   type MemoryPg,
@@ -42,25 +47,39 @@ const ids = (table: Parameters<MemoryPg["rows"]>[0]) =>
 const run = (options: { batchSize?: number; budgetMs?: number } = {}) =>
   runPersonalDataRetention({ now: NOW, ...options });
 
-beforeEach(() => {
+const SITE_TABLES = [
+  adminMfaChallenges,
+  adminMfaSessions,
+  appointmentFulfillmentJobs,
+  appointmentInvoices,
+  appointments,
+  candidateSessions,
+  contactMessages,
+  gdprRequests,
+  medicalQuestionAuditLogs,
+  medicalQuestions,
+  recruitmentEmailEvents,
+  securityEvents,
+];
+
+/** Without the prospection schema unless asked: its tables are then refused (42P01), as on a database without migrations 0006 and 0007. */
+function useMemory(options: { prospection?: boolean } = {}) {
   memory = createMemoryPg(
-    [
-      adminMfaChallenges,
-      adminMfaSessions,
-      appointmentFulfillmentJobs,
-      appointmentInvoices,
-      appointments,
-      candidateSessions,
-      contactMessages,
-      gdprRequests,
-      medicalQuestionAuditLogs,
-      medicalQuestions,
-      recruitmentEmailEvents,
-      securityEvents,
-    ],
+    options.prospection
+      ? [
+          ...SITE_TABLES,
+          prospSuppressionInbox,
+          prospSuppressions,
+          prospAuditLogs,
+        ]
+      : SITE_TABLES,
     { now: () => NOW }
   );
   state.memory = memory;
+}
+
+beforeEach(() => {
+  useMemory();
   vi.spyOn(console, "info").mockImplementation(() => undefined);
 });
 
@@ -305,8 +324,178 @@ describe("RGPD-09 — demandes RGPD : 1 an après clôture", () => {
         updatedAt: yearsAgo(2),
       },
     ]);
-    expect(await run()).toMatchObject({ gdprRequests: 2 });
+    // Without the prospection schema (42P01), GOLDDONE, an erasure request
+    // never handed off to the robot, goes like any other, as before.
+    expect(await run()).toMatchObject({
+      gdprRequests: 2,
+      gdprRequestsKeptUnforwarded: 0,
+    });
     expect(ids(gdprRequests)).toEqual([recent!.id, open!.id]);
+  });
+});
+
+describe("RGPD-09 — demandes RGPD : une opposition pas encore transmise au robot reste (D2-01)", () => {
+  const closedLongAgo = {
+    name: "Demandeur",
+    email: "rh@clinique.test",
+    status: "completed",
+    response_date: yearsAgo(1, 30),
+    createdAt: yearsAgo(1, 40),
+    updatedAt: yearsAgo(1, 30),
+  };
+  const request = (
+    trackingId: string,
+    requestType: string,
+    extra: Record<string, unknown> = {}
+  ) => ({
+    ...closedLongAgo,
+    tracking_id: trackingId,
+    request_type: requestType,
+    ...extra,
+  });
+  const trackingIds = () =>
+    memory.rows(gdprRequests).map(row => row.tracking_id);
+
+  beforeEach(() => useMemory({ prospection: true }));
+
+  it("garde, close depuis plus d’un an, une demande d’opposition, d’effacement, de limitation ou de retrait du consentement que rien n’a transmise, et ne compte que celles-là", async () => {
+    memory.seed(gdprRequests, [
+      request("GOBJ", "objection"),
+      request("GDEL", "deletion"),
+      request("GRES", "restriction"),
+      request("GWDR", "consent_withdrawal"),
+      // Refused in the GDPR tab: not to hand off, it goes at the end of its period.
+      request("GREFUSED", "objection", {
+        status: "rejected",
+        response_date: null,
+      }),
+      // Not an opposition: it goes.
+      request("GACCESS", "access"),
+      request("GPORT", "portability"),
+      // Within its period: kept, and not counted among those kept past it.
+      request("GRECENT", "objection", {
+        response_date: daysAgo(30),
+        updatedAt: daysAgo(30),
+      }),
+      // Still open: never purged, whatever its type.
+      request("GOPEN", "objection", {
+        status: "in_progress",
+        response_date: null,
+      }),
+    ]);
+
+    expect(await run()).toMatchObject({
+      gdprRequests: 3,
+      gdprRequestsKeptUnforwarded: 4,
+      complete: true,
+    });
+    expect(trackingIds()).toEqual([
+      "GOBJ",
+      "GDEL",
+      "GRES",
+      "GWDR",
+      "GRECENT",
+      "GOPEN",
+    ]);
+    // The run summary gives the number only, never a reference or an address.
+    expect(JSON.stringify(vi.mocked(console.info).mock.calls)).not.toMatch(
+      /GOBJ|clinique\.test/
+    );
+  });
+
+  it("supprime celle déjà transmise : ligne de la boîte de dépôt, exclusion inscrite par le robot ou ligne de journal de la transmission", async () => {
+    memory.seed(gdprRequests, [
+      request("GINBOX", "objection"),
+      request("GLISTED", "deletion"),
+      request("GJOURNAL", "restriction"),
+      // A journal line of another action does not hand anything off.
+      request("GOTHER", "consent_withdrawal"),
+    ]);
+    memory.seed(prospSuppressionInbox, [
+      {
+        sealed_address: `v1.${"A".repeat(43)}.${"B".repeat(16)}.${"C".repeat(24)}`,
+        scope: "email",
+        reason: "opposition",
+        origin: "site_gdpr_request",
+        source_ref: "GINBOX",
+        requested_by: "admin:owner",
+      },
+    ]);
+    memory.seed(prospSuppressions, [
+      {
+        reference: "OPP-AAAAAAAAAAAA",
+        scope: "email",
+        fingerprint: "a".repeat(64),
+        reason: "erasure",
+        origin: "site_gdpr_request",
+        source_ref: "GLISTED",
+      },
+    ]);
+    const journalLine = (
+      chainSeq: number,
+      action: string,
+      entityRef: string
+    ) => ({
+      chain_seq: chainSeq,
+      actor_kind: "admin",
+      actor_ref: "owner",
+      action,
+      entity_type: "handoff",
+      entity_ref: entityRef,
+      metadata: {},
+      row_hash: "a".repeat(64),
+    });
+    memory.seed(prospAuditLogs, [
+      journalLine(1, "opposition_handed_off", "GJOURNAL"),
+      journalLine(2, "settings_changed", "GOTHER"),
+    ]);
+
+    expect(await run()).toMatchObject({
+      gdprRequests: 3,
+      gdprRequestsKeptUnforwarded: 1,
+    });
+    expect(trackingIds()).toEqual(["GOTHER"]);
+  });
+
+  it("une opposition gardée ne bloque pas les lots suivants, et part au passage qui suit sa transmission", async () => {
+    memory.seed(gdprRequests, [
+      request("GKEPT", "objection"),
+      ...Array.from({ length: 4 }, (_, index) =>
+        request(`GACCESS${index}`, "access")
+      ),
+    ]);
+
+    expect(await run({ batchSize: 2 })).toMatchObject({
+      gdprRequests: 4,
+      gdprRequestsKeptUnforwarded: 1,
+      complete: true,
+    });
+    expect(trackingIds()).toEqual(["GKEPT"]);
+
+    memory.seed(prospAuditLogs, [
+      {
+        chain_seq: 1,
+        actor_kind: "admin",
+        actor_ref: "owner",
+        action: "opposition_override",
+        entity_type: "handoff",
+        entity_ref: "GKEPT",
+        metadata: {},
+        row_hash: "a".repeat(64),
+      },
+    ]);
+    expect(await run({ batchSize: 2 })).toMatchObject({
+      gdprRequests: 1,
+      gdprRequestsKeptUnforwarded: 0,
+    });
+    expect(trackingIds()).toEqual([]);
+  });
+
+  it("une autre erreur de la base que le schéma absent arrête la règle sans rien supprimer", async () => {
+    memory.seed(gdprRequests, [request("GACCESS", "access")]);
+    memory.failNext(/count\(\*\)/);
+    await expect(run()).rejects.toThrow(/Failed query/);
+    expect(trackingIds()).toEqual(["GACCESS"]);
   });
 });
 
