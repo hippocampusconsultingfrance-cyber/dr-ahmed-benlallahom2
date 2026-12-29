@@ -252,7 +252,13 @@ export async function setProspectionSettings(
   return { ok: true as const, changed };
 }
 
-/** Clore une alerte traitée (journal alert_resolved, dans le même lot). */
+const ALERT_ALREADY_CLOSED_MESSAGE = "Alerte introuvable ou déjà close.";
+
+/**
+ * Clore une alerte traitée (journal alert_resolved, dans le même lot). Une
+ * alerte close entre la lecture et le lot (deux comptes, deux onglets) :
+ * « déjà close », sans ligne de journal.
+ */
 export async function resolveAlert(
   db: ProspectionDb,
   input: { openId: string; reference: string }
@@ -270,24 +276,32 @@ export async function resolveAlert(
   if (!alert)
     throw new TRPCError({
       code: "NOT_FOUND",
-      message: "Alerte introuvable ou déjà close.",
+      message: ALERT_ALREADY_CLOSED_MESSAGE,
     });
-  await db.batch([
+  const [updated] = await db.batch([
     db
       .update(prospAlerts)
       .set({
         resolvedAt: new Date(),
         resolvedBy: `admin:${adminActorRef(input.openId)}`,
       })
-      .where(and(eq(prospAlerts.id, alert.id), isNull(prospAlerts.resolvedAt))),
+      .where(and(eq(prospAlerts.id, alert.id), isNull(prospAlerts.resolvedAt)))
+      .returning({ id: prospAlerts.id }),
+    // Écrite seulement si ce lot-ci a clos l'alerte (deux résolutions simultanées : une ligne).
     adminAuditInsert(db, {
       openId: input.openId,
       action: "alert_resolved",
       entityType: "alert",
       entityRef: input.reference,
+      when: changedByThisBatch("prosp_alerts", alert.id),
       metadata: { kind: alert.kind },
     }),
   ]);
+  if (updated.length === 0)
+    throw new TRPCError({
+      code: "NOT_FOUND",
+      message: ALERT_ALREADY_CLOSED_MESSAGE,
+    });
   return { ok: true as const };
 }
 
